@@ -27,7 +27,24 @@ object GoogleSyncApi {
         "наука факты документальное",
         "музыка новые клипы",
         "кино разбор трейлеры",
-        "дизайн минимализм обзор"
+        "дизайн минимализм обзор",
+        "майнкрафт выживание хардкор",
+        "история тайны загадки",
+        "космос вселенная документальный",
+        "программирование разработка игр",
+        "автомобили тест драйв обзор",
+        "путешествия влог страны",
+        "эксперименты краш тест",
+        "подкаст интервью интересное",
+        "киберспорт турнир хайлайты",
+        "смартфоны сравнение камер",
+        "аниме обзор рекомендации",
+        "еда рецепты уличная еда",
+        "юмор стендап шоу",
+        "искусственный интеллект нейросети",
+        "архитектура необычные дома",
+        "природа дикие животные 4k",
+        "ретро игры ностальгия"
     )
 
     private val fallbackShortsQueries = listOf(
@@ -199,11 +216,13 @@ object GoogleSyncApi {
         seenKeys: Set<String>,
         step: Int,
         category: String = "РЕКОМЕНДАЦИИ",
-        googleContinuation: String? = null
+        googleContinuation: String? = null,
+        seedVideoUrls: List<String> = emptyList()
     ): Pair<List<VideoCardItem>, String?> {
         var nextGoogleCont = googleContinuation
         val out = ArrayList<VideoCardItem>()
         val localSeen = HashSet<String>(seenKeys)
+        val safeStep = step.coerceAtLeast(0)
 
         fun addUnique(list: List<VideoCardItem>) {
             for (item in list) {
@@ -215,40 +234,61 @@ object GoogleSyncApi {
         }
 
         // 1. Если это РЕКОМЕНДАЦИИ и выполнен вход в Google — сначала берём реальную главную YouTube
-        if (category == "РЕКОМЕНДАЦИИ" && YouTubeAuthManager.isLoggedIn() && (!googleContinuation.isNullOrBlank() || step == 0)) {
+        if (category == "РЕКОМЕНДАЦИИ" && YouTubeAuthManager.isLoggedIn() && (!googleContinuation.isNullOrBlank() || safeStep == 0)) {
             val gBatch = fetchGoogleHomeRecommendations(googleContinuation)
             if (gBatch != null) {
-                nextGoogleCont = gBatch.continuation
+                nextGoogleCont = gBatch.continuation?.takeIf { it != googleContinuation }
                 addUnique(gBatch.videos)
                 if (out.size >= 8) return out to nextGoogleCont
+            } else {
+                nextGoogleCont = null
             }
         }
 
-        // 2. Персональные рекомендации на основе твоей истории просмотров (реальные похожие ролики)
+        // 2. Бесконечный обход графа похожих видео (из хвоста текущей ленты и истории)
         val history = WatchHistoryManager.history.value
-        if (category == "РЕКОМЕНДАЦИИ" && history.isNotEmpty()) {
-            val seedIdx = step.coerceAtLeast(0) % history.size
-            val seedVideo = history[seedIdx].video
+        val seedPool = ArrayList<String>()
+        for (u in seedVideoUrls) {
+            if (u.isNotBlank() && !u.startsWith("file://") && u !in seedPool) seedPool.add(u)
+        }
+        if (category == "РЕКОМЕНДАЦИИ") {
+            for (h in history.take(20)) {
+                val u = h.video.url
+                if (u.isNotBlank() && !u.startsWith("file://") && u !in seedPool) seedPool.add(u)
+            }
+        }
+        if (seedPool.isNotEmpty()) {
+            val attempts = minOf(2, seedPool.size)
+            for (a in 0 until attempts) {
+                if (out.size >= 10) break
+                val idx = (safeStep * 2 + a) % seedPool.size
+                try {
+                    val rel = YouTubeAccountApi.fetchRelatedVideos(seedPool[idx])
+                    addUnique(rel.items)
+                } catch (_: Throwable) {
+                }
+            }
+            if (out.size >= 8) return out to nextGoogleCont
+        }
+
+        // 3. Добор по подпискам, интересам и ротации тем (до 3 попыток, чтобы лента никогда не обрывалась)
+        val subs = WatchHistoryManager.subscriptions.value
+        for (retry in 0 until 3) {
+            if (out.size >= 8) break
+            val qStep = safeStep + retry * 7
+            val query = when {
+                retry == 0 && category == "РЕКОМЕНДАЦИИ" && subs.isNotEmpty() && safeStep % 2 == 0 -> {
+                    val sub = subs[safeStep % subs.size]
+                    "${sub.name} новые видео"
+                }
+                retry < 2 -> buildPersonalizedVideoQuery(category, history, qStep)
+                else -> fallbackVideoTopics[(safeStep * 3 + retry) % fallbackVideoTopics.size]
+            }
             try {
-                val rel = YouTubeAccountApi.fetchRelatedVideos(seedVideo.url)
-                addUnique(rel.items)
+                val page = YouTubeRepository.loadFeed(query)
+                addUnique(page.items)
             } catch (_: Throwable) {
             }
-            if (out.size >= 6) return out to nextGoogleCont
-        }
-
-        // 3. Добор по подпискам пользователя, интересам из истории или по теме категории
-        val subs = WatchHistoryManager.subscriptions.value
-        val query = if (category == "РЕКОМЕНДАЦИИ" && subs.isNotEmpty() && step % 2 == 0) {
-            val sub = subs[step.coerceAtLeast(0) % subs.size]
-            "${sub.name} видео"
-        } else {
-            buildPersonalizedVideoQuery(category, history, step)
-        }
-        try {
-            val page = YouTubeRepository.loadFeed(query)
-            addUnique(page.items)
-        } catch (_: Throwable) {
         }
         return out to nextGoogleCont
     }
@@ -312,16 +352,18 @@ object GoogleSyncApi {
     ): String {
         if (category != "РЕКОМЕНДАЦИИ") {
             val base = YouTubeRepository.queryForCategory(category)
-            val modifiers = listOf("новое", "лучшее", "обзор", "2026", "топ", "интересное")
+            val modifiers = listOf("новое", "лучшее", "обзор", "2026", "топ", "интересное", "разбор", "подборка", "тренд", "4k", "история", "хиты")
             return "$base ${modifiers[step.coerceAtLeast(0) % modifiers.size]}"
         }
-        if (history.isNotEmpty()) {
+        if (history.isNotEmpty() && step % 3 != 2) {
             val entry = history[step.coerceAtLeast(0) % history.size].video
             val keywords = extractKeywords(entry.title)
+            val mods = listOf("", " обзор", " лучшее", " новое", " топ")
+            val mod = mods[(step / maxOf(history.size, 1)) % mods.size]
             return if (step % 2 == 0 && entry.channel.isNotBlank() && entry.channel != "YouTube") {
-                "${entry.channel} видео"
+                "${entry.channel} видео$mod"
             } else if (keywords.isNotBlank()) {
-                keywords
+                "$keywords$mod"
             } else {
                 fallbackVideoTopics[step.coerceAtLeast(0) % fallbackVideoTopics.size]
             }

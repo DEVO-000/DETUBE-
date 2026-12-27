@@ -555,6 +555,11 @@ class MainActivity : ComponentActivity() {
             AppUpdater.cleanupOldApks(applicationContext)
             com.nothingtube.app.data.NetworkClient.prewarmConnectionsAsync()
         }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            window?.attributes = window?.attributes?.apply {
+                rotationAnimation = android.view.WindowManager.LayoutParams.ROTATION_ANIMATION_CROSSFADE
+            }
+        }
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
@@ -1095,12 +1100,12 @@ private fun NothingTubeApp() {
         derivedStateOf {
             val lastVisible = feedListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
             val total = feedListState.layoutInfo.totalItemsCount
-            total > 0 && lastVisible >= total - 5
+            total > 0 && lastVisible >= total - 6
         }
     }
 
-    LaunchedEffect(shouldPrefetchFeed, feedNextPage, feedContinuation, feedLoading) {
-        if (!shouldPrefetchFeed || feedLoading || feedLoadingMore) return@LaunchedEffect
+    LaunchedEffect(shouldPrefetchFeed, feedNextPage, feedContinuation, feedLoading, extraFeedStep, selectedCategory) {
+        if (!shouldPrefetchFeed || feedLoading || feedLoadingMore || extraFeedLoading) return@LaunchedEffect
         val cont = feedContinuation
         val next = feedNextPage
         if (!cont.isNullOrBlank() && isLoggedIn && (selectedCategory == "РЕКОМЕНДАЦИИ" || selectedCategory == "ИСТОРИЯ")) {
@@ -1111,9 +1116,16 @@ private fun NothingTubeApp() {
                 } else {
                     YouTubeAccountApi.fetchHomeFeed(cont)
                 }
-                val existing = feedItems.map { it.id }.toHashSet()
-                feedItems = feedItems + more.items.filter { existing.add(it.id) }
-                feedContinuation = more.continuation?.takeIf { it != cont }
+                val existing = (feedItems + extraFeedItems).map { it.id }.toHashSet()
+                val fresh = more.items.filter { existing.add(it.id) }
+                if (fresh.isNotEmpty()) {
+                    feedItems = feedItems + fresh
+                    AppSessionCache.feedItems = feedItems
+                    feedContinuation = more.continuation?.takeIf { it != cont }
+                } else {
+                    feedContinuation = null
+                }
+                AppSessionCache.feedContinuation = feedContinuation
             } catch (ce: CancellationException) {
                 throw ce
             } catch (_: Throwable) {
@@ -1126,9 +1138,16 @@ private fun NothingTubeApp() {
             feedLoadingMore = true
             try {
                 val more = YouTubeRepository.loadMore(feedQuery, next)
-                val existing = feedItems.map { it.id }.toHashSet()
-                feedItems = feedItems + more.items.filter { existing.add(it.id) }
-                feedNextPage = more.nextPage
+                val existing = (feedItems + extraFeedItems).map { it.id }.toHashSet()
+                val fresh = more.items.filter { existing.add(it.id) }
+                if (fresh.isNotEmpty()) {
+                    feedItems = feedItems + fresh
+                    AppSessionCache.feedItems = feedItems
+                    feedNextPage = more.nextPage
+                } else {
+                    feedNextPage = null
+                }
+                AppSessionCache.feedNextPage = feedNextPage
             } catch (ce: CancellationException) {
                 throw ce
             } catch (_: Throwable) {
@@ -1137,6 +1156,39 @@ private fun NothingTubeApp() {
                 feedLoadingMore = false
                 logLines = NetworkClient.getLogs()
             }
+        } else if (selectedCategory != "ИСТОРИЯ" && (feedItems.isNotEmpty() || extraFeedItems.isNotEmpty())) {
+            extraFeedLoading = true
+            val nextStep = extraFeedStep + 1
+            var gotFresh = false
+            try {
+                val allCurrent = feedItems + extraFeedItems
+                val seen = allCurrent.map { WatchHistoryManager.canonicalKey(it.url) }.toHashSet()
+                val existingIds = allCurrent.map { it.id }.toHashSet()
+                val seeds = (extraFeedItems.takeLast(16) + feedItems.takeLast(12)).map { it.url }.distinct()
+                val (more, nextCont) = GoogleSyncApi.fetchInfiniteRecommendations(
+                    seenKeys = seen,
+                    step = extraFeedStep,
+                    category = selectedCategory,
+                    googleContinuation = extraFeedGoogleCont,
+                    seedVideoUrls = seeds
+                )
+                val fresh = more.filter { existingIds.add(it.id) }
+                if (fresh.isNotEmpty()) {
+                    gotFresh = true
+                    extraFeedItems = extraFeedItems + fresh
+                    AppSessionCache.extraFeedItems = extraFeedItems
+                }
+                extraFeedGoogleCont = nextCont?.takeIf { it != extraFeedGoogleCont }
+                AppSessionCache.extraFeedGoogleCont = extraFeedGoogleCont
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+            } finally {
+                extraFeedLoading = false
+            }
+            if (!gotFresh) delay(1_200L)
+            extraFeedStep = nextStep
+            AppSessionCache.extraFeedStep = nextStep
         }
     }
 
@@ -2495,11 +2547,13 @@ private fun NothingTubeApp() {
                             val toIdx = navTabOrder.indexOf(targetState).takeIf { it >= 0 } ?: 0
                             val dir = if (toIdx >= fromIdx) 1 else -1
                             val glide = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
-                            (slideInHorizontally(tween(190, easing = glide)) { w -> dir * (w / 16) } +
-                                fadeIn(tween(180, easing = glide)))
+                            (slideInHorizontally(spring(dampingRatio = 0.88f, stiffness = 360f)) { w -> dir * (w / 14) } +
+                                fadeIn(tween(220, easing = glide)) +
+                                scaleIn(initialScale = 0.985f, animationSpec = tween(220, easing = glide)))
                                 .togetherWith(
-                                    slideOutHorizontally(tween(150, easing = glide)) { w -> -dir * (w / 24) } +
-                                        fadeOut(tween(120, easing = glide))
+                                    slideOutHorizontally(tween(180, easing = glide)) { w -> -dir * (w / 22) } +
+                                        fadeOut(tween(150, easing = glide)) +
+                                        scaleOut(targetScale = 0.99f, animationSpec = tween(160, easing = glide))
                                 )
                         }
                     },
@@ -2866,39 +2920,7 @@ private fun NothingTubeApp() {
                                     }
                                 }
                                 if (feedLoadingMore || extraFeedLoading) {
-                                    item { NothingSkeletonCard() }
-                                }
-                                if (!feedLoading && feedContinuation.isNullOrBlank() && feedNextPage == null && (displayFeed.isNotEmpty() || extraFeedItems.isNotEmpty())) {
-                                    item(key = "inf_tail_${selectedCategory}_${extraFeedStep}") {
-                                        LaunchedEffect(selectedCategory, extraFeedStep) {
-                                            if (feedLoadingMore || extraFeedLoading) return@LaunchedEffect
-                                            extraFeedLoading = true
-                                            try {
-                                                val seen = (displayFeed + extraFeedItems)
-                                                    .map { WatchHistoryManager.canonicalKey(it.url) }
-                                                    .toHashSet()
-                                                val (more, nextCont) = GoogleSyncApi.fetchInfiniteRecommendations(
-                                                    seenKeys = seen,
-                                                    step = extraFeedStep,
-                                                    category = selectedCategory,
-                                                    googleContinuation = extraFeedGoogleCont
-                                                )
-                                                if (more.isNotEmpty()) {
-                                                    val existingIds = (displayFeed + extraFeedItems).map { it.id }.toHashSet()
-                                                    extraFeedItems = extraFeedItems + more.filter { existingIds.add(it.id) }
-                                                }
-                                                extraFeedGoogleCont = nextCont
-                                                extraFeedStep++
-                                            } catch (ce: CancellationException) {
-                                                throw ce
-                                            } catch (_: Throwable) {
-                                                extraFeedStep++
-                                            } finally {
-                                                extraFeedLoading = false
-                                            }
-                                        }
-                                        Spacer(modifier = Modifier.height(8.dp))
-                                    }
+                                    item(key = "feed_loading_more") { NothingSkeletonCard() }
                                 }
                             }
                         }

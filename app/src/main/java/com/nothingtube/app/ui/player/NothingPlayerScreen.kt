@@ -58,8 +58,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -1173,8 +1176,16 @@ fun NothingPlayerScreen(
     val usingExo = playFromLocal || (!useWebFallback && hasNativePlayable)
     val usingWeb = !playFromLocal && useWebFallback && !videoId.isNullOrBlank()
 
+    var manualRotLockZone by remember(initialVideo.url) { mutableStateOf(0) }
+    var lastPhysicalZone by remember { mutableStateOf(1) }
+
     fun applyFullscreenSystemBars(hidden: Boolean) {
         val win = activity?.window ?: return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            win.attributes = win.attributes.apply {
+                rotationAnimation = WindowManager.LayoutParams.ROTATION_ANIMATION_CROSSFADE
+            }
+        }
         if (hidden) {
             WindowCompat.setDecorFitsSystemWindows(win, false)
             @Suppress("DEPRECATION")
@@ -1243,11 +1254,24 @@ fun NothingPlayerScreen(
         }
     }
 
-    fun exitFullscreen() {
+    fun enterFullscreen(manual: Boolean = false) {
+        if (manual && lastPhysicalZone == 1) manualRotLockZone = 1
+        isFullscreen = true
+    }
+
+    fun exitFullscreen(manual: Boolean = false) {
+        if (manual && lastPhysicalZone == 2) manualRotLockZone = 2
         isFullscreen = false
         showMoreVideosDrawer = false
         MainActivity.isPlayerFullscreenNow = false
         isZoomFill = false
+        activity?.window?.let { win ->
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                win.attributes = win.attributes.apply {
+                    rotationAnimation = WindowManager.LayoutParams.ROTATION_ANIMATION_CROSSFADE
+                }
+            }
+        }
         activity?.requestedOrientation = if (com.nothingtube.app.ui.theme.isLargeScreenDevice(context)) {
             ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         } else {
@@ -1319,6 +1343,7 @@ fun NothingPlayerScreen(
     }
 
     val curIsFullscreenAuto by rememberUpdatedState(isFullscreen)
+    val curManualLockZone by rememberUpdatedState(manualRotLockZone)
     val curAutoRotateEligible by rememberUpdatedState(
         !isMinimized && !inPip && !isRoadMode && !isScreenLocked &&
             !com.nothingtube.app.ui.theme.isLargeScreenDevice(context)
@@ -1327,18 +1352,30 @@ fun NothingPlayerScreen(
         run {
             val vw = if (usingExo) exoLiveWidth else webState.actualWidth
             val vh = if (usingExo) exoLiveHeight else webState.actualHeight
-            vw > 0 && vh > 0 && vw > (vh * 1.05f)
+            when {
+                vw > 0 && vh > 0 -> vw >= vh * 1.02f
+                else -> !initialVideo.isShort
+            }
         }
     )
     DisposableEffect(context) {
         val rotHandler = Handler(Looper.getMainLooper())
-        var lastStableZone = 0
         var pendingZone = 0
         var pendingRunnable: Runnable? = null
 
         val orientationListener = object : android.view.OrientationEventListener(context) {
             override fun onOrientationChanged(orientation: Int) {
                 if (orientation == ORIENTATION_UNKNOWN) return
+                val zone = when {
+                    orientation in 55..125 || orientation in 235..305 -> 2
+                    orientation <= 35 || orientation >= 325 -> 1
+                    else -> 0
+                }
+                if (zone == 0) return
+                lastPhysicalZone = zone
+                if (curManualLockZone != 0 && zone != curManualLockZone) {
+                    manualRotLockZone = 0
+                }
                 if (!curAutoRotateEligible || !curIsHorizontalVideo) return
                 val sysAutoRotate = try {
                     android.provider.Settings.System.getInt(
@@ -1350,21 +1387,10 @@ fun NothingPlayerScreen(
                     false
                 }
                 if (!sysAutoRotate) return
+                if (curManualLockZone != 0 && zone == curManualLockZone) return
 
-                val zone = when {
-                    orientation in 60..120 || orientation in 240..300 -> 2
-                    orientation <= 30 || orientation >= 330 -> 1
-                    else -> 0
-                }
-                if (zone == 0) return
-                if (lastStableZone == 0) {
-                    lastStableZone = zone
-                    if (zone == 2 && !curIsFullscreenAuto) {
-                        isFullscreen = true
-                    }
-                    return
-                }
-                if (zone == lastStableZone) {
+                val wantFullscreen = (zone == 2)
+                if (wantFullscreen == curIsFullscreenAuto) {
                     pendingRunnable?.let { rotHandler.removeCallbacks(it) }
                     pendingRunnable = null
                     pendingZone = 0
@@ -1375,17 +1401,17 @@ fun NothingPlayerScreen(
                 pendingRunnable?.let { rotHandler.removeCallbacks(it) }
                 val task = Runnable {
                     pendingRunnable = null
-                    lastStableZone = zone
                     pendingZone = 0
                     if (!curAutoRotateEligible || !curIsHorizontalVideo) return@Runnable
+                    if (curManualLockZone != 0 && zone == curManualLockZone) return@Runnable
                     if (zone == 2 && !curIsFullscreenAuto) {
-                        isFullscreen = true
+                        enterFullscreen(manual = false)
                     } else if (zone == 1 && curIsFullscreenAuto) {
-                        exitFullscreen()
+                        exitFullscreen(manual = false)
                     }
                 }
                 pendingRunnable = task
-                rotHandler.postDelayed(task, 420L)
+                rotHandler.postDelayed(task, 320L)
             }
         }
         if (orientationListener.canDetectOrientation()) {
@@ -2048,33 +2074,47 @@ fun NothingPlayerScreen(
         if (!shouldPrefetchRelated || relatedLoading || relatedLoadingMore) return@LaunchedEffect
         val token = relatedContinuation
         relatedLoadingMore = true
+        var bumpStep = false
+        var gotFresh = false
         try {
             val existingKeys = (relatedItems.map { WatchHistoryManager.canonicalKey(it.url) } +
                 WatchHistoryManager.canonicalKey(initialVideo.url)).toHashSet()
             if (!token.isNullOrBlank()) {
                 val more = YouTubeAccountApi.fetchRelatedVideos(initialVideo.url, token)
-                val fresh = more.items.filter { existingKeys.add(WatchHistoryManager.canonicalKey(it.url)) }
-                relatedItems = relatedItems + fresh
-                relatedContinuation = more.continuation?.takeIf { it != token }
+                val fresh = more.items.filter { !it.isShort && existingKeys.add(WatchHistoryManager.canonicalKey(it.url)) }
+                if (fresh.isNotEmpty()) {
+                    gotFresh = true
+                    relatedItems = relatedItems + fresh
+                    relatedContinuation = more.continuation?.takeIf { it != token }
+                } else {
+                    relatedContinuation = null
+                    bumpStep = true
+                }
             } else {
-                // Бесконечная подгрузка похожих и персональных рекомендаций, когда кончился токен YouTube
+                bumpStep = true
+                val seeds = (relatedItems.takeLast(14).map { it.url } + initialVideo.url).distinct()
                 val (extra, _) = GoogleSyncApi.fetchInfiniteRecommendations(
                     seenKeys = existingKeys,
                     step = relatedInfiniteStep,
-                    category = "РЕКОМЕНДАЦИИ"
+                    category = "РЕКОМЕНДАЦИИ",
+                    seedVideoUrls = seeds
                 )
                 if (extra.isNotEmpty()) {
+                    gotFresh = true
                     relatedItems = relatedItems + extra
                 }
-                relatedInfiniteStep++
             }
         } catch (ce: CancellationException) {
             throw ce
         } catch (_: Throwable) {
             relatedContinuation = null
-            relatedInfiniteStep++
+            bumpStep = true
         } finally {
             relatedLoadingMore = false
+        }
+        if (bumpStep) {
+            if (!gotFresh) delay(1_200L)
+            relatedInfiniteStep++
         }
     }
 
@@ -3200,21 +3240,49 @@ fun NothingPlayerScreen(
         screenEntered = true
     }
     val enterOffsetY by animateFloatAsState(
-        targetValue = if (screenEntered) 0f else 48f,
-        animationSpec = spring(dampingRatio = 0.84f, stiffness = 380f),
+        targetValue = if (screenEntered) 0f else 44f,
+        animationSpec = spring(dampingRatio = 0.88f, stiffness = 320f),
         label = "playerEnterY"
     )
     val enterAlpha by animateFloatAsState(
         targetValue = if (screenEntered) 1f else 0f,
-        animationSpec = tween(190),
+        animationSpec = tween(240, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)),
         label = "playerEnterAlpha"
     )
     val animatedDragY by animateFloatAsState(
         targetValue = dismissDragPx.coerceIn(0f, 260f),
-        animationSpec = spring(dampingRatio = 0.82f, stiffness = 460f),
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = 420f),
         label = "dismissDragY"
     )
     val dragScale = (1f - (animatedDragY / 1600f)).coerceIn(0.92f, 1f)
+    var rotatePulse by remember { mutableStateOf(false) }
+    LaunchedEffect(isFullscreen) {
+        if (!appCfg.liteModeEnabled) {
+            rotatePulse = true
+            delay(45L)
+            rotatePulse = false
+        }
+    }
+    val rotAnimScale by animateFloatAsState(
+        targetValue = if (rotatePulse) 0.965f else 1f,
+        animationSpec = spring(dampingRatio = 0.82f, stiffness = 360f),
+        label = "rotAnimScale"
+    )
+    val densityLocal = androidx.compose.ui.platform.LocalDensity.current
+    val liveTopInsetPx = maxOf(
+        WindowInsets.statusBars.getTop(densityLocal),
+        WindowInsets.displayCutout.getTop(densityLocal)
+    )
+    var savedTopInsetDp by remember { mutableStateOf(32.dp) }
+    if (liveTopInsetPx > 0) {
+        val measuredTop = with(densityLocal) { liveTopInsetPx.toDp() }
+        if (measuredTop != savedTopInsetDp) savedTopInsetDp = measuredTop
+    }
+    val portraitTopSafeDp = if (liveTopInsetPx > 0) {
+        with(densityLocal) { liveTopInsetPx.toDp() }
+    } else {
+        savedTopInsetDp
+    }
 
     val uiPresetNow by com.nothingtube.app.data.UiStyleManager.uiPreset.collectAsState()
     val isYtUiMode = uiPresetNow == "youtube"
@@ -3503,15 +3571,21 @@ fun NothingPlayerScreen(
                     .graphicsLayer {
                         translationY = animatedDragY + if (appCfg.liteModeEnabled) 0f else enterOffsetY
                         alpha = if (appCfg.liteModeEnabled) 1f else enterAlpha
-                        scaleX = dragScale
-                        scaleY = dragScale
+                        scaleX = dragScale * rotAnimScale
+                        scaleY = dragScale * rotAnimScale
                     }
                     .then(if (appCfg.liteModeEnabled || isYtUiMode) Modifier else Modifier.nothingDotGrid(spacing = 24.dp, dotRadius = 0.8.dp))
-                    .then(if (isFullscreen || inPip) Modifier else Modifier.statusBarsPadding().navigationBarsPadding())
+                    .then(if (isFullscreen || inPip) Modifier else Modifier.navigationBarsPadding())
             }
         ) {
-
-
+            if (!isFullscreen && !compactMini && !inPip) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(portraitTopSafeDp)
+                        .background(Color.Black)
+                )
+            }
             val nonFullMaxHeight = if (screenOrientation == Configuration.ORIENTATION_LANDSCAPE) {
                 (configuration.screenHeightDp - 64).coerceAtLeast(160).dp
             } else {
@@ -3526,7 +3600,7 @@ fun NothingPlayerScreen(
                     else -> Modifier.fillMaxWidth()
                 }
             ) {
-            val isWideUnfolded = configuration.screenWidthDp >= 600
+            val isWideUnfolded = minOf(configuration.screenWidthDp, configuration.screenHeightDp) >= 600
             val wideMaxVideoH = (configuration.screenHeightDp * 0.54f).coerceIn(220f, 440f).dp
             BoxWithConstraints(
                 modifier = (when {
@@ -3885,7 +3959,7 @@ fun NothingPlayerScreen(
                             if (usingExo) { exoMuted = !exoMuted; exoPlayer.volume = if (exoMuted) 0f else 1f } else webController.toggleMute()
                         },
                         onToggleZoomFill = { hudTouchNonce++; isZoomFill = !isZoomFill },
-                        onToggleFullscreen = { hudTouchNonce++; if (isFullscreen) exitFullscreen() else isFullscreen = true },
+                        onToggleFullscreen = { hudTouchNonce++; if (isFullscreen) exitFullscreen(manual = true) else enterFullscreen(manual = true) },
                         onLike = {
                             hudTouchNonce++
                             val next = if (videoReaction == 1) 0 else 1
@@ -3912,7 +3986,7 @@ fun NothingPlayerScreen(
                         onSwipeDownProgress = { px -> if (!isFullscreen) dismissDragPx = px },
                         onSwipeDownDismiss = {
                             dismissDragPx = 0f
-                            if (isFullscreen) exitFullscreen() else if (android.os.SystemClock.elapsedRealtime() - playerOpenedAtMs >= 800L) { controlsVisible = false; handleCollapse() }
+                            if (isFullscreen) exitFullscreen(manual = true) else if (android.os.SystemClock.elapsedRealtime() - playerOpenedAtMs >= 800L) { controlsVisible = false; handleCollapse() }
                         }
                     )
                 } else if (!compactMini && !inPip) {
@@ -4156,7 +4230,7 @@ fun NothingPlayerScreen(
                     onSwipeDownDismiss = {
                         dismissDragPx = 0f
                         if (isFullscreen) {
-                            exitFullscreen()
+                            exitFullscreen(manual = true)
                         } else if (android.os.SystemClock.elapsedRealtime() - playerOpenedAtMs >= 800L) {
                             controlsVisible = false
                             handleCollapse()
@@ -4171,9 +4245,9 @@ fun NothingPlayerScreen(
                     onToggleFullscreen = {
                         hudTouchNonce++
                         if (isFullscreen) {
-                            exitFullscreen()
+                            exitFullscreen(manual = true)
                         } else {
-                            isFullscreen = true
+                            enterFullscreen(manual = true)
                         }
                     }
                 )
@@ -6471,8 +6545,8 @@ private fun NothingPlayerHud(
 
         androidx.compose.animation.AnimatedVisibility(
             visible = visible && !isScreenLocked,
-            enter = fadeIn(tween(170)),
-            exit = fadeOut(tween(190)),
+            enter = fadeIn(tween(220, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f))),
+            exit = fadeOut(tween(240, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f))),
             modifier = Modifier.fillMaxSize()
         ) {
             Box(

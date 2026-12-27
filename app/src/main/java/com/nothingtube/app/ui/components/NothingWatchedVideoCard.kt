@@ -161,7 +161,7 @@ fun NothingWatchedVideoCard(
             .data(effectiveThumbUrl)
             .size(if (compactCards) 320 else if (liteMode) 480 else 640, if (compactCards) 180 else if (liteMode) 270 else 360)
             .precision(coil.size.Precision.INEXACT)
-            .crossfade(if (fastMode) 0 else 50)
+            .crossfade(if (fastMode) 0 else 160)
             .allowHardware(true)
             .build()
     }
@@ -194,8 +194,8 @@ fun NothingWatchedVideoCard(
     val cardInteraction = remember { MutableInteractionSource() }
     val isPressed by cardInteraction.collectIsPressedAsState()
     val cardScale by animateFloatAsState(
-        targetValue = if (isPressed && !fastMode) 0.986f else 1f,
-        animationSpec = tween(140, easing = CardEaseOut),
+        targetValue = if (isPressed && !fastMode) 0.982f else 1f,
+        animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.74f, stiffness = 480f),
         label = "cardScale"
     )
     val hideFeedViews by com.nothingtube.app.data.UiStyleExtras.hideFeedViews.collectAsState()

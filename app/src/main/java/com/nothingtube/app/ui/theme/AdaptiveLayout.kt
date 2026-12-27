@@ -36,7 +36,8 @@ data class AdaptiveLayoutSpec(
 
 fun isLargeScreenDevice(context: Context): Boolean {
     val cfg = context.resources.configuration
-    return cfg.smallestScreenWidthDp >= 600 || cfg.screenWidthDp >= 600
+    val minSide = minOf(cfg.screenWidthDp, cfg.screenHeightDp)
+    return cfg.smallestScreenWidthDp >= 600 || minSide >= 600
 }
 
 @Composable
@@ -44,17 +45,19 @@ fun rememberAdaptiveLayout(): AdaptiveLayoutSpec {
     val cfg = LocalConfiguration.current
     val w = cfg.screenWidthDp
     val h = cfg.screenHeightDp
-    return remember(w, h) {
+    val minSide = minOf(w, h)
+    val isTrueFoldOrTablet = cfg.smallestScreenWidthDp >= 600 || minSide >= 600
+    return remember(w, h, isTrueFoldOrTablet) {
         val tier = when {
-            w >= 840 -> ScreenSizeTier.TABLET
-            w >= 600 -> ScreenSizeTier.FOLD_UNFOLDED
-            w >= 412 -> ScreenSizeTier.LARGE_PHONE
-            w < 360 -> ScreenSizeTier.SMALL_PHONE
+            isTrueFoldOrTablet && w >= 840 -> ScreenSizeTier.TABLET
+            isTrueFoldOrTablet -> ScreenSizeTier.FOLD_UNFOLDED
+            minSide >= 412 -> ScreenSizeTier.LARGE_PHONE
+            minSide < 360 -> ScreenSizeTier.SMALL_PHONE
             else -> ScreenSizeTier.PHONE
         }
         val isSmall = tier == ScreenSizeTier.SMALL_PHONE
         val isLarge = tier == ScreenSizeTier.LARGE_PHONE
-        val isWide = tier == ScreenSizeTier.FOLD_UNFOLDED || tier == ScreenSizeTier.TABLET
+        val isWide = isTrueFoldOrTablet
         AdaptiveLayoutSpec(
             tier = tier,
             screenWidthDp = w,
@@ -64,13 +67,13 @@ fun rememberAdaptiveLayout(): AdaptiveLayoutSpec {
             isFoldOrTablet = isWide,
             useSideNavRail = isWide,
             feedColumns = when {
-                w >= 840 -> 3
-                w >= 600 -> 2
+                isWide && w >= 840 -> 3
+                isWide -> 2
                 else -> 1
             },
             shortsGridColumns = when {
-                w >= 840 -> 5
-                w >= 600 -> 4
+                isWide && w >= 840 -> 5
+                isWide -> 4
                 else -> 3
             },
             horizPadDp = when (tier) {
