@@ -738,7 +738,7 @@ object YouTubeRepository {
                 }
                 val jBackup = launch(Dispatchers.IO) {
                     try {
-                        val waitMs = if (InnerTubeFallback.isBotCheckActive()) 0L else 450L
+                        val waitMs = if (InnerTubeFallback.isBotCheckActive()) 0L else 220L
                         if (waitMs > 0L) withTimeoutOrNull(waitMs) { innerFailedSignal.await() }
                         val res = raceBackupProviders(videoUrl)
                         ch.trySend(if (res != null) "Гонка (NewPipe/Invidious)" to res else null)

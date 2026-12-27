@@ -217,6 +217,7 @@ fun SettingsScreen(
     var showAntiSpoilerDialog by remember { mutableStateOf(false) }
     var showCodecTestDialog by remember { mutableStateOf(false) }
     var showCrashTracker by remember { mutableStateOf(false) }
+    var showDevConsole by remember { mutableStateOf(false) }
     var cacheMb by remember { mutableStateOf(NothingImageLoader.getDiskCacheSizeBytes(context) / (1024.0 * 1024.0)) }
     var activeRadioDialog by remember { mutableStateOf<String?>(null) }
 
@@ -279,6 +280,7 @@ fun SettingsScreen(
     if (showAntiSpoilerDialog) AntiSpoilerSettingsDialog(onDismiss = { showAntiSpoilerDialog = false })
     if (showCodecTestDialog) DeviceCodecTestDialog(onDismiss = { showCodecTestDialog = false })
     if (showCrashTracker) CrashTrackerDialog(onDismiss = { showCrashTracker = false })
+    if (showDevConsole) com.nothingtube.app.ui.components.DevConsoleDialog(appVersion = appVersion, onDismiss = { showDevConsole = false })
 
     if (showAccountsDialog) {
         YouTubeAccountsModalDialog(
@@ -1453,10 +1455,30 @@ fun SettingsScreen(
             }
 
             else -> {
+                var aboutTapCount by remember { mutableStateOf(0) }
+                var lastAboutTapMs by remember { mutableStateOf(0L) }
                 SettingsSubPage(title = "О приложении", isYtMode = isYtMode, primaryFg = primaryFg, isLight = isLight, onBack = { page = "main" }) {
                     item {
                         AdaptiveGroupContainer(isYtMode, isLight) {
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(16.dp)) {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(
+                                        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                                        indication = null
+                                    ) {
+                                        val now = android.os.SystemClock.elapsedRealtime()
+                                        aboutTapCount = if (now - lastAboutTapMs <= 1_400L) aboutTapCount + 1 else 1
+                                        lastAboutTapMs = now
+                                        if (aboutTapCount >= 7) {
+                                            aboutTapCount = 0
+                                            NothingHaptics.confirm()
+                                            showDevConsole = true
+                                        }
+                                    }
+                                    .padding(16.dp)
+                            ) {
                                 Text("NothingTube", color = primaryFg, fontWeight = FontWeight.Bold, fontSize = 20.sp)
                                 Text("Версия v$appVersion • GNU GPL v3.0", color = secondaryFg, fontSize = 13.sp)
                                 Spacer(modifier = Modifier.height(4.dp))

@@ -836,7 +836,7 @@ object AppUpdater {
     suspend fun fetchAudienceStats(): Result<ClientAudienceStats> = withContext(Dispatchers.IO) {
         try {
             val relReq = Request.Builder()
-                .url("https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases?per_page=30")
+                .url("https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases?per_page=100")
                 .header("Accept", "application/vnd.github+json")
                 .header("User-Agent", "NothingTube-Android")
                 .get()
@@ -847,7 +847,7 @@ object AppUpdater {
             var relCount = 0
             val recent = ArrayList<ReleaseDownloadStat>()
 
-            NetworkClient.okHttpClient.newCall(relReq).execute().use { resp ->
+            updaterApiClient.newCall(relReq).execute().use { resp ->
                 val raw = resp.body?.string().orEmpty()
                 if (resp.code == 403 || resp.code == 429) {
                     throw IllegalStateException("Лимит GitHub API (60/час на IP VPN) — повтори позже или смени сервер")
@@ -878,7 +878,7 @@ object AppUpdater {
                         latestTag = tag
                         latestDl = relDl
                     }
-                    if (recent.size < 8) {
+                    if (recent.size < 12) {
                         recent.add(ReleaseDownloadStat(tag.ifBlank { "release" }, relDl, pub))
                     }
                 }
@@ -893,7 +893,7 @@ object AppUpdater {
                     .header("User-Agent", "NothingTube-Android")
                     .get()
                     .build()
-                NetworkClient.okHttpClient.newCall(repoReq).execute().use { resp ->
+                updaterApiClient.newCall(repoReq).execute().use { resp ->
                     val raw = resp.body?.string().orEmpty()
                     if (resp.isSuccessful && raw.startsWith("{")) {
                         val j = JSONObject(raw)

@@ -26,15 +26,15 @@ class NightAudioProcessor {
                 val band = DynamicsProcessing.MbcBand(
                     true,
                     20_000f,
-                    5f,
-                    140f,
-                    4.5f,
-                    -26f,
-                    12f,
-                    -72f,
-                    1f,
-                    5.0f,
-                    1.5f
+                    18f,
+                    280f,
+                    2.2f,
+                    -18f,
+                    10f,
+                    -48f,
+                    2.0f,
+                    0.0f,
+                    0.0f
                 )
                 mbc.setBand(0, band)
                 dp.setMbcAllChannelsTo(mbc)
@@ -42,14 +42,14 @@ class NightAudioProcessor {
                     true,
                     true,
                     0,
-                    2f,
-                    75f,
-                    10f,
-                    -12f,
+                    5f,
+                    120f,
+                    6f,
+                    -3.5f,
                     0f
                 )
                 dp.setLimiterAllChannelsTo(limiter)
-                dp.setInputGainAllChannelsTo(3.5f)
+                dp.setInputGainAllChannelsTo(0f)
                 dp.enabled = true
                 dynamics = dp
                 return
@@ -59,7 +59,7 @@ class NightAudioProcessor {
         }
         try {
             fallbackEnhancer = LoudnessEnhancer(audioSessionId).apply {
-                setTargetGain(320)
+                setTargetGain(120)
                 enabled = true
             }
         } catch (_: Throwable) {

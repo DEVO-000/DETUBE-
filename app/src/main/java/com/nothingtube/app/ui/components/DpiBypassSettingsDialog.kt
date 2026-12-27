@@ -80,6 +80,8 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
     var testing by remember { mutableStateOf(false) }
     var testResult by remember { mutableStateOf<String?>(null) }
     var showManualPresets by remember { mutableStateOf(false) }
+    var sendingDpiReport by remember { mutableStateOf(false) }
+    var dpiReportStatus by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
         NothingDpiProxy.refreshNetworkState()
@@ -434,6 +436,61 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
                                 }
                             }
                         }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(NothingColors.SurfaceElevated)
+                        .border(1.dp, NothingColors.Border, RoundedCornerShape(14.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text(
+                            text = "НЕ ГРУЗИТСЯ С ОБХОДОМ?",
+                            color = NothingColors.White,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 9.5.sp
+                        )
+                        Text(
+                            text = dpiReportStatus ?: "Отправит логи обхода и модель устройства автору (без аккаунта)",
+                            color = if (dpiReportStatus?.startsWith("Отчёт") == true) Color(0xFF30D158) else NothingColors.TextSecondary,
+                            fontSize = 10.sp,
+                            lineHeight = 13.5.sp
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(NothingColors.Surface)
+                            .border(1.dp, NothingColors.Border, CircleShape)
+                            .clickable(enabled = !sendingDpiReport) {
+                                sendingDpiReport = true
+                                dpiReportStatus = "Отправка отчёта..."
+                                scope.launch {
+                                    val res = com.nothingtube.app.data.DpiReportSender.sendDpiReport(
+                                        context = context,
+                                        reason = "Ручной отчёт из меню Автопилота DPI (${testResult ?: "нет теста"})"
+                                    )
+                                    dpiReportStatus = res.getOrElse { it.message ?: "Не удалось отправить" }
+                                    sendingDpiReport = false
+                                }
+                            }
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = if (sendingDpiReport) "..." else "ОТЧЁТ",
+                            color = NothingColors.White,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 9.sp
+                        )
                     }
                 }
 
@@ -1178,6 +1235,12 @@ fun DevConsoleDialog(
     var logFilter by remember { mutableStateOf("all") }
     var showBugTracker by remember { mutableStateOf(false) }
     var savingCloudPass by remember { mutableStateOf(false) }
+    var showTgBotPanel by remember { mutableStateOf(false) }
+    var tgTokenInput by remember { mutableStateOf("") }
+    var tgChatIdInput by remember { mutableStateOf(com.nothingtube.app.data.DpiReportSender.getSavedChatId(context)) }
+    var tgBusy by remember { mutableStateOf(false) }
+    var dpiCloudReports by remember { mutableStateOf<List<com.nothingtube.app.data.DpiCloudReport>>(emptyList()) }
+    var showDpiCloudList by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         com.nothingtube.app.data.DevModeManager.syncCloudPasswordAsync()
@@ -1760,6 +1823,179 @@ fun DevConsoleDialog(
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 9.sp
                                     )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(NothingColors.SurfaceElevated)
+                                    .border(1.dp, NothingColors.Border, RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        showTgBotPanel = !showTgBotPanel
+                                        if (showTgBotPanel) {
+                                            scope.launch {
+                                                val (_, cid) = com.nothingtube.app.data.DpiReportSender.syncTelegramConfigFromCloud(context, force = true)
+                                                if (cid.isNotBlank() && tgChatIdInput.isBlank()) tgChatIdInput = cid
+                                            }
+                                        }
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                            ) {
+                                Text(
+                                    text = "TELEGRAM-БОТ ОТЧЁТОВ ОБХОДА",
+                                    color = NothingColors.White,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 9.5.sp
+                                )
+                                Text(
+                                    text = if (showTgBotPanel) "СКРЫТЬ" else "НАСТРОИТЬ",
+                                    color = Color(0xFF30D158),
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 9.sp
+                                )
+                            }
+                            if (showTgBotPanel) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(7.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(NothingColors.SurfaceElevated)
+                                        .border(1.dp, NothingColors.Border, RoundedCornerShape(14.dp))
+                                        .padding(10.dp)
+                                ) {
+                                    Text(
+                                        text = if (com.nothingtube.app.data.DpiReportSender.isConfiguredLocally(context)) "Бот подключён (Chat ID: $tgChatIdInput)" else "Вставь токен от @BotFather и свой Chat ID",
+                                        color = NothingColors.TextSecondary,
+                                        fontSize = 10.sp
+                                    )
+                                    androidx.compose.material3.OutlinedTextField(
+                                        value = tgTokenInput,
+                                        onValueChange = { tgTokenInput = it },
+                                        placeholder = { Text("Bot Token (123456:ABC...)", color = NothingColors.TextMuted, fontSize = 11.sp) },
+                                        singleLine = true,
+                                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                                        shape = RoundedCornerShape(11.dp),
+                                        colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                                            focusedContainerColor = NothingColors.Surface,
+                                            unfocusedContainerColor = NothingColors.Surface,
+                                            focusedBorderColor = NothingColors.Red,
+                                            unfocusedBorderColor = NothingColors.Border,
+                                            focusedTextColor = NothingColors.White,
+                                            unfocusedTextColor = NothingColors.White,
+                                            cursorColor = NothingColors.Red
+                                        ),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    androidx.compose.material3.OutlinedTextField(
+                                        value = tgChatIdInput,
+                                        onValueChange = { tgChatIdInput = it },
+                                        placeholder = { Text("Chat ID (например, 123456789 или -100...)", color = NothingColors.TextMuted, fontSize = 11.sp) },
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(11.dp),
+                                        colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                                            focusedContainerColor = NothingColors.Surface,
+                                            unfocusedContainerColor = NothingColors.Surface,
+                                            focusedBorderColor = NothingColors.Red,
+                                            unfocusedBorderColor = NothingColors.Border,
+                                            focusedTextColor = NothingColors.White,
+                                            unfocusedTextColor = NothingColors.White,
+                                            cursorColor = NothingColors.Red
+                                        ),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(NothingColors.Red)
+                                                .clickable(enabled = !tgBusy) {
+                                                    tgBusy = true
+                                                    scope.launch {
+                                                        val res = com.nothingtube.app.data.DpiReportSender.saveTelegramConfigToCloud(context, tgTokenInput, tgChatIdInput)
+                                                        statusNote = res.getOrElse { it.message ?: "Ошибка" }
+                                                        if (res.isSuccess) tgTokenInput = ""
+                                                        tgBusy = false
+                                                    }
+                                                }
+                                                .padding(vertical = 9.dp)
+                                        ) {
+                                            Text(if (tgBusy) "..." else "СОХРАНИТЬ", color = Color.White, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 9.sp)
+                                        }
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(NothingColors.Surface)
+                                                .border(1.dp, NothingColors.Border, RoundedCornerShape(10.dp))
+                                                .clickable(enabled = !tgBusy) {
+                                                    tgBusy = true
+                                                    scope.launch {
+                                                        val res = com.nothingtube.app.data.DpiReportSender.sendTestBotMessage(context)
+                                                        statusNote = res.getOrElse { it.message ?: "Ошибка теста" }
+                                                        tgBusy = false
+                                                    }
+                                                }
+                                                .padding(vertical = 9.dp)
+                                        ) {
+                                            Text("ТЕСТ БОТА", color = NothingColors.White, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 9.sp)
+                                        }
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(NothingColors.Surface)
+                                                .border(1.dp, NothingColors.Border, RoundedCornerShape(10.dp))
+                                                .clickable(enabled = !tgBusy) {
+                                                    tgBusy = true
+                                                    showDpiCloudList = true
+                                                    scope.launch {
+                                                        val res = com.nothingtube.app.data.DpiReportSender.fetchCloudDpiReports()
+                                                        res.onSuccess { dpiCloudReports = it }
+                                                            .onFailure { statusNote = it.message ?: "Ошибка загрузки" }
+                                                        tgBusy = false
+                                                    }
+                                                }
+                                                .padding(vertical = 9.dp)
+                                        ) {
+                                            Text("ОБЛАКО (${dpiCloudReports.size})", color = Color(0xFF30D158), fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 8.5.sp)
+                                        }
+                                    }
+                                    if (showDpiCloudList) {
+                                        if (dpiCloudReports.isEmpty()) {
+                                            Text("Облачных отчётов об обходе пока нет", color = NothingColors.TextMuted, fontSize = 10.sp)
+                                        } else {
+                                            dpiCloudReports.take(6).forEach { rep ->
+                                                Column(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clip(RoundedCornerShape(10.dp))
+                                                        .background(NothingColors.Surface)
+                                                        .clickable {
+                                                            clipboard.setText(androidx.compose.ui.text.AnnotatedString("${rep.device}\n${rep.network} | ${rep.preset}\n${rep.reason}\n${rep.logs}"))
+                                                            statusNote = "Отчёт скопирован"
+                                                        }
+                                                        .padding(8.dp)
+                                                ) {
+                                                    Text("${rep.network} • ${rep.preset}", color = Color(0xFF30D158), fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 9.sp)
+                                                    Text(rep.device, color = NothingColors.White, fontSize = 9.5.sp)
+                                                    Text(rep.reason, color = NothingColors.TextSecondary, fontSize = 9.sp)
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
 

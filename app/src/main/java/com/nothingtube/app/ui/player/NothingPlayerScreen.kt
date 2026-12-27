@@ -1318,6 +1318,85 @@ fun NothingPlayerScreen(
         }
     }
 
+    val curIsFullscreenAuto by rememberUpdatedState(isFullscreen)
+    val curAutoRotateEligible by rememberUpdatedState(
+        !isMinimized && !inPip && !isRoadMode && !isScreenLocked &&
+            !com.nothingtube.app.ui.theme.isLargeScreenDevice(context)
+    )
+    val curIsHorizontalVideo by rememberUpdatedState(
+        run {
+            val vw = if (usingExo) exoLiveWidth else webState.actualWidth
+            val vh = if (usingExo) exoLiveHeight else webState.actualHeight
+            vw > 0 && vh > 0 && vw > (vh * 1.05f)
+        }
+    )
+    DisposableEffect(context) {
+        val rotHandler = Handler(Looper.getMainLooper())
+        var lastStableZone = 0
+        var pendingZone = 0
+        var pendingRunnable: Runnable? = null
+
+        val orientationListener = object : android.view.OrientationEventListener(context) {
+            override fun onOrientationChanged(orientation: Int) {
+                if (orientation == ORIENTATION_UNKNOWN) return
+                if (!curAutoRotateEligible || !curIsHorizontalVideo) return
+                val sysAutoRotate = try {
+                    android.provider.Settings.System.getInt(
+                        context.contentResolver,
+                        android.provider.Settings.System.ACCELEROMETER_ROTATION,
+                        0
+                    ) == 1
+                } catch (_: Throwable) {
+                    false
+                }
+                if (!sysAutoRotate) return
+
+                val zone = when {
+                    orientation in 60..120 || orientation in 240..300 -> 2
+                    orientation <= 30 || orientation >= 330 -> 1
+                    else -> 0
+                }
+                if (zone == 0) return
+                if (lastStableZone == 0) {
+                    lastStableZone = zone
+                    if (zone == 2 && !curIsFullscreenAuto) {
+                        isFullscreen = true
+                    }
+                    return
+                }
+                if (zone == lastStableZone) {
+                    pendingRunnable?.let { rotHandler.removeCallbacks(it) }
+                    pendingRunnable = null
+                    pendingZone = 0
+                    return
+                }
+                if (zone == pendingZone) return
+                pendingZone = zone
+                pendingRunnable?.let { rotHandler.removeCallbacks(it) }
+                val task = Runnable {
+                    pendingRunnable = null
+                    lastStableZone = zone
+                    pendingZone = 0
+                    if (!curAutoRotateEligible || !curIsHorizontalVideo) return@Runnable
+                    if (zone == 2 && !curIsFullscreenAuto) {
+                        isFullscreen = true
+                    } else if (zone == 1 && curIsFullscreenAuto) {
+                        exitFullscreen()
+                    }
+                }
+                pendingRunnable = task
+                rotHandler.postDelayed(task, 420L)
+            }
+        }
+        if (orientationListener.canDetectOrientation()) {
+            orientationListener.enable()
+        }
+        onDispose {
+            pendingRunnable?.let { rotHandler.removeCallbacks(it) }
+            orientationListener.disable()
+        }
+    }
+
     BackHandler(enabled = !isMinimized && !inPip) {
         when {
             isRoadMode -> isRoadMode = false
@@ -4101,6 +4180,8 @@ fun NothingPlayerScreen(
                 }
                 if (!compactMini && !inPip) {
                     if (loadTimedOut && showLoadingPoster) {
+                        var dpiReportBusy by remember(initialVideo.url, streamReloadNonce) { mutableStateOf(false) }
+                        var dpiReportMsg by remember(initialVideo.url, streamReloadNonce) { mutableStateOf<String?>(null) }
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
@@ -4117,33 +4198,58 @@ fun NothingPlayerScreen(
                                 )
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
-                                    text = "Возможно, это платный фильм (DRM) или сбой сети",
-                                    color = Color(0xFFB5B8C4),
+                                    text = dpiReportMsg ?: "Возможно, это платный фильм (DRM) или сбой обхода",
+                                    color = if (dpiReportMsg != null) Color(0xFF30D158) else Color(0xFFB5B8C4),
                                     fontSize = 11.5.sp,
                                     textAlign = androidx.compose.ui.text.style.TextAlign.Center
                                 )
                                 Spacer(modifier = Modifier.height(10.dp))
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(Color(0xFF232632))
-                                        .clickable {
-                                            loadTimedOut = false
-                                            nativeErrorCount = 0
-                                            forceSkipHls = false
-                                            retriedAfter403 = false
-                                            useWebFallback = false
-                                            exoFirstFrame = false
-                                            webHadReady = false
-                                            webState = WebPlayerState()
-                                            streamReloadNonce++
-                                        }
-                                        .padding(horizontal = 16.dp, vertical = 7.dp)
-                                ) {
-                                    Icon(Icons.Rounded.Refresh, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Повторить", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(Color(0xFF232632))
+                                            .clickable {
+                                                loadTimedOut = false
+                                                nativeErrorCount = 0
+                                                forceSkipHls = false
+                                                retriedAfter403 = false
+                                                useWebFallback = false
+                                                exoFirstFrame = false
+                                                webHadReady = false
+                                                webState = WebPlayerState()
+                                                streamReloadNonce++
+                                            }
+                                            .padding(horizontal = 14.dp, vertical = 7.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.Refresh, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Повторить", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                                    }
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(Color(0xFF1D2330))
+                                            .border(0.8.dp, Color(0x44FFFFFF), CircleShape)
+                                            .clickable(enabled = !dpiReportBusy) {
+                                                dpiReportBusy = true
+                                                dpiReportMsg = "Отправка отчёта..."
+                                                scope.launch {
+                                                    val res = com.nothingtube.app.data.DpiReportSender.sendDpiReport(
+                                                        context = context,
+                                                        reason = "Таймаут загрузки видео (15с)",
+                                                        videoId = videoId
+                                                    )
+                                                    dpiReportMsg = res.getOrElse { it.message ?: "Ошибка отправки" }
+                                                    dpiReportBusy = false
+                                                }
+                                            }
+                                            .padding(horizontal = 13.dp, vertical = 7.dp)
+                                    ) {
+                                        Text(if (dpiReportBusy) "Отправка..." else "Отчёт об обходе", color = Color.White, fontWeight = FontWeight.Medium, fontSize = 11.5.sp)
+                                    }
                                 }
                             }
                         }

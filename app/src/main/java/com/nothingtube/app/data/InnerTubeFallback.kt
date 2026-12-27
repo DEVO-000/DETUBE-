@@ -46,6 +46,12 @@ object InnerTubeFallback {
     @Volatile private var lastDpiPresetVerifiedAtMs: Long = 0L
     @Volatile private var lastDpiPresetVerifiedId: String? = null
     @Volatile private var botCheckDetectedAtMs: Long = 0L
+    @Volatile private var tvAuthBrokenAtMs: Long = 0L
+
+    private fun isTvAuthBroken(): Boolean {
+        val ts = tvAuthBrokenAtMs
+        return ts > 0L && (System.currentTimeMillis() - ts) < 900_000L
+    }
     private val nativeRuAudioCache = android.util.LruCache<String, RussianAudioTrack>(64)
     private val audioTracksCache = android.util.LruCache<String, List<YouTubeAudioTrackOption>>(64)
     private val videoIdCache = android.util.LruCache<String, String>(256)
@@ -63,6 +69,7 @@ object InnerTubeFallback {
         lastDpiPresetVerifiedAtMs = 0L
         lastDpiPresetVerifiedId = null
         botCheckDetectedAtMs = 0L
+        tvAuthBrokenAtMs = 0L
     }
 
     fun getCachedYouTubeAudioTracks(videoId: String?): List<YouTubeAudioTrackOption> {
@@ -590,9 +597,11 @@ object InnerTubeFallback {
         if (filteredProfiles.isEmpty()) {
             throw IllegalStateException("IP ограничен бот-проверкой YouTube")
         }
-        val preferred = (if (isVpn) lastWorkingProfileVpn else lastWorkingProfileDpi) ?: lastWorkingProfileLabel
+        val rawPref = (if (isVpn) lastWorkingProfileVpn else lastWorkingProfileDpi) ?: lastWorkingProfileLabel
+        val preferred = if (rawPref == "TV_AUTH" && isTvAuthBroken()) null else rawPref
         val activeProfiles = filteredProfiles.sortedWith(
-            compareByDescending<ClientProfile> { it.label == preferred }
+            compareBy<ClientProfile> { it.label == "TV_AUTH" && isTvAuthBroken() }
+                .thenByDescending { it.label == preferred }
                 .thenByDescending { it.label == "ANDROID_VR" }
                 .thenBy { it.preferHls }
         )
@@ -609,8 +618,8 @@ object InnerTubeFallback {
             launch(Dispatchers.IO) {
                 var sent = false
                 try {
-                    if (idx >= 2) {
-                        delay(if (idx == 2) 120L else 240L)
+                    if (idx >= 3) {
+                        delay(110L)
                     }
                     if (!forDownload && !profile.supportsWebAuth && (isBotCheckActive() || botCheckSignal.isCompleted)) {
                         return@launch
@@ -649,6 +658,17 @@ object InnerTubeFallback {
                     ) {
                         botCheckDetectedAtMs = System.currentTimeMillis()
                         botCheckSignal.complete(Unit)
+                    }
+                    if (profile.label == "TV_AUTH" && (
+                            rawErr.contains("перезагрузить", ignoreCase = true) ||
+                            rawErr.contains("reload", ignoreCase = true) ||
+                            rawErr.contains("LOGIN_REQUIRED", ignoreCase = true)
+                        )
+                    ) {
+                        tvAuthBrokenAtMs = System.currentTimeMillis()
+                        if (lastWorkingProfileLabel == "TV_AUTH") lastWorkingProfileLabel = null
+                        if (lastWorkingProfileVpn == "TV_AUTH") lastWorkingProfileVpn = null
+                        if (lastWorkingProfileDpi == "TV_AUTH") lastWorkingProfileDpi = null
                     }
                     val msg = "${profile.label}: $rawErr"
                     errors.add(msg)

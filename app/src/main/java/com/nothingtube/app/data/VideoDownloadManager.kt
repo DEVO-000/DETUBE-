@@ -1048,7 +1048,15 @@ object VideoDownloadManager {
                         low.contains("410") ||
                         low.contains("stream was reset") ||
                         low.contains("internal_error") ||
-                        low.contains("unexpected end of stream")
+                        low.contains("unexpected end") ||
+                        low.contains("timeout") ||
+                        low.contains("reset") ||
+                        low.contains("eof") ||
+                        low.contains("closed") ||
+                        low.contains("ssl") ||
+                        low.contains("broken pipe") ||
+                        low.contains("перезагрузить") ||
+                        low.contains("пустой поток")
                     if (!canRecover || videoId.isNullOrBlank()) throw firstErr
 
                     var recovered = false
@@ -1059,18 +1067,26 @@ object VideoDownloadManager {
                         tmpTs.delete()
                         outFile.delete()
                         updateTask(ActiveDownloadTask(taskId, cleanTitle, quality.label, 2, "Обновление ссылки для докачки..."))
-                        NetworkClient.log("DL 403/сбой — запрашиваю свежий поток ($videoId)")
-                        freshDetails = InnerTubeFallback.fetchStreamDetailsFast("https://www.youtube.com/watch?v=$videoId")
+                        NetworkClient.log("DL сбой ($low) — запрашиваю свежий поток ($videoId)")
+                        val targetUrl = "https://www.youtube.com/watch?v=$videoId"
+                        val freshList = YouTubeRepository.loadDownloadQualities(targetUrl, forceRefresh = true)
+                        freshDetails = YouTubeRepository.getCachedStream(targetUrl)
                         val freshQ = if (isAudioOnly) {
-                            freshDetails.qualities.firstOrNull { it.height <= 1 }
+                            freshList.firstOrNull { it.height <= 1 }
                         } else {
-                            freshDetails.qualities
+                            freshList
                                 .filter { it.height >= 144 && !it.isHls }
                                 .minByOrNull { kotlin.math.abs(it.height - quality.height) }
-                                ?: freshDetails.qualities.firstOrNull { it.height >= 144 }
+                                ?: freshList.firstOrNull { it.height >= 144 }
                         }
                         if (freshQ != null) {
-                            curResumeRec = curResumeRec.copy(videoUrl = freshQ.videoUrl, audioUrl = freshQ.audioUrl, userAgent = freshQ.userAgent)
+                            curResumeRec = curResumeRec.copy(
+                                videoUrl = freshQ.videoUrl,
+                                audioUrl = freshQ.audioUrl,
+                                isVideoOnly = freshQ.isVideoOnly,
+                                isHls = freshQ.isHls,
+                                userAgent = freshQ.userAgent
+                            )
                             saveResumeRecord(curResumeRec)
                             executeQuality(freshQ, freshQ.userAgent, ruAudioPair, forceSeq = true)
                             recovered = true
@@ -1347,50 +1363,64 @@ object VideoDownloadManager {
                 checkCancelled(taskId)
                 val endByte = if (totalLength > 0L) minOf(downloaded + SEQ_CHUNK_BYTES - 1L, totalLength - 1L) else downloaded + SEQ_CHUNK_BYTES - 1L
                 if (endByte < downloaded) break
-                val call = newTrackedCall(taskId, buildMediaRequest(url, userAgent, "bytes=$downloaded-$endByte"))
                 var chunkRead = 0L
-                try {
-                    call.execute().use { resp ->
-                        if (resp.code == 416) {
-                            onProgress(100)
-                            return true
-                        }
-                        if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
-                        if (resp.code != 206) return false
-                        val cr = resp.header("Content-Range") ?: ""
-                        val slash = cr.lastIndexOf('/')
-                        if (slash > 0) {
-                            val parsed = cr.substring(slash + 1).trim().toLongOrNull() ?: -1L
-                            if (parsed > 0L) {
-                                if (expectedTotalBytes > 0L && parsed != expectedTotalBytes) {
-                                    return false
-                                }
-                                totalLength = parsed
-                                onTotalLengthKnown?.invoke(parsed)
+                var chunkErr: Throwable? = null
+                for (attempt in 1..3) {
+                    checkCancelled(taskId)
+                    val call = newTrackedCall(taskId, buildMediaRequest(url, userAgent, "bytes=$downloaded-$endByte"))
+                    try {
+                        call.execute().use { resp ->
+                            if (resp.code == 416) {
+                                onProgress(100)
+                                return true
                             }
-                        }
-                        val body = resp.body ?: throw IllegalStateException("Пустой поток")
-                        body.byteStream().use { input ->
-                            while (true) {
-                                checkCancelled(taskId)
-                                val n = input.read(buf)
-                                if (n <= 0) break
-                                output.write(buf, 0, n)
-                                downloaded += n
-                                chunkRead += n
-                                if (totalLength > 0L) {
-                                    val pct = ((downloaded * 100L) / totalLength).toInt().coerceIn(0, 100)
-                                    if (pct != lastReported && (pct - lastReported >= 2 || pct == 100)) {
-                                        lastReported = pct
-                                        onProgress(pct)
+                            if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
+                            if (resp.code != 206) return false
+                            val cr = resp.header("Content-Range") ?: ""
+                            val slash = cr.lastIndexOf('/')
+                            if (slash > 0) {
+                                val parsed = cr.substring(slash + 1).trim().toLongOrNull() ?: -1L
+                                if (parsed > 0L) {
+                                    if (expectedTotalBytes > 0L && parsed != expectedTotalBytes) {
+                                        return false
+                                    }
+                                    totalLength = parsed
+                                    onTotalLengthKnown?.invoke(parsed)
+                                }
+                            }
+                            val body = resp.body ?: throw IllegalStateException("Пустой поток")
+                            body.byteStream().use { input ->
+                                while (true) {
+                                    checkCancelled(taskId)
+                                    val n = input.read(buf)
+                                    if (n <= 0) break
+                                    output.write(buf, 0, n)
+                                    downloaded += n
+                                    chunkRead += n
+                                    if (totalLength > 0L) {
+                                        val pct = ((downloaded * 100L) / totalLength).toInt().coerceIn(0, 100)
+                                        if (pct != lastReported && (pct - lastReported >= 2 || pct == 100)) {
+                                            lastReported = pct
+                                            onProgress(pct)
+                                        }
                                     }
                                 }
                             }
                         }
+                        chunkErr = null
+                        break
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (t: Throwable) {
+                        chunkErr = t
+                        val lowMsg = (t.message ?: "").lowercase(Locale.US)
+                        if (lowMsg.contains("http 403") || lowMsg.contains("http 410") || attempt >= 3) throw t
+                        try { Thread.sleep(320L * attempt) } catch (_: InterruptedException) {}
+                    } finally {
+                        untrackCall(taskId, call)
                     }
-                } finally {
-                    untrackCall(taskId, call)
                 }
+                if (chunkErr != null) throw chunkErr
                 if (chunkRead <= 0L) break
                 if (totalLength > 0L && downloaded >= totalLength) break
             }
@@ -1513,7 +1543,9 @@ object VideoDownloadManager {
         onTotalLengthKnown: ((Long) -> Unit)? = null,
         onProgress: (Int) -> Unit
     ) {
-        val chunkSize = if (AppSettings.liteModeEnabled.value) 2L * 1024L * 1024L else PARALLEL_CHUNK_BYTES
+        val isDpiActive = !NothingDpiProxy.isVpnActive.value && AppSettings.dpiBypassMode.value != "off"
+        val chunkSize = if (AppSettings.liteModeEnabled.value || isDpiActive) 2L * 1024L * 1024L else PARALLEL_CHUNK_BYTES
+        val workers = if (isDpiActive) 2 else PARALLEL_WORKERS
         val buf = ByteArray(128 * 1024)
         var downloaded = 0L
         var totalLength = -1L
@@ -1571,7 +1603,7 @@ object VideoDownloadManager {
                     ranges.add(pos to end)
                     pos = end + 1L
                 }
-                for (batch in ranges.chunked(PARALLEL_WORKERS)) {
+                for (batch in ranges.chunked(workers)) {
                     checkCancelled(taskId)
                     val parts = coroutineScope {
                         batch.map { (start, end) ->
@@ -1606,15 +1638,27 @@ object VideoDownloadManager {
     }
 
     private fun fetchRangeBytes(taskId: String, url: String, ua: String, start: Long, end: Long): ByteArray {
-        val call = newTrackedCall(taskId, buildMediaRequest(url, ua, "bytes=$start-$end"))
-        try {
-            call.execute().use { resp ->
-                if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
-                return resp.body?.bytes() ?: ByteArray(0)
+        var lastErr: Throwable? = null
+        for (attempt in 1..3) {
+            checkCancelled(taskId)
+            val call = newTrackedCall(taskId, buildMediaRequest(url, ua, "bytes=$start-$end"))
+            try {
+                call.execute().use { resp ->
+                    if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
+                    return resp.body?.bytes() ?: ByteArray(0)
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                lastErr = t
+                val lowMsg = (t.message ?: "").lowercase(Locale.US)
+                if (lowMsg.contains("http 403") || lowMsg.contains("http 410") || attempt >= 3) throw t
+                try { Thread.sleep(300L * attempt) } catch (_: InterruptedException) {}
+            } finally {
+                untrackCall(taskId, call)
             }
-        } finally {
-            untrackCall(taskId, call)
         }
+        throw (lastErr ?: IllegalStateException("Range download failed"))
     }
 
     private suspend fun downloadHlsStream(
@@ -1795,7 +1839,8 @@ object VideoDownloadManager {
                             val attempts = listOf(userAgent, SAFARI_UA)
                             var lastCode = 0
                             var bytes: ByteArray? = null
-                            for (ua in attempts) {
+                            for (tryIdx in 0 until 3) {
+                                val ua = attempts[tryIdx.coerceAtMost(attempts.lastIndex)]
                                 checkCancelled(taskId)
                                 val call = newTrackedCall(taskId, buildMediaRequest(segUrl, ua))
                                 try {
@@ -1805,6 +1850,10 @@ object VideoDownloadManager {
                                             bytes = resp.body?.bytes() ?: throw IllegalStateException("Пустой сегмент")
                                         }
                                     }
+                                } catch (ce: CancellationException) {
+                                    throw ce
+                                } catch (_: Throwable) {
+                                    if (tryIdx < 2) kotlinx.coroutines.delay(260L * (tryIdx + 1))
                                 } finally {
                                     untrackCall(taskId, call)
                                 }
