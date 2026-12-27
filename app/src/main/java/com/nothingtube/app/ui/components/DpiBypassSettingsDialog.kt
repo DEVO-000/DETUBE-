@@ -1309,8 +1309,8 @@ fun DevConsoleDialog(
     val bugReports by com.nothingtube.app.data.CrashBugTracker.reports.collectAsState()
     var passInput by remember { mutableStateOf("") }
     var authError by remember { mutableStateOf<String?>(null) }
-    var failCount by remember { mutableStateOf(0) }
-    var lockSeconds by remember { mutableStateOf(0) }
+    var failCount by remember { mutableStateOf(com.nothingtube.app.data.DevModeManager.getFailCount()) }
+    var lockSeconds by remember { mutableStateOf(com.nothingtube.app.data.DevModeManager.remainingLockSeconds()) }
     var activeTab by remember { mutableStateOf("sys") }
     var logFilter by remember { mutableStateOf("all") }
     var showBugTracker by remember { mutableStateOf(false) }
@@ -1496,20 +1496,25 @@ fun DevConsoleDialog(
                         } catch (_: Throwable) {}
                     }
                     fun attemptUnlock() {
-                        if (lockSeconds > 0) return
+                        val remLock = com.nothingtube.app.data.DevModeManager.remainingLockSeconds()
+                        if (remLock > 0) {
+                            lockSeconds = remLock
+                            return
+                        }
                         if (com.nothingtube.app.data.DevModeManager.verifyPassword(passInput)) {
                             com.nothingtube.app.data.NothingHaptics.confirm()
                             kbController?.hide()
                             passInput = ""
                             authError = null
                             failCount = 0
+                            lockSeconds = 0
                         } else {
                             com.nothingtube.app.data.NothingHaptics.tap()
-                            failCount += 1
                             passInput = ""
-                            if (failCount >= 5) {
-                                failCount = 0
-                                lockSeconds = 15
+                            val newLock = com.nothingtube.app.data.DevModeManager.remainingLockSeconds()
+                            failCount = com.nothingtube.app.data.DevModeManager.getFailCount()
+                            if (newLock > 0) {
+                                lockSeconds = newLock
                                 authError = null
                             } else {
                                 authError = "Неверный пароль (попытка $failCount/5)"
@@ -2012,14 +2017,14 @@ fun DevConsoleDialog(
                                         .padding(10.dp)
                                 ) {
                                     Text(
-                                        text = if (com.nothingtube.app.data.DpiReportSender.isConfiguredLocally(context)) "Бот подключён (Chat ID: $tgChatIdInput)" else "Вставь токен от @BotFather и свой Chat ID",
+                                        text = if (com.nothingtube.app.data.DpiReportSender.isConfiguredLocally(context)) "Отправка настроена локально (Chat ID: $tgChatIdInput)" else "Вставь HTTPS Webhook URL (рекомендуется) или локальный Bot Token",
                                         color = NothingColors.TextSecondary,
                                         fontSize = 10.sp
                                     )
                                     androidx.compose.material3.OutlinedTextField(
                                         value = tgTokenInput,
                                         onValueChange = { tgTokenInput = it },
-                                        placeholder = { Text("Bot Token (123456:ABC...)", color = NothingColors.TextMuted, fontSize = 11.sp) },
+                                        placeholder = { Text("Webhook https://... или Bot Token", color = NothingColors.TextMuted, fontSize = 11.sp) },
                                         singleLine = true,
                                         visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                                         shape = RoundedCornerShape(11.dp),
@@ -2267,7 +2272,7 @@ fun DevConsoleDialog(
                             if (showPassChange) {
                                 Spacer(modifier = Modifier.height(8.dp))
                                 Text(
-                                    text = "Глобальный пароль ($cloudPinStatus) — применится у всех сразу",
+                                    text = "Смена пароля ($cloudPinStatus) • клиентская запись в Firebase закрыта",
                                     color = NothingColors.TextSecondary,
                                     fontSize = 10.sp
                                 )
@@ -2276,7 +2281,7 @@ fun DevConsoleDialog(
                                     androidx.compose.material3.OutlinedTextField(
                                         value = newPassInput,
                                         onValueChange = { newPassInput = it },
-                                        placeholder = { Text("Новый глобальный пароль (от 4)", color = NothingColors.TextMuted, fontSize = 11.5.sp) },
+                                        placeholder = { Text("Новый пароль (от 6 символов)", color = NothingColors.TextMuted, fontSize = 11.5.sp) },
                                         singleLine = true,
                                         visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                                         shape = RoundedCornerShape(12.dp),
@@ -2301,6 +2306,10 @@ fun DevConsoleDialog(
                                                 scope.launch {
                                                     val res = com.nothingtube.app.data.DevModeManager.changePasswordGlobal(newPassInput)
                                                     res.onSuccess { msg ->
+                                                        val cloudJson = com.nothingtube.app.data.DevModeManager.lastGeneratedCloudConfigJson
+                                                        if (cloudJson.isNotBlank()) {
+                                                            clipboard.setText(androidx.compose.ui.text.AnnotatedString(cloudJson))
+                                                        }
                                                         newPassInput = ""
                                                         showPassChange = false
                                                         statusNote = msg
@@ -3248,6 +3257,6 @@ private fun buildDevDiagnosticReport(
             appendLine("Audience: total=${audience.totalDownloads}, latest(${audience.latestTag})=${audience.latestDownloads}, stars=${audience.stars}")
         }
         appendLine("--- Logs (${logs.size}) ---")
-        logs.forEach { appendLine(it) }
+        logs.forEach { appendLine(com.nothingtube.app.data.SecureStorage.redactSensitive(it)) }
     }
 }

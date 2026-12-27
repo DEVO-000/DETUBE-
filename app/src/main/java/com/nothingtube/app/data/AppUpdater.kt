@@ -327,7 +327,7 @@ object AppUpdater {
     fun startDownloadAndInstall(context: Context) {
         val release = _state.value.availableRelease ?: return
         val apkUrl = release.apkUrl
-        if (!isTrustedApkUrl(apkUrl)) {
+        if (apkUrl.isNullOrBlank() || !isTrustedApkUrl(apkUrl)) {
             openReleasePage(context, release.htmlUrl)
             return
         }

@@ -3,23 +3,28 @@ package com.nothingtube.app.data
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.SystemClock
+import android.util.Base64
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import org.schabi.newpipe.extractor.Page
 import java.security.MessageDigest
+import java.security.SecureRandom
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.PBEKeySpec
 
 data class SavedActiveVideo(
     val video: VideoCardItem,
@@ -33,6 +38,10 @@ object AppSessionCache {
     private const val KEY_LAST_CATEGORY = "last_category"
     private const val KEY_ACTIVE_VIDEO_JSON = "last_active_video_json"
     private const val KEY_LAST_SEEN_VERSION = "last_seen_version"
+    private const val MAX_FEED_ITEMS = 120
+    private const val MAX_EXTRA_FEED_ITEMS = 180
+    private const val MAX_SHORTS_ITEMS = 100
+    private const val MAX_NOTIF_ITEMS = 80
 
     @Volatile var restoredActiveVideo: SavedActiveVideo? = null
     @Volatile var lastActiveMinimized: Boolean = false
@@ -43,22 +52,48 @@ object AppSessionCache {
 
     @Volatile var cachedCategory: String? = null
     @Volatile var cachedLoggedIn: Boolean? = null
-    @Volatile var feedItems: List<VideoCardItem> = emptyList()
+
+    private var _feedItems: List<VideoCardItem> = emptyList()
+    var feedItems: List<VideoCardItem>
+        @Synchronized get() = _feedItems
+        @Synchronized set(value) {
+            _feedItems = if (value.size > MAX_FEED_ITEMS) value.takeLast(MAX_FEED_ITEMS) else value
+        }
+
     @Volatile var feedNextPage: Page? = null
     @Volatile var feedContinuation: String? = null
     @Volatile var feedQuery: String = ""
-    @Volatile var extraFeedItems: List<VideoCardItem> = emptyList()
+
+    private var _extraFeedItems: List<VideoCardItem> = emptyList()
+    var extraFeedItems: List<VideoCardItem>
+        @Synchronized get() = _extraFeedItems
+        @Synchronized set(value) {
+            _extraFeedItems = if (value.size > MAX_EXTRA_FEED_ITEMS) value.takeLast(MAX_EXTRA_FEED_ITEMS) else value
+        }
+
     @Volatile var extraFeedStep: Int = 0
     @Volatile var extraFeedGoogleCont: String? = null
     @Volatile var feedScrollIndex: Int = 0
     @Volatile var feedScrollOffset: Int = 0
 
-    @Volatile var globalShortsItems: List<VideoCardItem> = emptyList()
+    private var _globalShortsItems: List<VideoCardItem> = emptyList()
+    var globalShortsItems: List<VideoCardItem>
+        @Synchronized get() = _globalShortsItems
+        @Synchronized set(value) {
+            _globalShortsItems = if (value.size > MAX_SHORTS_ITEMS) value.takeLast(MAX_SHORTS_ITEMS) else value
+        }
+
     @Volatile var globalShortsNextPage: Page? = null
     @Volatile var globalShortsQuery: String = "#shorts"
     @Volatile var globalShortsGoogleCont: String? = null
 
-    @Volatile var notificationsList: List<NotificationEntry> = emptyList()
+    private var _notificationsList: List<NotificationEntry> = emptyList()
+    var notificationsList: List<NotificationEntry>
+        @Synchronized get() = _notificationsList
+        @Synchronized set(value) {
+            _notificationsList = if (value.size > MAX_NOTIF_ITEMS) value.take(MAX_NOTIF_ITEMS) else value
+        }
+
     @Volatile var lastNotifFetchMs: Long = 0L
 
     private var initialized = false
@@ -92,7 +127,7 @@ object AppSessionCache {
                 ed.remove(KEY_ACTIVE_VIDEO_JSON).apply()
                 return
             }
-            val obj = org.json.JSONObject().apply {
+            val obj = JSONObject().apply {
                 put("id", video.id)
                 put("url", video.url)
                 put("title", video.title)
@@ -115,7 +150,7 @@ object AppSessionCache {
     private fun decodeActiveVideo(raw: String?): SavedActiveVideo? {
         if (raw.isNullOrBlank()) return null
         return try {
-            val o = org.json.JSONObject(raw)
+            val o = JSONObject(raw)
             val url = o.optString("url", "").trim()
             if (url.isBlank()) return null
             if (url.startsWith("file://")) {
@@ -201,9 +236,11 @@ object UsageStatsManager {
     private const val KEY_ACTIVE_DAYS = "active_days_cnt"
     private const val KEY_LAST_DAY = "last_active_day"
 
+    private val statsScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile private var prefs: SharedPreferences? = null
     @Volatile private var sessionStartElapsedMs: Long = 0L
     @Volatile private var lastOpenedVideoKey: String? = null
+    @Volatile private var periodicFlushJob: Job? = null
 
     private val _stats = MutableStateFlow(UsageStatsSnapshot())
     val stats: StateFlow<UsageStatsSnapshot> = _stats.asStateFlow()
@@ -249,9 +286,21 @@ object UsageStatsManager {
         if (sessionStartElapsedMs == 0L) {
             sessionStartElapsedMs = SystemClock.elapsedRealtime()
         }
+        if (periodicFlushJob?.isActive != true) {
+            periodicFlushJob = statsScope.launch {
+                while (isActive && sessionStartElapsedMs > 0L) {
+                    delay(60_000L)
+                    if (sessionStartElapsedMs > 0L) {
+                        flushActiveSession(endSession = false)
+                    }
+                }
+            }
+        }
     }
 
     fun onAppBackground() {
+        periodicFlushJob?.cancel()
+        periodicFlushJob = null
         flushActiveSession(endSession = true)
     }
 
@@ -352,17 +401,24 @@ object DevModeManager {
     private const val PREFS_NAME = "nothingtube_dev_mode_v1"
     private const val KEY_PIN_HASH = "pin_hash"
     private const val KEY_UNLOCKED_HASH = "unlocked_pin_hash"
+    private const val KEY_FAIL_COUNT = "auth_fail_count"
+    private const val KEY_LOCK_UNTIL_MS = "auth_lock_until_ms"
+    private const val KEY_LOCK_TIER = "auth_lock_tier"
     private const val KEY_BETA_CHANNEL = "beta_update_channel"
     private const val KEY_DEV_OVERLAY = "dev_overlay"
     private const val KEY_FORCE_WEB = "force_web_player"
     private const val KEY_TURBO_SCROLL = "turbo_scroll"
     private const val KEY_SKIP_PROBE = "skip_stream_probe"
-    private const val DEFAULT_PASS = "2026"
+    private const val PBKDF2_PREFIX = "pbkdf2_v2:"
+    private const val PBKDF2_ITERATIONS = 30_000
     private const val CLOUD_DEV_URL = "https://nothingtube-sync-default-rtdb.europe-west1.firebasedatabase.app/rooms/NT_DEV_CFG.json"
-    private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
+    private val legacySha256Regex = Regex("^[0-9a-fA-F]{64}$")
     private val devScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val secureRandom = SecureRandom()
 
     @Volatile private var prefs: SharedPreferences? = null
+    @Volatile var lastGeneratedCloudConfigJson: String = ""
+        private set
 
     private val _isUnlocked = MutableStateFlow(false)
     val isUnlocked: StateFlow<Boolean> = _isUnlocked.asStateFlow()
@@ -393,11 +449,11 @@ object DevModeManager {
             prefs = sp
             var storedPin = sp.getString(KEY_PIN_HASH, null)
             if (storedPin.isNullOrBlank()) {
-                storedPin = hashPass(DEFAULT_PASS)
+                storedPin = hashPassLegacy("2026")
                 sp.edit().putString(KEY_PIN_HASH, storedPin).apply()
             }
             val unlockedHash = sp.getString(KEY_UNLOCKED_HASH, null)
-            _isUnlocked.value = !unlockedHash.isNullOrBlank() && unlockedHash == storedPin
+            _isUnlocked.value = !unlockedHash.isNullOrBlank() && constantTimeEquals(unlockedHash, storedPin)
             _betaChannelEnabled.value = sp.getBoolean(KEY_BETA_CHANNEL, false)
             _devOverlayEnabled.value = sp.getBoolean(KEY_DEV_OVERLAY, false)
             _forceWebPlayer.value = sp.getBoolean(KEY_FORCE_WEB, false)
@@ -405,6 +461,15 @@ object DevModeManager {
             _skipStreamProbe.value = sp.getBoolean(KEY_SKIP_PROBE, false)
         }
         syncCloudPasswordAsync()
+    }
+
+    private fun isValidStoredHash(raw: String): Boolean {
+        if (legacySha256Regex.matches(raw)) return true
+        if (raw.startsWith(PBKDF2_PREFIX)) {
+            val parts = raw.removePrefix(PBKDF2_PREFIX).split(":")
+            return parts.size == 2 && parts[0].length >= 16 && parts[1].length >= 32
+        }
+        return false
     }
 
     fun syncCloudPasswordAsync() {
@@ -421,15 +486,15 @@ object DevModeManager {
                     if (raw.startsWith("{")) {
                         val obj = JSONObject(raw)
                         val remoteHash = obj.optString("pinHash", "").trim()
-                        if (remoteHash.length == 64) {
+                        if (isValidStoredHash(remoteHash)) {
                             val sp = prefs
                             val prevUnlocked = sp?.getString(KEY_UNLOCKED_HASH, null)
                             sp?.edit()?.putString(KEY_PIN_HASH, remoteHash)?.apply()
-                            if (!prevUnlocked.isNullOrBlank() && prevUnlocked != remoteHash) {
+                            if (!prevUnlocked.isNullOrBlank() && !constantTimeEquals(prevUnlocked, remoteHash)) {
                                 sp.edit().remove(KEY_UNLOCKED_HASH).apply()
                                 _isUnlocked.value = false
                             }
-                            _cloudPinStatus.value = "Облако синхронизировано"
+                            _cloudPinStatus.value = "Синхронизировано (read-only)"
                         }
                     }
                 }
@@ -438,13 +503,45 @@ object DevModeManager {
         }
     }
 
+    fun remainingLockSeconds(): Int {
+        val until = prefs?.getLong(KEY_LOCK_UNTIL_MS, 0L) ?: 0L
+        val leftMs = until - System.currentTimeMillis()
+        return if (leftMs > 0L) ((leftMs + 999L) / 1000L).toInt() else 0
+    }
+
+    fun getFailCount(): Int = prefs?.getInt(KEY_FAIL_COUNT, 0) ?: 0
+
     fun verifyPassword(input: String): Boolean {
-        val stored = prefs?.getString(KEY_PIN_HASH, null) ?: hashPass(DEFAULT_PASS)
-        val inputHash = hashPass(input.trim())
-        val ok = inputHash == stored
+        if (remainingLockSeconds() > 0) return false
+        val sp = prefs
+        val stored = sp?.getString(KEY_PIN_HASH, null) ?: hashPassLegacy("2026")
+        val clean = input.trim()
+        val ok = verifyAgainstStored(clean, stored)
         if (ok) {
             _isUnlocked.value = true
-            prefs?.edit()?.putString(KEY_UNLOCKED_HASH, inputHash)?.apply()
+            sp?.edit()
+                ?.putString(KEY_UNLOCKED_HASH, stored)
+                ?.putInt(KEY_FAIL_COUNT, 0)
+                ?.putInt(KEY_LOCK_TIER, 0)
+                ?.remove(KEY_LOCK_UNTIL_MS)
+                ?.apply()
+        } else {
+            val fails = (sp?.getInt(KEY_FAIL_COUNT, 0) ?: 0) + 1
+            if (fails >= 5) {
+                val tier = (sp?.getInt(KEY_LOCK_TIER, 0) ?: 0).coerceAtMost(3)
+                val lockSec = when (tier) {
+                    0 -> 15L
+                    1 -> 60L
+                    else -> 300L
+                }
+                sp?.edit()
+                    ?.putInt(KEY_FAIL_COUNT, 0)
+                    ?.putInt(KEY_LOCK_TIER, tier + 1)
+                    ?.putLong(KEY_LOCK_UNTIL_MS, System.currentTimeMillis() + lockSec * 1000L)
+                    ?.apply()
+            } else {
+                sp?.edit()?.putInt(KEY_FAIL_COUNT, fails)?.apply()
+            }
         }
         return ok
     }
@@ -457,50 +554,27 @@ object DevModeManager {
 
     fun changePassword(newPass: String): Boolean {
         val clean = newPass.trim()
-        if (clean.length < 4) return false
-        val newHash = hashPass(clean)
+        if (clean.length < 6) return false
+        val newHash = hashPassPbkdf2(clean)
         prefs?.edit()
             ?.putString(KEY_PIN_HASH, newHash)
             ?.putString(KEY_UNLOCKED_HASH, newHash)
             ?.apply()
         _isUnlocked.value = true
-        NetworkClient.log("Пароль Dev-режима обновлён")
+        lastGeneratedCloudConfigJson = JSONObject().apply {
+            put("pinHash", newHash)
+            put("updatedAt", System.currentTimeMillis())
+        }.toString()
+        NetworkClient.log("Пароль Dev-режима обновлён (PBKDF2)")
         return true
     }
 
     suspend fun changePasswordGlobal(newPass: String): Result<String> = withContext(Dispatchers.IO) {
         val clean = newPass.trim()
-        if (clean.length < 4) return@withContext Result.failure(IllegalArgumentException("Минимум 4 символа"))
-        val newHash = hashPass(clean)
-        prefs?.edit()
-            ?.putString(KEY_PIN_HASH, newHash)
-            ?.putString(KEY_UNLOCKED_HASH, newHash)
-            ?.apply()
-        _isUnlocked.value = true
-        try {
-            val body = JSONObject().apply {
-                put("pinHash", newHash)
-                put("updatedAt", System.currentTimeMillis())
-            }
-            val req = Request.Builder()
-                .url(CLOUD_DEV_URL)
-                .put(body.toString().toRequestBody(JSON_MEDIA))
-                .header("Accept", "application/json")
-                .header("Content-Type", "application/json")
-                .build()
-            NetworkClient.probeHttpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) {
-                    _cloudPinStatus.value = "Локально (HTTP ${resp.code})"
-                    return@withContext Result.failure(IllegalStateException("Сохранён локально, но Firebase HTTP ${resp.code}"))
-                }
-            }
-            _cloudPinStatus.value = "Облако обновлено"
-            NetworkClient.log("Dev: глобальный пароль обновлён в Firebase")
-            Result.success("Пароль обновлён глобально у всех пользователей")
-        } catch (t: Throwable) {
-            _cloudPinStatus.value = "Локально (нет сети)"
-            Result.failure(IllegalStateException("Сохранён локально, ошибка облака: ${t.javaClass.simpleName}"))
-        }
+        if (clean.length < 6) return@withContext Result.failure(IllegalArgumentException("Минимум 6 символов"))
+        changePassword(clean)
+        _cloudPinStatus.value = "Локально (PBKDF2)"
+        Result.success("Пароль обновлён локально (PBKDF2). JSON для Firebase Console (NT_DEV_CFG) скопирован в буфер")
     }
 
     fun setBetaChannelEnabled(enabled: Boolean) {
@@ -532,7 +606,41 @@ object DevModeManager {
         NetworkClient.log("Dev: пропуск проверки потоков = ${if (enabled) "ВКЛ" else "ВЫКЛ"}")
     }
 
-    private fun hashPass(raw: String): String {
+    private fun verifyAgainstStored(raw: String, stored: String): Boolean {
+        if (stored.startsWith(PBKDF2_PREFIX)) {
+            val parts = stored.removePrefix(PBKDF2_PREFIX).split(":")
+            if (parts.size != 2) return false
+            return try {
+                val salt = Base64.decode(parts[0], Base64.DEFAULT)
+                val expected = Base64.decode(parts[1], Base64.DEFAULT)
+                val actual = derivePbkdf2(raw, salt)
+                MessageDigest.isEqual(actual, expected)
+            } catch (_: Throwable) {
+                false
+            }
+        }
+        return constantTimeEquals(hashPassLegacy(raw), stored)
+    }
+
+    private fun constantTimeEquals(a: String, b: String): Boolean {
+        return MessageDigest.isEqual(a.toByteArray(Charsets.UTF_8), b.toByteArray(Charsets.UTF_8))
+    }
+
+    private fun derivePbkdf2(raw: String, salt: ByteArray): ByteArray {
+        val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+        val spec = PBEKeySpec(raw.toCharArray(), salt, PBKDF2_ITERATIONS, 256)
+        return factory.generateSecret(spec).encoded
+    }
+
+    private fun hashPassPbkdf2(raw: String): String {
+        val salt = ByteArray(16).also { secureRandom.nextBytes(it) }
+        val derived = derivePbkdf2(raw, salt)
+        val saltB64 = Base64.encodeToString(salt, Base64.NO_WRAP)
+        val hashB64 = Base64.encodeToString(derived, Base64.NO_WRAP)
+        return "$PBKDF2_PREFIX$saltB64:$hashB64"
+    }
+
+    private fun hashPassLegacy(raw: String): String {
         val bytes = MessageDigest.getInstance("SHA-256")
             .digest("$raw:nothingtube_dev_v1".toByteArray(Charsets.UTF_8))
         return bytes.joinToString("") { "%02x".format(it) }

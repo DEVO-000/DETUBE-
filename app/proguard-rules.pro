@@ -2,16 +2,23 @@
 -keepattributes SourceFile,LineNumberTable,*Annotation*,Signature,InnerClasses,EnclosingMethod
 -renamesourcefileattribute SourceFile
 
-# WebView JavaScript bridge
+# Strip verbose/debug logging in release builds
+-assumenosideeffects class android.util.Log {
+    public static boolean isLoggable(java.lang.String, int);
+    public static int v(...);
+    public static int d(...);
+    public static int i(...);
+}
+
+# WebView JavaScript bridge & custom views
 -keepclasseswithmembers class * {
     @android.webkit.JavascriptInterface <methods>;
 }
 -keepclassmembers class * {
     @android.webkit.JavascriptInterface <methods>;
 }
-
-# Data models & JSON serialization
--keep class com.nothingtube.app.data.** { *; }
+-keep class com.nothingtube.app.ui.player.BackgroundWebView { *; }
+-keep class * extends android.app.Service { *; }
 
 # NewPipe Extractor, Rhino JS, Jsoup, NanoJSON
 -keep class org.schabi.newpipe.** { *; }
@@ -37,8 +44,9 @@
 -dontwarn sun.misc.**
 -dontwarn java.lang.invoke.**
 
-# Media3 / ExoPlayer
--keep class androidx.media3.** { *; }
+# Media3 / ExoPlayer (narrowed — relies on Media3 consumer rules)
+-keep class androidx.media3.ui.PlayerView { *; }
+-keep class androidx.media3.effect.** { *; }
 -dontwarn androidx.media3.**
 
 # Kotlin Coroutines
