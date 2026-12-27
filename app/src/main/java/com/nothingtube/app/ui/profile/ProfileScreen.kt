@@ -642,7 +642,7 @@ fun ProfileScreen(
                                 .padding(horizontal = 9.dp, vertical = 4.dp)
                         ) {
                             Text(
-                                text = if (handoffShareOn) "РАздача: $myHandoffCode" else "Передача: Выкл",
+                                text = if (handoffShareOn) "Раздача: $myHandoffCode" else "Передача: Выкл",
                                 color = if (handoffShareOn) Color(0xFF30D158) else NothingColors.TextSecondary,
                                 fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.Bold,

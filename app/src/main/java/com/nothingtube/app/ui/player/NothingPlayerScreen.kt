@@ -2624,6 +2624,7 @@ fun NothingPlayerScreen(
         )
     }
 
+    val curPlayingForPip by rememberUpdatedState(currentlyPlaying)
     DisposableEffect(usingExo, usingWeb, exoPlayer, webController, videoId) {
         MainActivity.onPipSetPlayStateCallback = { shouldPlay ->
             val wpNow = com.nothingtube.app.data.WatchPartyManager.state.value
@@ -2632,7 +2633,7 @@ fun NothingPlayerScreen(
             } else if (usingExo) {
                 if (shouldPlay) exoPlayer.play() else exoPlayer.pause()
             } else if (usingWeb) {
-                if (shouldPlay != curPlayingState) webController.togglePlayPause()
+                if (shouldPlay != curPlayingForPip) webController.togglePlayPause()
             }
         }
         MainActivity.onPipTogglePlayCallback = {
