@@ -2,10 +2,13 @@ package com.nothingtube.app.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -46,19 +49,125 @@ data class AutoPickResult(
 
 object NativeByeDpiEngine {
     private const val SCORE_PREFS = "nothingtube_dpi_scores_v1"
+    private const val KEY_MIGRATION_VER = "_dpi_migration_ver"
+    private const val CURRENT_MIGRATION_VER = 2
+    private val watchdogScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     @Volatile private var scorePrefs: SharedPreferences? = null
+    @Volatile private var cloudPresetsList: List<ByeDpiPreset> = emptyList()
+    @Volatile private var cloudPresetIds: Set<String> = emptySet()
     private val scoreCache = ConcurrentHashMap<String, Int>()
 
     fun init(context: Context) {
         if (scorePrefs != null) return
         synchronized(this) {
             if (scorePrefs != null) return
-            val sp = context.applicationContext.getSharedPreferences(SCORE_PREFS, Context.MODE_PRIVATE)
+            val appCtx = context.applicationContext
+            val sp = appCtx.getSharedPreferences(SCORE_PREFS, Context.MODE_PRIVATE)
             scorePrefs = sp
-            for ((k, v) in sp.all) {
-                if (v is Int) scoreCache[k] = v
+            val savedVer = sp.getInt(KEY_MIGRATION_VER, 0)
+            if (savedVer < CURRENT_MIGRATION_VER) {
+                scoreCache.clear()
+                sp.edit().clear().putInt(KEY_MIGRATION_VER, CURRENT_MIGRATION_VER).apply()
+                val bestId = presets.first().id
+                if (AppSettings.nativeDpiPresetWifi.value != "custom") {
+                    AppSettings.setPresetForNetwork("wifi", bestId, triggerRestart = false)
+                }
+                if (AppSettings.nativeDpiPresetMobile.value != "custom") {
+                    AppSettings.setPresetForNetwork("mobile", bestId, triggerRestart = false)
+                }
+                YouTubeRepository.clearStreamCache()
+                NetworkClient.log("DPI авто-миграция v$CURRENT_MIGRATION_VER -> $bestId")
+            } else {
+                for ((k, v) in sp.all) {
+                    if (k != KEY_MIGRATION_VER && v is Int) scoreCache[k] = v
+                }
             }
+        }
+    }
+
+    fun applyCloudPresets(context: Context, list: List<ByeDpiPreset>, isNewRevision: Boolean) {
+        if (list.isEmpty()) return
+        cloudPresetsList = list
+        cloudPresetIds = list.map { it.id }.toHashSet()
+        if (isNewRevision) {
+            val appCtx = context.applicationContext
+            init(appCtx)
+            scoreCache.clear()
+            scorePrefs?.edit()?.clear()?.putInt(KEY_MIGRATION_VER, CURRENT_MIGRATION_VER)?.apply()
+            val topId = list.first().id
+            if (AppSettings.nativeDpiPresetWifi.value != "custom") {
+                AppSettings.setPresetForNetwork("wifi", topId, triggerRestart = false)
+            }
+            if (AppSettings.nativeDpiPresetMobile.value != "custom") {
+                AppSettings.setPresetForNetwork("mobile", topId, triggerRestart = false)
+            }
+            if (!NothingDpiProxy.isVpnActive.value && AppSettings.dpiBypassMode.value != "off") {
+                hotSwap(appCtx, topId)
+                NetworkClient.evictAllConnections(prewarm = false)
+                YouTubeRepository.clearStreamCache()
+            }
+        }
+    }
+
+    fun ensureAliveAsync(context: Context) {
+        if (NothingDpiProxy.isVpnActive.value || AppSettings.dpiBypassMode.value == "off") return
+        val appCtx = context.applicationContext
+        watchdogScope.launch {
+            val p = activePort
+            val proc = process
+            val portReachable = if (p > 0 && proc != null && proc.isAlive) {
+                try {
+                    Socket().use { s ->
+                        s.connect(InetSocketAddress("127.0.0.1", p), 150)
+                        true
+                    }
+                } catch (_: Throwable) {
+                    false
+                }
+            } else {
+                false
+            }
+            if (!portReachable && !NothingDpiProxy.isVpnActive.value && AppSettings.dpiBypassMode.value != "off") {
+                NetworkClient.log("ByeDPI сторож: ядро выгружено в фоне — перезапуск")
+                stop()
+                val netType = NothingDpiProxy.currentNetType()
+                val target = AppSettings.getPresetForNetwork(netType)
+                val newPort = hotSwap(appCtx, target)
+                if (newPort > 0) {
+                    NothingDpiProxy.clearDnsCache()
+                    NetworkClient.evictAllConnections(prewarm = true)
+                    warmUpLivePort()
+                }
+            }
+        }
+    }
+
+    suspend fun hardResetBypassState(context: Context): AutoPickResult = withContext(Dispatchers.IO) {
+        val appCtx = context.applicationContext
+        init(appCtx)
+        scoreCache.clear()
+        scorePrefs?.edit()?.clear()?.putInt(KEY_MIGRATION_VER, CURRENT_MIGRATION_VER)?.apply()
+        stop()
+        NothingDpiProxy.clearDnsCache()
+        NothingDpiProxy.clearFailedMediaNode()
+        YouTubeRepository.clearStreamCache()
+        NetworkClient.evictAllConnections(prewarm = false)
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            com.nothingtube.app.ui.player.ActiveVideoWebHolder.releaseAll()
+        }
+        try {
+            DpiCloudUpdater.syncNow(appCtx, force = true)
+        } catch (_: Throwable) {
+        }
+        val topId = presets.first().id
+        AppSettings.setPresetForNetwork("wifi", topId, triggerRestart = false)
+        AppSettings.setPresetForNetwork("mobile", topId, triggerRestart = false)
+        NetworkClient.log("DPI: полный сброс состояния (как переустановка)")
+        if (NothingDpiProxy.isVpnActive.value) {
+            AutoPickResult(findPreset(topId), "Состояние обхода сброшено (сейчас активен VPN)", true)
+        } else {
+            autoPickBestPreset(appCtx, NothingDpiProxy.currentNetType())
         }
     }
 
@@ -75,7 +184,7 @@ object NativeByeDpiEngine {
         scorePrefs?.edit()?.putInt(key, next)?.apply()
     }
 
-    val presets: List<ByeDpiPreset> = listOf(
+    private val builtInPresets: List<ByeDpiPreset> = listOf(
         ByeDpiPreset(
             id = "universal_2026_cascade",
             title = "Универсал 2026 (Все сети)",
@@ -267,6 +376,17 @@ object NativeByeDpiEngine {
         )
     )
 
+    val presets: List<ByeDpiPreset>
+        get() {
+            val cloud = cloudPresetsList
+            if (cloud.isEmpty()) return builtInPresets
+            val merged = ArrayList<ByeDpiPreset>(cloud.size + builtInPresets.size)
+            val seen = HashSet<String>(cloud.size + builtInPresets.size)
+            for (p in cloud) if (seen.add(p.id)) merged.add(p)
+            for (p in builtInPresets) if (seen.add(p.id)) merged.add(p)
+            return merged
+        }
+
     @Volatile
     var activePort: Int = 0
         private set
@@ -294,7 +414,7 @@ object NativeByeDpiEngine {
     private val _healStatusText = MutableStateFlow<String?>(null)
     val healStatusText: StateFlow<String?> = _healStatusText.asStateFlow()
 
-    private val _activePresetTitle = MutableStateFlow(presets.first().title)
+    private val _activePresetTitle = MutableStateFlow(builtInPresets.first().title)
     val activePresetTitle: StateFlow<String> = _activePresetTitle.asStateFlow()
 
     fun parseCustomArgs(raw: String): List<String> {
@@ -337,8 +457,14 @@ object NativeByeDpiEngine {
     }
 
     fun orderedPresetsForNetwork(netType: String, preferredId: String? = null): List<ByeDpiPreset> {
-        val base = presets.sortedWith(
+        val curList = presets
+        val allNegative = curList.isNotEmpty() && curList.all { getPresetScore(netType, it.id) < 0 }
+        if (allNegative) {
+            for (p in curList) scoreCache.remove("${netType}_${p.id}")
+        }
+        val base = curList.sortedWith(
             compareByDescending<ByeDpiPreset> { getPresetScore(netType, it.id) }
+                .thenByDescending { it.id in cloudPresetIds }
                 .thenBy { if (netType == "mobile") it.mobilePriority else 5 }
                 .thenBy { it.args.any { a -> a.startsWith("-A") || a.startsWith("--auto") } }
         )
@@ -441,9 +567,29 @@ object NativeByeDpiEngine {
         val autoCount = preset?.args?.count { it.startsWith("-A") || it.startsWith("--auto") } ?: 0
         val tries = if (autoCount > 0) (autoCount + 1).coerceAtMost(3) else 1
         val hosts = listOf("www.youtube.com", "youtubei.googleapis.com", "manifest.googlevideo.com")
+        val latch = java.util.concurrent.CountDownLatch(hosts.size)
+        val okCount = AtomicInteger(0)
         for (h in hosts) {
-            val ip = NothingDpiProxy.resolveHostForProbe(h)
-            probeHttpsThroughSocks5(port, h, ip, 3_600, tries)
+            Thread({
+                try {
+                    val ip = NothingDpiProxy.resolveHostForProbe(h)
+                    val res = probeHttpsThroughSocks5(port, h, ip, 2_400, tries)
+                    if (res.ok) okCount.incrementAndGet()
+                } catch (_: Throwable) {
+                } finally {
+                    latch.countDown()
+                }
+            }, "ByeDpi-Warm-$h").apply {
+                isDaemon = true
+                start()
+            }
+        }
+        try {
+            latch.await(3_200L, TimeUnit.MILLISECONDS)
+        } catch (_: InterruptedException) {
+        }
+        if (okCount.get() >= 2) {
+            InnerTubeFallback.markPresetVerified(activePresetId)
         }
     }
 
@@ -644,6 +790,7 @@ object NativeByeDpiEngine {
             val node = probeHttpsThroughSocks5(port, nodeHost, nodeIp, 4_800, 2)
             if (!node.ok) return false
         }
+        InnerTubeFallback.markPresetVerified(activePresetId)
         return true
     }
 
@@ -812,6 +959,7 @@ object NativeByeDpiEngine {
                             NothingDpiProxy.clearFailedMediaNode()
                             NetworkClient.evictAllConnections(prewarm = false)
                             YouTubeRepository.clearStreamCache()
+                            InnerTubeFallback.markPresetVerified(ev.preset.id)
                             android.os.Handler(android.os.Looper.getMainLooper()).post {
                                 com.nothingtube.app.ui.player.ActiveVideoWebHolder.releaseIfParked()
                             }
@@ -843,6 +991,7 @@ object NativeByeDpiEngine {
                 warmUpLivePort()
                 NetworkClient.evictAllConnections(prewarm = false)
                 YouTubeRepository.clearStreamCache()
+                if (fullyOk) InnerTubeFallback.markPresetVerified(bestFallback.preset.id)
                 android.os.Handler(android.os.Looper.getMainLooper()).post {
                     com.nothingtube.app.ui.player.ActiveVideoWebHolder.releaseIfParked()
                 }

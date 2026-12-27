@@ -405,6 +405,8 @@ class MainActivity : ComponentActivity() {
             DisplayRefreshManager.applyToActivity(this, AppSettings.targetFps.value)
         }
         NothingDpiProxy.onAppResumed()
+        com.nothingtube.app.data.NativeByeDpiEngine.ensureAliveAsync(applicationContext)
+        com.nothingtube.app.data.DpiCloudUpdater.syncIfDueAsync(applicationContext)
         AppUpdater.onAppResumed(this)
         com.nothingtube.app.data.UsageStatsManager.onAppForeground()
         com.nothingtube.app.data.SocialFriendsManager.onAppForeground()
@@ -531,6 +533,7 @@ class MainActivity : ComponentActivity() {
         VideoDownloadManager.init(applicationContext)
         NothingHaptics.init(applicationContext)
         DisplayRefreshManager.applyToActivity(this, AppSettings.targetFps.value)
+        com.nothingtube.app.data.DpiCloudUpdater.init(applicationContext)
         NothingDpiProxy.init(applicationContext)
         com.nothingtube.app.data.DpiAutoReconnect.init(applicationContext)
         NothingDpiProxy.setAutoVpn(AppSettings.dpiAutoVpn.value)
@@ -554,6 +557,7 @@ class MainActivity : ComponentActivity() {
             VideoDownloadManager.cleanupStaleTemps(applicationContext)
             AppUpdater.cleanupOldApks(applicationContext)
             com.nothingtube.app.data.DpiReportSender.prefetchConfigAsync(applicationContext)
+            com.nothingtube.app.data.DpiCloudUpdater.syncIfDueAsync(applicationContext)
             com.nothingtube.app.data.NetworkClient.prewarmConnectionsAsync()
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -938,7 +942,7 @@ private fun NothingTubeApp() {
         if (liteModeEnabled || activeVideo != null || feedListState.isScrollInProgress) return@LaunchedEffect
         val pool = if (extraFeedItems.isEmpty()) feedItems else feedItems + extraFeedItems
         if (pool.isEmpty()) return@LaunchedEffect
-        delay(600L)
+        delay(250L)
         val idx = feedListState.firstVisibleItemIndex.coerceIn(0, (pool.size - 1).coerceAtLeast(0))
         pool.getOrNull(idx)?.url?.let { YouTubeRepository.prefetchStreamAsync(it) }
         if (AppSettings.isWifiConnected(context)) {

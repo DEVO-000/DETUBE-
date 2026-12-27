@@ -1,0 +1,41 @@
+{
+  "rev": 2,
+  "updated": "2026-12-27",
+  "presets": [
+    {
+      "id": "universal_2026_cascade",
+      "title": "Универсал 2026 (Все сети)",
+      "desc": "Чистый TLSRec+Split SNI -> Disorder -> OOB -> DisOOB (работает на любых ядрах и 4G)",
+      "args": ["-r1+s", "-s1+s", "-s3+s", "-a1", "-At,r,s", "-d1", "-r1+s", "-s1+s", "-a1", "-At,r,s", "-o1", "-r1+s", "-s2+s", "-a1", "-At,r,s", "-q1+s", "-r-5+se", "-s-1+se", "-a1"],
+      "mobilePriority": 1
+    },
+    {
+      "id": "atomic_split_tls_deep",
+      "title": "Чистый TLSRec + Split",
+      "desc": "Без OOB/TTL: многослойная нарезка SNI для любых операторов, слабого 4G и CGNAT",
+      "args": ["-r1+s", "-r3+s", "-s1+s", "-s2+s", "-s6+s", "-s12+s", "-a1"],
+      "mobilePriority": 1
+    },
+    {
+      "id": "pq_tls13_universal_2026",
+      "title": "TLS 1.3 PQ + SNI-End",
+      "desc": "Нарезка начала и конца SNI под постквантовый TLS 1.3 (Android 14–17 и 4G/Wi-Fi)",
+      "args": ["-r1+s", "-r-3+se", "-s1+s", "-s-1+se", "-a1", "-At,r,s", "-d1", "-r-5+se", "-s-1+se", "-a1"],
+      "mobilePriority": 1
+    },
+    {
+      "id": "ru_fake_ya_2026",
+      "title": "Fake ya.ru + TLSRec",
+      "desc": "Фейк TTL 4 с белым SNI ya.ru + Disorder + срез SNI (против блока 16КБ)",
+      "args": ["-f-1", "-t4", "-n", "ya.ru", "-r1+s", "-s1+s", "-d1", "-a1", "-At,r,s", "-f-1", "-t5", "-n", "vk.com", "-r1+s", "-s2+s", "-a1"],
+      "mobilePriority": 1
+    },
+    {
+      "id": "atomic_disorder_tls",
+      "title": "Disorder + TLSRec",
+      "desc": "Перестановка пакетов + TLSRec + двойной срез SNI (Wi-Fi и 4G)",
+      "args": ["-d1", "-r1+s", "-s1+s", "-s4+s", "-a1"],
+      "mobilePriority": 1
+    }
+  ]
+}

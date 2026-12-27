@@ -637,14 +637,14 @@ object YouTubeRepository {
         if (AppSettings.liteModeEnabled.value && !force) return
         val targetQ = pickPreferredDirectQuality(details) ?: return
         val isWifi = appContext?.let { AppSettings.isWifiConnected(it) } ?: true
-        val videoBytes = if (isWifi) 393_216 else 262_144
+        val videoBytes = if (isWifi) 393_216 else 196_608
         prefetchScope.launch {
             FastStartByteCache.preloadPrefix(targetQ.videoUrl, targetQ.userAgent, videoBytes, force = force)
         }
         val audioUrl = targetQ.audioUrl
         if (targetQ.isVideoOnly && !audioUrl.isNullOrBlank()) {
             prefetchScope.launch {
-                FastStartByteCache.preloadPrefix(audioUrl, targetQ.userAgent, 98_304, force = force)
+                FastStartByteCache.preloadPrefix(audioUrl, targetQ.userAgent, if (isWifi) 98_304 else 65_536, force = force)
             }
         }
     }
@@ -741,7 +741,7 @@ object YouTubeRepository {
                         val waitMs = when {
                             InnerTubeFallback.isBotCheckActive() -> 0L
                             isVpnNow -> 220L
-                            else -> 950L
+                            else -> 550L
                         }
                         if (waitMs > 0L) withTimeoutOrNull(waitMs) { innerFailedSignal.await() }
                         val res = raceBackupProviders(videoUrl)

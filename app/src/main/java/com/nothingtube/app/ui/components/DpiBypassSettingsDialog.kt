@@ -76,7 +76,9 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
     val isHealing by NativeByeDpiEngine.isHealing.collectAsState()
     val healStatus by NativeByeDpiEngine.healStatusText.collectAsState()
     val activeTitle by NativeByeDpiEngine.activePresetTitle.collectAsState()
+    val cloudState by com.nothingtube.app.data.DpiCloudUpdater.state.collectAsState()
     val scope = rememberCoroutineScope()
+    var resettingBypass by remember { mutableStateOf(false) }
     var testing by remember { mutableStateOf(false) }
     var testResult by remember { mutableStateOf<String?>(null) }
     var showManualPresets by remember { mutableStateOf(false) }
@@ -435,6 +437,81 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
                                     )
                                 }
                             }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(NothingColors.SurfaceElevated)
+                        .border(1.dp, NothingColors.Border, RoundedCornerShape(14.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                ) {
+                    Text(
+                        text = "АВТООБНОВЛЕНИЕ И СБРОС ОБХОДА",
+                        color = NothingColors.White,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 9.5.sp
+                    )
+                    Text(
+                        text = cloudState.statusText,
+                        color = if (cloudState.rev > 0) Color(0xFF30D158) else NothingColors.TextSecondary,
+                        fontSize = 10.5.sp
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(CircleShape)
+                                .background(NothingColors.Surface)
+                                .border(1.dp, NothingColors.Border, CircleShape)
+                                .clickable(enabled = !cloudState.isSyncing) {
+                                    scope.launch {
+                                        val res = com.nothingtube.app.data.DpiCloudUpdater.syncNow(context, force = true)
+                                        testResult = res.getOrElse { it.message ?: "Ошибка обновления базы" }
+                                    }
+                                }
+                                .padding(vertical = 7.dp, horizontal = 8.dp)
+                        ) {
+                            Text(
+                                text = if (cloudState.isSyncing) "ЗАГРУЗКА..." else "ОБНОВИТЬ БАЗУ",
+                                color = NothingColors.White,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 9.sp
+                            )
+                        }
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(CircleShape)
+                                .background(NothingColors.Surface)
+                                .border(1.dp, NothingColors.Red.copy(alpha = 0.7f), CircleShape)
+                                .clickable(enabled = !resettingBypass && !isHealing) {
+                                    resettingBypass = true
+                                    testResult = "Полный сброс и подбор обхода..."
+                                    scope.launch {
+                                        val res = NativeByeDpiEngine.hardResetBypassState(context)
+                                        testResult = res.summary
+                                        resettingBypass = false
+                                    }
+                                }
+                                .padding(vertical = 7.dp, horizontal = 8.dp)
+                        ) {
+                            Text(
+                                text = if (resettingBypass) "СБРОС..." else "СБРОС ОБХОДА",
+                                color = NothingColors.Red,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 9.sp
+                            )
                         }
                     }
                 }

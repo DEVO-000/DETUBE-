@@ -72,6 +72,12 @@ object InnerTubeFallback {
         tvAuthBrokenAtMs = 0L
     }
 
+    fun markPresetVerified(presetId: String?) {
+        if (presetId.isNullOrBlank()) return
+        lastDpiPresetVerifiedId = presetId
+        lastDpiPresetVerifiedAtMs = System.currentTimeMillis()
+    }
+
     fun getCachedYouTubeAudioTracks(videoId: String?): List<YouTubeAudioTrackOption> {
         if (videoId.isNullOrBlank()) return emptyList()
         return synchronized(audioTracksCache) { audioTracksCache.get(videoId.trim()) }.orEmpty()
@@ -215,10 +221,10 @@ object InnerTubeFallback {
         val now = System.currentTimeMillis()
         if (hostKey.isNotBlank()) {
             val verifiedAt = verifiedMediaHosts[hostKey]
-            if (verifiedAt != null && now - verifiedAt < 300_000L) return null
+            if (verifiedAt != null && now - verifiedAt < 600_000L) return null
         }
         val curPreset = NativeByeDpiEngine.activePresetId
-        if (!curPreset.isNullOrBlank() && curPreset == lastDpiPresetVerifiedId && (now - lastDpiPresetVerifiedAtMs) < 300_000L) {
+        if (!curPreset.isNullOrBlank() && curPreset == lastDpiPresetVerifiedId && (now - lastDpiPresetVerifiedAtMs) < 900_000L) {
             return null
         }
         return try {
@@ -238,7 +244,7 @@ object InnerTubeFallback {
             if (!isHls && !isGv) {
                 b.header("Range", "bytes=0-${targetBytes - 1}")
             }
-            val result = withTimeoutOrNull(3_800L) {
+            val result = withTimeoutOrNull(2_400L) {
                 NetworkClient.executeCancellable(NetworkClient.streamingHttpClient, b.build()).use { resp ->
                     if (resp.code != 200 && resp.code != 206) return@use "Stream HTTP ${resp.code}"
                     if (!isHls) {
@@ -602,9 +608,10 @@ object InnerTubeFallback {
         val rawPref = (if (isVpn) lastWorkingProfileVpn else lastWorkingProfileDpi) ?: lastWorkingProfileLabel
         val preferred = if (rawPref == "TV_AUTH" && isTvAuthBroken()) null else rawPref
         val activeProfiles = filteredProfiles.sortedWith(
-            compareBy<ClientProfile> { it.label == "TV_AUTH" && isTvAuthBroken() }
+            compareBy<ClientProfile> { it.label == "TV_AUTH" && (isTvAuthBroken() || !isVpn) }
                 .thenByDescending { it.label == preferred }
                 .thenByDescending { it.label == "ANDROID_VR" }
+                .thenByDescending { it.label == "IOS" }
                 .thenBy { it.preferHls }
         )
         val resultChannel = Channel<Pair<String, StreamDetails>?>(activeProfiles.size)
@@ -624,8 +631,8 @@ object InnerTubeFallback {
                         if (idx >= 3) delay(110L)
                     } else {
                         when {
-                            idx == 2 -> delay(350L)
-                            idx >= 3 -> delay(750L)
+                            idx == 2 -> delay(180L)
+                            idx >= 3 -> delay(450L)
                         }
                     }
                     if (!forDownload && !profile.supportsWebAuth && (isBotCheckActive() || botCheckSignal.isCompleted)) {
