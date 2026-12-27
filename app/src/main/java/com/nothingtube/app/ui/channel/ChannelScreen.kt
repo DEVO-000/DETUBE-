@@ -172,6 +172,7 @@ fun ChannelScreen(
     onOpenShorts: (List<VideoCardItem>, Int) -> Unit = { list, idx -> list.getOrNull(idx)?.let(onSelectVideo) }
 ) {
     val context = LocalContext.current
+    val adaptive = com.nothingtube.app.ui.theme.rememberAdaptiveLayout()
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     val watchHistory by WatchHistoryManager.history.collectAsState()
@@ -512,17 +513,17 @@ fun ChannelScreen(
                         YouTubeAvatar(
                             name = resolvedName,
                             avatarUrl = resolvedAvatar,
-                            size = 72.dp,
-                            fontSize = 28.sp
+                            size = if (adaptive.isSmallPhone) 58.dp else 72.dp,
+                            fontSize = if (adaptive.isSmallPhone) 22.sp else 28.sp
                         )
-                        Spacer(modifier = Modifier.width(14.dp))
+                        Spacer(modifier = Modifier.width(if (adaptive.isSmallPhone) 10.dp else 14.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = resolvedName,
                                 color = NothingColors.White,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 24.sp,
-                                lineHeight = 28.sp,
+                                fontSize = if (adaptive.isSmallPhone) 20.sp else 24.sp,
+                                lineHeight = if (adaptive.isSmallPhone) 24.sp else 28.sp,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -859,12 +860,14 @@ fun ChannelScreen(
                             )
                         }
                     }
-                    val homeShortsPreview = allShorts.take(9)
-                    val rows = homeShortsPreview.chunked(3)
+                    val shCols = adaptive.shortsGridColumns
+                    val homeShortsPreview = allShorts.take(shCols * 3)
+                    val rows = homeShortsPreview.chunked(shCols)
                     itemsIndexed(rows) { rowIdx, rowItems ->
                         ShortsGridRow(
                             rowItems = rowItems,
-                            baseIndex = rowIdx * 3,
+                            columns = shCols,
+                            baseIndex = rowIdx * shCols,
                             progressMap = progressMap,
                             onSelectIndex = { clickedIdx -> onOpenShorts(allShorts, clickedIdx) }
                         )
@@ -937,11 +940,13 @@ fun ChannelScreen(
                         )
                     }
                 } else if (activeTabKey == "shorts") {
-                    val rows = activeListSorted.chunked(3)
+                    val shCols = adaptive.shortsGridColumns
+                    val rows = activeListSorted.chunked(shCols)
                     itemsIndexed(rows) { rowIdx, rowItems ->
                         ShortsGridRow(
                             rowItems = rowItems,
-                            baseIndex = rowIdx * 3,
+                            columns = shCols,
+                            baseIndex = rowIdx * shCols,
                             progressMap = progressMap,
                             onSelectIndex = { clickedIdx -> onOpenShorts(activeListSorted, clickedIdx) }
                         )
@@ -1055,6 +1060,7 @@ private fun ForYouShortCard(
 @Composable
 private fun ShortsGridRow(
     rowItems: List<VideoCardItem>,
+    columns: Int = 3,
     baseIndex: Int,
     progressMap: Map<String, Float>,
     onSelectIndex: (Int) -> Unit
@@ -1063,7 +1069,7 @@ private fun ShortsGridRow(
         horizontalArrangement = Arrangement.spacedBy(2.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
-        for (col in 0 until 3) {
+        for (col in 0 until columns) {
             val item = rowItems.getOrNull(col)
             if (item != null) {
                 val prog = progressMap[WatchHistoryManager.canonicalKey(item.url)] ?: 0f

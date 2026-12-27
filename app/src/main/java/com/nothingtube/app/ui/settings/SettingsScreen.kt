@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -226,6 +227,7 @@ fun SettingsScreen(
             showAccountsDialog -> showAccountsDialog = false
             page == "subtitles" || page == "a11y" -> { page = "player"; statusNote = null }
             page == "timemanagement" -> { page = "account"; statusNote = null }
+            page == "licenses" -> { page = "about"; statusNote = null }
             page != "main" -> { page = "main"; statusNote = null }
             searchQuery.isNotEmpty() -> searchQuery = ""
             else -> searchActive = false
@@ -434,7 +436,7 @@ fun SettingsScreen(
                 EnterTransition.None togetherWith ExitTransition.None
             } else {
                 val glide = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
-                val forward = initialState == "main" || (initialState == "player" && (targetState == "subtitles" || targetState == "a11y")) || (initialState == "account" && targetState == "timemanagement")
+                val forward = initialState == "main" || (initialState == "player" && (targetState == "subtitles" || targetState == "a11y")) || (initialState == "account" && targetState == "timemanagement") || (initialState == "about" && targetState == "licenses")
                 if (forward) {
                     (slideInHorizontally(tween(200, easing = glide)) { it / 6 } + fadeIn(tween(140)))
                         .togetherWith(slideOutHorizontally(tween(140, easing = glide)) { -it / 12 } + fadeOut(tween(100)))
@@ -1391,13 +1393,72 @@ fun SettingsScreen(
                 }
             }
 
+            "licenses" -> {
+                val openUrl: (String) -> Unit = { link ->
+                    try {
+                        val i = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(link)).apply {
+                            addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        context.startActivity(i)
+                    } catch (_: Throwable) {
+                    }
+                }
+                val libs = remember {
+                    listOf(
+                        Triple("NothingTube", "GNU GPL v3.0 • Исходный код приложения", "https://github.com/goglasima704-png/NothingTube"),
+                        Triple("NewPipeExtractor", "GNU GPL v3.0 • Извлечение метаданных и потоков", "https://github.com/TeamNewPipe/NewPipeExtractor"),
+                        Triple("ByeDPI (ciadpi)", "MIT License • Локальный обход DPI", "https://github.com/hufrea/byedpi"),
+                        Triple("AndroidX & Jetpack Compose", "Apache License 2.0 • UI-фреймворк", "https://developer.android.com/jetpack"),
+                        Triple("AndroidX Media3 (ExoPlayer)", "Apache License 2.0 • Воспроизведение видео", "https://github.com/androidx/media"),
+                        Triple("OkHttp", "Apache License 2.0 • Сетевой клиент", "https://github.com/square/okhttp"),
+                        Triple("Coil", "Apache License 2.0 • Загрузка изображений", "https://github.com/coil-kt/coil"),
+                        Triple("Kotlin Coroutines", "Apache License 2.0 • Асинхронность", "https://github.com/Kotlin/kotlinx.coroutines"),
+                        Triple("SponsorBlock", "LGPL-3.0 • База спонсорских сегментов", "https://sponsor.ajay.app")
+                    )
+                }
+                SettingsSubPage(title = "Лицензии открытого ПО", isYtMode = isYtMode, primaryFg = primaryFg, isLight = isLight, onBack = { page = "about" }) {
+                    item {
+                        GroupLabel("Лицензия проекта", sectionAccent, isYtMode)
+                        AdaptiveGroupContainer(isYtMode, isLight) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(16.dp)) {
+                                Text("GNU General Public License v3.0", color = primaryFg, fontWeight = FontWeight.SemiBold, fontSize = 15.5.sp)
+                                Text(
+                                    text = "NothingTube — свободное программное обеспечение с открытым исходным кодом. Приложение предоставляется «как есть» без гарантий и соблюдает лицензии всех встроенных библиотек.",
+                                    color = secondaryFg,
+                                    fontSize = 12.5.sp,
+                                    lineHeight = 18.sp
+                                )
+                            }
+                        }
+                    }
+                    item {
+                        GroupLabel("Сторонние библиотеки", sectionAccent, isYtMode)
+                        AdaptiveGroupContainer(isYtMode, isLight) {
+                            libs.forEachIndexed { idx, (name, licenseDesc, url) ->
+                                if (idx > 0) AdaptiveDivider(isYtMode, isLight, indented = false)
+                                AdaptiveNavRow(
+                                    icon = Icons.Rounded.Info,
+                                    tint = monoIconTint,
+                                    title = name,
+                                    subtitle = licenseDesc,
+                                    isYtMode = isYtMode,
+                                    primaryFg = primaryFg,
+                                    secondaryFg = secondaryFg,
+                                    isLight = isLight
+                                ) { openUrl(url) }
+                            }
+                        }
+                    }
+                }
+            }
+
             else -> {
                 SettingsSubPage(title = "О приложении", isYtMode = isYtMode, primaryFg = primaryFg, isLight = isLight, onBack = { page = "main" }) {
                     item {
                         AdaptiveGroupContainer(isYtMode, isLight) {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(16.dp)) {
                                 Text("NothingTube", color = primaryFg, fontWeight = FontWeight.Bold, fontSize = 20.sp)
-                                Text("Версия v$appVersion", color = secondaryFg, fontSize = 13.sp)
+                                Text("Версия v$appVersion • GNU GPL v3.0", color = secondaryFg, fontSize = 13.sp)
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
                                     text = "Свободный клиент YouTube для Android с обходом DPI, SponsorBlock, плавной сменой качества, фоновым звуком, докачкой и режимом «Смотреть вместе».",
@@ -1406,6 +1467,17 @@ fun SettingsScreen(
                                     lineHeight = 19.sp
                                 )
                             }
+                            AdaptiveDivider(isYtMode, isLight, indented = false)
+                            AdaptiveNavRow(
+                                icon = Icons.Rounded.Info,
+                                tint = monoIconTint,
+                                title = "Лицензии открытого ПО",
+                                subtitle = "GNU GPL v3.0, NewPipeExtractor, ByeDPI, Media3, OkHttp",
+                                isYtMode = isYtMode,
+                                primaryFg = primaryFg,
+                                secondaryFg = secondaryFg,
+                                isLight = isLight
+                            ) { page = "licenses" }
                         }
                     }
                 }
@@ -1479,6 +1551,7 @@ private fun MainSettingsHub(
             SettingsSearchEntry("Аккаунт и данные", "Google, история, кэш, автозагрузка, Takeout, бэкап", "аккаунт google история кэш память бэкап json takeout тайм сон shorts", Icons.Rounded.Person, "account"),
             SettingsSearchEntry("Аккаунты Google", "Сменить или добавить аккаунт", "аккаунт google вход выход", Icons.Rounded.Person, "act:accounts"),
             SettingsSearchEntry("Субтитры", "Размер, позиция и авто-включение", "субтитры титры размер", Icons.Rounded.ClosedCaption, "subtitles"),
+            SettingsSearchEntry("Лицензии открытого ПО", "GNU GPL v3.0, NewPipeExtractor, ByeDPI, Media3", "лицензия лицензии gpl mit apache open source право", Icons.Rounded.Info, "licenses"),
             SettingsSearchEntry("Обновление приложения", "Проверить релизы на GitHub", "обновление ota версия", Icons.Rounded.Refresh, "act:update")
         )
     }
@@ -1505,10 +1578,18 @@ private fun MainSettingsHub(
         }
     }
 
-    Column(
+    val adaptive = com.nothingtube.app.ui.theme.rememberAdaptiveLayout()
+    val hPad = if (isYtMode) 0.dp else if (adaptive.isSmallPhone) 12.dp else 16.dp
+    Box(
+        contentAlignment = Alignment.TopCenter,
         modifier = Modifier
             .fillMaxSize()
             .then(if (isYtMode) Modifier.background(ytBg).navigationBarsPadding() else Modifier)
+    ) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .then(if (adaptive.isFoldOrTablet) Modifier.widthIn(max = adaptive.settingsMaxWidthDp) else Modifier)
     ) {
         if (isYtMode) {
             Row(
@@ -1553,7 +1634,7 @@ private fun MainSettingsHub(
         } else {
             Column(modifier = Modifier.fillMaxWidth().padding(start = 18.dp, end = 16.dp, top = 12.dp, bottom = 6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                    Text("Настройки", color = primaryFg, fontWeight = FontWeight.ExtraBold, fontSize = 30.sp, letterSpacing = (-0.8).sp, maxLines = 1, softWrap = false, modifier = Modifier.weight(1f))
+                    Text("Настройки", color = primaryFg, fontWeight = FontWeight.ExtraBold, fontSize = if (adaptive.isSmallPhone) 25.sp else 30.sp, letterSpacing = (-0.8).sp, maxLines = 1, softWrap = false, modifier = Modifier.weight(1f))
                     val hasUpd = updaterState.availableRelease != null
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
@@ -1617,13 +1698,18 @@ private fun MainSettingsHub(
         }
 
         val hasMini = LocalSettingsHasMiniPlayer.current
+        val bottomPad = when {
+            adaptive.useSideNavRail -> if (hasMini) 124.dp else 36.dp
+            isYtMode -> if (hasMini) 156.dp else 44.dp
+            else -> if (hasMini) 248.dp else 148.dp
+        }
         LazyColumn(
             state = mainListState,
             contentPadding = PaddingValues(
-                start = if (isYtMode) 0.dp else 16.dp,
-                end = if (isYtMode) 0.dp else 16.dp,
+                start = hPad,
+                end = hPad,
                 top = 8.dp,
-                bottom = if (isYtMode) (if (hasMini) 156.dp else 44.dp) else (if (hasMini) 248.dp else 148.dp)
+                bottom = bottomPad
             ),
             verticalArrangement = Arrangement.spacedBy(if (isYtMode) 0.dp else 14.dp),
             modifier = Modifier.weight(1f).fillMaxWidth()
@@ -1756,6 +1842,7 @@ private fun MainSettingsHub(
                 }
             }
         }
+    }
     }
 }
 
@@ -2124,7 +2211,17 @@ private fun SettingsSubPage(
             !isYtMode && (subListState.firstVisibleItemIndex > 0 || subListState.firstVisibleItemScrollOffset > 72)
         }
     }
-    Column(modifier = Modifier.fillMaxSize().then(if (isYtMode) Modifier.background(ytBg).navigationBarsPadding() else Modifier)) {
+    val adaptiveSub = com.nothingtube.app.ui.theme.rememberAdaptiveLayout()
+    val subHPad = if (isYtMode) 0.dp else if (adaptiveSub.isSmallPhone) 12.dp else 16.dp
+    Box(
+        contentAlignment = Alignment.TopCenter,
+        modifier = Modifier.fillMaxSize().then(if (isYtMode) Modifier.background(ytBg).navigationBarsPadding() else Modifier)
+    ) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .then(if (adaptiveSub.isFoldOrTablet) Modifier.widthIn(max = adaptiveSub.settingsMaxWidthDp) else Modifier)
+    ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -2148,9 +2245,14 @@ private fun SettingsSubPage(
             Box(modifier = Modifier.fillMaxWidth().height(0.6.dp).background(ytDiv))
         }
         val hasMiniSub = LocalSettingsHasMiniPlayer.current
+        val subBottomPad = when {
+            adaptiveSub.useSideNavRail -> if (hasMiniSub) 124.dp else 36.dp
+            isYtMode -> if (hasMiniSub) 156.dp else 44.dp
+            else -> if (hasMiniSub) 248.dp else 152.dp
+        }
         LazyColumn(
             state = subListState,
-            contentPadding = PaddingValues(start = if (isYtMode) 0.dp else 16.dp, end = if (isYtMode) 0.dp else 16.dp, top = if (isYtMode) 8.dp else 2.dp, bottom = if (isYtMode) (if (hasMiniSub) 156.dp else 44.dp) else (if (hasMiniSub) 248.dp else 152.dp)),
+            contentPadding = PaddingValues(start = subHPad, end = subHPad, top = if (isYtMode) 8.dp else 2.dp, bottom = subBottomPad),
             verticalArrangement = Arrangement.spacedBy(if (isYtMode) 4.dp else 14.dp),
             modifier = Modifier.weight(1f).fillMaxWidth()
         ) {
@@ -2160,8 +2262,8 @@ private fun SettingsSubPage(
                         text = title,
                         color = primaryFg,
                         fontWeight = FontWeight.ExtraBold,
-                        fontSize = 30.sp,
-                        lineHeight = 34.sp,
+                        fontSize = if (adaptiveSub.isSmallPhone) 25.sp else 30.sp,
+                        lineHeight = if (adaptiveSub.isSmallPhone) 29.sp else 34.sp,
                         letterSpacing = (-0.8).sp,
                         modifier = Modifier.padding(top = 2.dp, bottom = 6.dp)
                     )
@@ -2169,5 +2271,6 @@ private fun SettingsSubPage(
             }
             content()
         }
+    }
     }
 }

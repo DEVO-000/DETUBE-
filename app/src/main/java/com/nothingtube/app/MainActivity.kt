@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -394,7 +395,11 @@ class MainActivity : ComponentActivity() {
         if (!isInPictureInPictureMode) {
             isEnteringPipFlow.value = false
             if (!isPlayerFullscreenNow) {
-                requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                requestedOrientation = if (com.nothingtube.app.ui.theme.isLargeScreenDevice(this)) {
+                    android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                } else {
+                    android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                }
             }
             DisplayRefreshManager.applyToActivity(this, AppSettings.targetFps.value)
         }
@@ -452,7 +457,11 @@ class MainActivity : ComponentActivity() {
                 }
             } else {
                 if (!isPlayerFullscreenNow) {
-                    requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                    requestedOrientation = if (com.nothingtube.app.ui.theme.isLargeScreenDevice(this)) {
+                        android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                    } else {
+                        android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                    }
                 }
                 window?.decorView?.postDelayed({
                     if (!isInPictureInPictureMode) {
@@ -510,7 +519,11 @@ class MainActivity : ComponentActivity() {
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
         if (!isPlayerFullscreenNow) {
-            requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            requestedOrientation = if (com.nothingtube.app.ui.theme.isLargeScreenDevice(this)) {
+                android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            } else {
+                android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            }
         }
         AppSettings.init(applicationContext)
         AppSessionCache.init(applicationContext)
@@ -1398,6 +1411,8 @@ private fun NothingTubeApp() {
         return
     }
 
+    val adaptive = com.nothingtube.app.ui.theme.rememberAdaptiveLayout()
+    val showSideRail = adaptive.useSideNavRail && !isSearchOpen && selectedTab != "shorts"
     val isYoutubePreset = uiPreset == "youtube"
     val hasCustomWall = wallpaperPath.isNotBlank() && java.io.File(wallpaperPath).exists()
     val showWallNow = hasCustomWall && selectedTab != "shorts" && !isYoutubePreset
@@ -1837,8 +1852,20 @@ private fun NothingTubeApp() {
                 }
             )
         }
+        Row(modifier = Modifier.fillMaxSize()) {
+        if (showSideRail) {
+            AdaptiveFoldNavRail(
+                activeTab = selectedTab,
+                tabOrder = navTabOrder,
+                hiddenTabs = hiddenNavTabs,
+                isYoutubePreset = isYoutubePreset,
+                chatsBadgeCount = chatsBadgeCount,
+                onSelectTab = { selectedTab = it }
+            )
+        }
         Column(
             modifier = Modifier
+                .weight(1f)
                 .fillMaxSize()
                 .then(if ((selectedTab == "shorts" || (isYoutubePreset && selectedTab == "profile")) && !isSearchOpen) Modifier else Modifier.statusBarsPadding())
         ) {
@@ -2019,11 +2046,11 @@ private fun NothingTubeApp() {
                     com.nothingtube.app.data.SearchFilterHelper.apply(searchItems, searchFilter)
                 }
 
-                val searchHorizPad = if (isYoutubePreset && !showSearchSuggestions) 0.dp else 14.dp
+                val searchHorizPad = if (isYoutubePreset && !showSearchSuggestions && !adaptive.isFoldOrTablet) 0.dp else adaptive.horizPadDp
                 LazyColumn(
                     state = searchListState,
                     contentPadding = PaddingValues(start = searchHorizPad, end = searchHorizPad, bottom = 32.dp),
-                    verticalArrangement = Arrangement.spacedBy(if (showSearchSuggestions) 2.dp else if (isYoutubePreset) 16.dp else 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (showSearchSuggestions) 2.dp else if (isYoutubePreset) 16.dp else adaptive.cardSpacingDp),
                     modifier = Modifier.fillMaxSize()
                 ) {
                     if (showSearchSuggestions) {
@@ -2161,22 +2188,52 @@ private fun NothingTubeApp() {
                                 }
                             }
                         }
-                        items(filteredSearchItems, key = { it.id }, contentType = { "video_card" }) { item ->
-                            val key = WatchHistoryManager.canonicalKey(item.url)
-                            NothingWatchedVideoCard(
-                                title = item.title,
-                                channel = item.channel,
-                                meta = item.metaText,
-                                duration = item.durationText,
-                                thumbnailUrl = item.thumbnailUrl,
-                                avatarUrl = item.avatarUrl,
-                                isLive = item.isLive,
-                                watchProgress = progressMap[key] ?: 0f,
-                                videoUrl = item.url,
-                                onClick = {
-                                    openVideoFull(item, WatchHistoryManager.getSavedPositionSec(item.url), true)
+                        if (adaptive.feedColumns > 1) {
+                            val searchRows = filteredSearchItems.chunked(adaptive.feedColumns)
+                            items(searchRows, key = { r -> "sr_${r.first().id}" }, contentType = { "video_grid_row" }) { rowItems ->
+                                Row(horizontalArrangement = Arrangement.spacedBy(adaptive.cardSpacingDp), modifier = Modifier.fillMaxWidth()) {
+                                    for (col in 0 until adaptive.feedColumns) {
+                                        val item = rowItems.getOrNull(col)
+                                        if (item != null) {
+                                            val key = WatchHistoryManager.canonicalKey(item.url)
+                                            Box(modifier = Modifier.weight(1f)) {
+                                                NothingWatchedVideoCard(
+                                                    title = item.title,
+                                                    channel = item.channel,
+                                                    meta = item.metaText,
+                                                    duration = item.durationText,
+                                                    thumbnailUrl = item.thumbnailUrl,
+                                                    avatarUrl = item.avatarUrl,
+                                                    isLive = item.isLive,
+                                                    watchProgress = progressMap[key] ?: 0f,
+                                                    videoUrl = item.url,
+                                                    onClick = { openVideoFull(item, WatchHistoryManager.getSavedPositionSec(item.url), true) }
+                                                )
+                                            }
+                                        } else {
+                                            Spacer(modifier = Modifier.weight(1f))
+                                        }
+                                    }
                                 }
-                            )
+                            }
+                        } else {
+                            items(filteredSearchItems, key = { it.id }, contentType = { "video_card" }) { item ->
+                                val key = WatchHistoryManager.canonicalKey(item.url)
+                                NothingWatchedVideoCard(
+                                    title = item.title,
+                                    channel = item.channel,
+                                    meta = item.metaText,
+                                    duration = item.durationText,
+                                    thumbnailUrl = item.thumbnailUrl,
+                                    avatarUrl = item.avatarUrl,
+                                    isLive = item.isLive,
+                                    watchProgress = progressMap[key] ?: 0f,
+                                    videoUrl = item.url,
+                                    onClick = {
+                                        openVideoFull(item, WatchHistoryManager.getSavedPositionSec(item.url), true)
+                                    }
+                                )
+                            }
                         }
                         if (searchLoadingMore) {
                             item { NothingSkeletonCard() }
@@ -2192,7 +2249,7 @@ private fun NothingTubeApp() {
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .padding(horizontal = if (adaptive.isSmallPhone) 12.dp else adaptive.horizPadDp, vertical = if (adaptive.isSmallPhone) 7.dp else 10.dp)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -2260,7 +2317,7 @@ private fun NothingTubeApp() {
                                         text = "NothingTube",
                                         color = NothingColors.TextPrimary,
                                         fontWeight = FontWeight.ExtraBold,
-                                        fontSize = 18.sp,
+                                        fontSize = if (adaptive.isSmallPhone) 16.sp else 18.sp,
                                         letterSpacing = (-0.5).sp,
                                         maxLines = 1,
                                         softWrap = false,
@@ -2652,11 +2709,16 @@ private fun NothingTubeApp() {
                                     (!hideOldVideos || !com.nothingtube.app.data.UiStyleExtras.isOldVideoMeta(it.metaText))
                             }
                         }
-                        val feedHorizPad = if (effectiveFeedIsYt) 0.dp else 16.dp
+                        val feedHorizPad = if (effectiveFeedIsYt && !adaptive.isFoldOrTablet) 0.dp else adaptive.horizPadDp
+                        val feedBottomPad = when {
+                            showSideRail -> if (activeVideo != null && isPlayerMinimized) 136.dp else 36.dp
+                            activeVideo != null && isPlayerMinimized -> 232.dp
+                            else -> 112.dp
+                        }
                         LazyColumn(
                             state = feedListState,
-                            contentPadding = PaddingValues(start = feedHorizPad, end = feedHorizPad, bottom = if (activeVideo != null && isPlayerMinimized) 232.dp else 112.dp),
-                            verticalArrangement = Arrangement.spacedBy(if (effectiveFeedIsYt) 16.dp else 14.dp),
+                            contentPadding = PaddingValues(start = feedHorizPad, end = feedHorizPad, bottom = feedBottomPad),
+                            verticalArrangement = Arrangement.spacedBy(if (effectiveFeedIsYt && !adaptive.isFoldOrTablet) 16.dp else adaptive.cardSpacingDp),
                             modifier = Modifier.fillMaxSize()
                         ) {
                             if (selectedCategory == "ИСТОРИЯ" && watchHistory.isNotEmpty()) {
@@ -2724,45 +2786,84 @@ private fun NothingTubeApp() {
                                     )
                                 }
                             } else {
-                                items(displayFeed, key = { it.id }, contentType = { "video_card" }) { item ->
-                                    val key = WatchHistoryManager.canonicalKey(item.url)
-                                    NothingWatchedVideoCard(
-                                        title = item.title,
-                                        channel = item.channel,
-                                        meta = item.metaText,
-                                        duration = item.durationText,
-                                        thumbnailUrl = item.thumbnailUrl,
-                                        avatarUrl = item.avatarUrl,
-                                        isLive = item.isLive,
-                                        watchProgress = progressMap[key] ?: 0f,
-                                        videoUrl = item.url,
-                                        isPreviewActive = (activePreviewUrl == item.url),
-                                        onClick = {
-                                            activePreviewUrl = null
-                                            com.nothingtube.app.ui.components.FeedPreviewPlayerManager.stop()
-                                            openVideoFull(item, WatchHistoryManager.getSavedPositionSec(item.url), true)
+                                if (adaptive.feedColumns > 1) {
+                                    val combinedGrid = remember(displayFeed, visibleExtraFeed) { displayFeed + visibleExtraFeed }
+                                    val gridRows = remember(combinedGrid, adaptive.feedColumns) { combinedGrid.chunked(adaptive.feedColumns) }
+                                    items(gridRows, key = { r -> "fg_${r.first().id}" }, contentType = { "video_grid_row" }) { rowItems ->
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(adaptive.cardSpacingDp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            for (col in 0 until adaptive.feedColumns) {
+                                                val item = rowItems.getOrNull(col)
+                                                if (item != null) {
+                                                    val key = WatchHistoryManager.canonicalKey(item.url)
+                                                    Box(modifier = Modifier.weight(1f)) {
+                                                        NothingWatchedVideoCard(
+                                                            title = item.title,
+                                                            channel = item.channel,
+                                                            meta = item.metaText,
+                                                            duration = item.durationText,
+                                                            thumbnailUrl = item.thumbnailUrl,
+                                                            avatarUrl = item.avatarUrl,
+                                                            isLive = item.isLive,
+                                                            watchProgress = progressMap[key] ?: 0f,
+                                                            videoUrl = item.url,
+                                                            isPreviewActive = (activePreviewUrl == item.url),
+                                                            onClick = {
+                                                                activePreviewUrl = null
+                                                                com.nothingtube.app.ui.components.FeedPreviewPlayerManager.stop()
+                                                                openVideoFull(item, WatchHistoryManager.getSavedPositionSec(item.url), true)
+                                                            }
+                                                        )
+                                                    }
+                                                } else {
+                                                    Spacer(modifier = Modifier.weight(1f))
+                                                }
+                                            }
                                         }
-                                    )
-                                }
-                                items(visibleExtraFeed, key = { "inf_${it.id}" }, contentType = { "video_card" }) { item ->
-                                    val key = WatchHistoryManager.canonicalKey(item.url)
-                                    NothingWatchedVideoCard(
-                                        title = item.title,
-                                        channel = item.channel,
-                                        meta = item.metaText,
-                                        duration = item.durationText,
-                                        thumbnailUrl = item.thumbnailUrl,
-                                        avatarUrl = item.avatarUrl,
-                                        isLive = item.isLive,
-                                        watchProgress = progressMap[key] ?: 0f,
-                                        videoUrl = item.url,
-                                        isPreviewActive = (activePreviewUrl == item.url),
-                                        onClick = {
-                                            activePreviewUrl = null
-                                            com.nothingtube.app.ui.components.FeedPreviewPlayerManager.stop()
-                                            openVideoFull(item, WatchHistoryManager.getSavedPositionSec(item.url), true)
-                                        }
-                                    )
+                                    }
+                                } else {
+                                    items(displayFeed, key = { it.id }, contentType = { "video_card" }) { item ->
+                                        val key = WatchHistoryManager.canonicalKey(item.url)
+                                        NothingWatchedVideoCard(
+                                            title = item.title,
+                                            channel = item.channel,
+                                            meta = item.metaText,
+                                            duration = item.durationText,
+                                            thumbnailUrl = item.thumbnailUrl,
+                                            avatarUrl = item.avatarUrl,
+                                            isLive = item.isLive,
+                                            watchProgress = progressMap[key] ?: 0f,
+                                            videoUrl = item.url,
+                                            isPreviewActive = (activePreviewUrl == item.url),
+                                            onClick = {
+                                                activePreviewUrl = null
+                                                com.nothingtube.app.ui.components.FeedPreviewPlayerManager.stop()
+                                                openVideoFull(item, WatchHistoryManager.getSavedPositionSec(item.url), true)
+                                            }
+                                        )
+                                    }
+                                    items(visibleExtraFeed, key = { "inf_${it.id}" }, contentType = { "video_card" }) { item ->
+                                        val key = WatchHistoryManager.canonicalKey(item.url)
+                                        NothingWatchedVideoCard(
+                                            title = item.title,
+                                            channel = item.channel,
+                                            meta = item.metaText,
+                                            duration = item.durationText,
+                                            thumbnailUrl = item.thumbnailUrl,
+                                            avatarUrl = item.avatarUrl,
+                                            isLive = item.isLive,
+                                            watchProgress = progressMap[key] ?: 0f,
+                                            videoUrl = item.url,
+                                            isPreviewActive = (activePreviewUrl == item.url),
+                                            onClick = {
+                                                activePreviewUrl = null
+                                                com.nothingtube.app.ui.components.FeedPreviewPlayerManager.stop()
+                                                openVideoFull(item, WatchHistoryManager.getSavedPositionSec(item.url), true)
+                                            }
+                                        )
+                                    }
                                 }
                                 if (feedLoadingMore || extraFeedLoading) {
                                     item { NothingSkeletonCard() }
@@ -4350,7 +4451,8 @@ private fun NothingTubeApp() {
                 modifier = Modifier.align(Alignment.BottomCenter).zIndex(36f)
             )
         }
-        if (!isSearchOpen && navBarPosition == "bottom" && !(isYoutubePreset && selectedTab == "system")) {
+        }
+        if (!isSearchOpen && !showSideRail && navBarPosition == "bottom" && !(isYoutubePreset && selectedTab == "system")) {
             val isEdgeBar = effectiveNavStyle == "dock" || effectiveNavStyle == "youtube"
             if (!isEdgeBar && selectedTab != "shorts") {
                 val scrimBase = if (NothingColors.isLightTheme) Color(0xFFF4F5F8) else Color(0xFF000000)
@@ -4384,6 +4486,91 @@ private fun NothingTubeApp() {
             )
         }
 
+    }
+}
+
+@Composable
+private fun AdaptiveFoldNavRail(
+    activeTab: String,
+    tabOrder: List<String>,
+    hiddenTabs: Set<String>,
+    isYoutubePreset: Boolean,
+    chatsBadgeCount: Int,
+    onSelectTab: (String) -> Unit
+) {
+    val items = remember(tabOrder, hiddenTabs) {
+        com.nothingtube.app.ui.components.buildOrderedNavItems(tabOrder, hiddenTabs)
+    }
+    val isLight = NothingColors.isLightTheme
+    val railBg = when {
+        isYoutubePreset && isLight -> Color(0xFFFAFAFA)
+        isYoutubePreset -> Color(0xFF0F0F0F)
+        isLight -> Color(0xFFF3F4F8)
+        else -> Color(0xEB0E1016)
+    }
+    val divCol = if (isLight) Color(0xFFE3E5EC) else Color(0x18FFFFFF)
+    Row(modifier = Modifier.fillMaxHeight()) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier
+                .width(78.dp)
+                .fillMaxHeight()
+                .background(railBg)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(vertical = 14.dp, horizontal = 6.dp)
+        ) {
+            items.forEach { tab ->
+                val selected = tab.id == activeTab
+                val pillBg = if (selected) {
+                    if (isYoutubePreset) (if (isLight) Color(0xFFE8E8E8) else Color(0xFF272727)) else NothingColors.Red.copy(alpha = 0.18f)
+                } else Color.Transparent
+                val fg = if (selected) {
+                    if (isYoutubePreset) NothingColors.White else NothingColors.Red
+                } else NothingColors.TextSecondary
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(pillBg)
+                        .clickable {
+                            NothingHaptics.tick()
+                            onSelectTab(tab.id)
+                        }
+                        .padding(vertical = 10.dp, horizontal = 4.dp)
+                ) {
+                    Box {
+                        Icon(
+                            imageVector = tab.icon,
+                            contentDescription = tab.label,
+                            tint = fg,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        if (tab.id == "chats" && chatsBadgeCount > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(NothingColors.Red)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(
+                        text = tab.label.lowercase().replaceFirstChar { it.uppercase() },
+                        color = fg,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        fontSize = 10.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+        Box(modifier = Modifier.width(0.8.dp).fillMaxHeight().background(divCol))
     }
 }
 

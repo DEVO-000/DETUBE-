@@ -93,8 +93,19 @@ fun NothingWatchedVideoCard(
     val customCardRadius = if (isCustomPreset) UiStyleManager.customCardRadius.collectAsState().value else 20
     val customThumbRadius = if (isCustomPreset) UiStyleManager.customThumbRadius.collectAsState().value else 14
     val customCardAlpha = if (isCustomPreset) UiStyleManager.customCardAlpha.collectAsState().value else 0.90f
-    val effFontScale = if (isCustomPreset) UiStyleManager.customFontScale.collectAsState().value else 1f
-    val effAvatarDp = if (isCustomPreset) UiStyleManager.customAvatarSize.collectAsState().value.dp else 36.dp
+    val adaptive = com.nothingtube.app.ui.theme.rememberAdaptiveLayout()
+    val baseFontScale = when {
+        adaptive.isSmallPhone -> 0.92f
+        adaptive.isLargePhone -> 1.03f
+        else -> 1f
+    }
+    val effFontScale = (if (isCustomPreset) UiStyleManager.customFontScale.collectAsState().value else 1f) * baseFontScale
+    val defaultAvatarDp = when {
+        adaptive.isSmallPhone -> 32.dp
+        adaptive.isLargePhone -> 38.dp
+        else -> 36.dp
+    }
+    val effAvatarDp = if (isCustomPreset) UiStyleManager.customAvatarSize.collectAsState().value.dp else defaultAvatarDp
     val effShowAvatar = if (isCustomPreset) UiStyleManager.customShowAvatar.collectAsState().value else true
     val effShowDuration = if (isCustomPreset) UiStyleManager.customShowDuration.collectAsState().value else true
     val effShowMeta = if (isCustomPreset) UiStyleManager.customShowMeta.collectAsState().value else true
@@ -231,7 +242,7 @@ fun NothingWatchedVideoCard(
             ) {
                 Box(
                     modifier = Modifier
-                        .width(146.dp)
+                        .width(if (adaptive.isSmallPhone) 124.dp else 146.dp)
                         .aspectRatio(16f / 9f)
                         .clip(CompactThumbShape)
                         .background(NothingColors.SurfaceElevated)
@@ -364,10 +375,16 @@ fun NothingWatchedVideoCard(
             }
         } else {
             Column {
+                val thumbPad = when {
+                    isYtEdgeCard -> 0.dp
+                    adaptive.isSmallPhone -> 4.dp
+                    adaptive.isLargePhone -> 4.dp
+                    else -> 6.dp
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .then(if (isYtEdgeCard) Modifier else Modifier.padding(start = 6.dp, end = 6.dp, top = 6.dp))
+                        .then(if (thumbPad == 0.dp) Modifier else Modifier.padding(start = thumbPad, end = thumbPad, top = thumbPad))
                         .aspectRatio(16f / 9f)
                         .then(if (isYtEdgeCard) Modifier else Modifier.clip(effInnerThumbShape))
                         .background(NothingColors.SurfaceElevated)

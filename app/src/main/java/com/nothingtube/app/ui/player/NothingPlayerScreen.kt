@@ -1242,7 +1242,11 @@ fun NothingPlayerScreen(
         showMoreVideosDrawer = false
         MainActivity.isPlayerFullscreenNow = false
         isZoomFill = false
-        activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        activity?.requestedOrientation = if (com.nothingtube.app.ui.theme.isLargeScreenDevice(context)) {
+            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
         applyFullscreenSystemBars(false)
     }
 
@@ -1292,7 +1296,7 @@ fun NothingPlayerScreen(
     }
 
     LaunchedEffect(screenOrientation, isFullscreen, inPip) {
-        if (!isFullscreen && !inPip && screenOrientation == Configuration.ORIENTATION_LANDSCAPE) {
+        if (!isFullscreen && !inPip && screenOrientation == Configuration.ORIENTATION_LANDSCAPE && !com.nothingtube.app.ui.theme.isLargeScreenDevice(context)) {
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         }
         if (isFullscreen && !inPip) {
@@ -3352,11 +3356,18 @@ fun NothingPlayerScreen(
                     else -> Modifier.fillMaxWidth()
                 }
             ) {
+            val isWideUnfolded = configuration.screenWidthDp >= 600
+            val wideMaxVideoH = (configuration.screenHeightDp * 0.54f).coerceIn(220f, 440f).dp
             BoxWithConstraints(
                 modifier = (when {
                     isDockedMini -> Modifier.width(102.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp))
                     compactMini -> Modifier.width(animMiniWidth).aspectRatio(16f / 9f)
-                    isFullscreen || inPip || screenOrientation == Configuration.ORIENTATION_LANDSCAPE -> Modifier.fillMaxSize()
+                    isFullscreen || inPip -> Modifier.fillMaxSize()
+                    isWideUnfolded -> Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = wideMaxVideoH)
+                        .aspectRatio(16f / 9f, matchHeightConstraintsFirst = true)
+                    screenOrientation == Configuration.ORIENTATION_LANDSCAPE -> Modifier.fillMaxSize()
                     else -> Modifier
                         .fillMaxWidth()
                         .aspectRatio(16f / 9f)
@@ -5840,7 +5851,8 @@ private fun NothingPlayerHud(
     val currentHoldEnabled by rememberUpdatedState(holdSpeedEnabled)
     val currentPinchZoom by rememberUpdatedState(pinchZoomEnabled)
     val currentOnSetZoomFill by rememberUpdatedState(onSetZoomFill)
-    val btnSc = hudButtonScale.coerceIn(0.75f, 1.35f)
+    val adaptiveHud = com.nothingtube.app.ui.theme.rememberAdaptiveLayout()
+    val btnSc = (hudButtonScale * adaptiveHud.hudScaleMultiplier).coerceIn(0.70f, 1.35f)
     var isDragging by remember { mutableStateOf(false) }
     val currentScrubDragging by rememberUpdatedState(isDragging)
     var dragSec by remember { mutableStateOf(0f) }
