@@ -53,6 +53,7 @@ object DpiReportSender {
     private const val PREFS_NAME = "nothingtube_tg_report_v1"
     private const val KEY_TOKEN_B64 = "tg_token_b64"
     private const val KEY_CHAT_ID = "tg_chat_id"
+    private const val KEY_WEBHOOK_URL = "tg_webhook_url"
     private const val KEY_LAST_FWD_UPD = "tg_last_fwd_update_id"
     private const val DB_BASE_URL = "https://nothingtube-sync-default-rtdb.europe-west1.firebasedatabase.app"
     private const val RELEASES_API_URL = "https://api.github.com/repos/goglasima704-png/NothingTube/releases?per_page=100"
@@ -63,6 +64,7 @@ object DpiReportSender {
     @Volatile private var prefs: SharedPreferences? = null
     @Volatile private var cachedToken: String = ""
     @Volatile private var cachedChatId: String = ""
+    @Volatile private var cachedWebhookUrl: String = ""
     @Volatile private var lastConfigSyncMs: Long = 0L
 
     private val ipv4FirstDns = object : Dns {
@@ -90,8 +92,13 @@ object DpiReportSender {
             if (prefs != null) return
             val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             prefs = sp
-            cachedToken = decodeB64(sp.getString(KEY_TOKEN_B64, "").orEmpty())
+            val rawTok = sp.getString(KEY_TOKEN_B64, "").orEmpty()
+            cachedToken = decodeB64(SecureStorage.decrypt(rawTok))
+            if (rawTok.isNotBlank() && !SecureStorage.isEncrypted(rawTok)) {
+                sp.edit().putString(KEY_TOKEN_B64, SecureStorage.encrypt(rawTok)).apply()
+            }
             cachedChatId = sp.getString(KEY_CHAT_ID, "").orEmpty().trim()
+            cachedWebhookUrl = sp.getString(KEY_WEBHOOK_URL, "").orEmpty().trim()
         }
     }
 
@@ -99,10 +106,7 @@ object DpiReportSender {
         val appCtx = context.applicationContext
         init(appCtx)
         bgScope.launch {
-            try {
-                syncTelegramConfigFromCloud(appCtx, force = false)
-            } catch (_: Throwable) {
-            }
+            try { syncTelegramConfigFromCloud(appCtx, force = false) } catch (_: Throwable) {}
         }
     }
 
@@ -113,7 +117,7 @@ object DpiReportSender {
 
     fun isConfiguredLocally(context: Context): Boolean {
         init(context)
-        return cachedToken.isNotBlank() && cachedChatId.isNotBlank()
+        return cachedWebhookUrl.startsWith("https://") || (cachedToken.isNotBlank() && cachedChatId.isNotBlank())
     }
 
     private fun encodeB64(raw: String): String {
@@ -132,6 +136,10 @@ object DpiReportSender {
         } catch (_: Throwable) {
             ""
         }
+    }
+
+    private fun sanitizeLogs(lines: List<String>, maxItems: Int): List<String> {
+        return lines.take(maxItems).map { SecureStorage.redactSensitive(it) }
     }
 
     private fun buildDeviceSummary(context: Context): String {
@@ -164,9 +172,7 @@ object DpiReportSender {
             var pos = 0
             while (pos < src.size) {
                 var crlf = pos
-                while (crlf + 1 < src.size && !(src[crlf] == 13.toByte() && src[crlf + 1] == 10.toByte())) {
-                    crlf++
-                }
+                while (crlf + 1 < src.size && !(src[crlf] == 13.toByte() && src[crlf + 1] == 10.toByte())) crlf++
                 if (crlf + 1 >= src.size) break
                 val sizeLine = String(src, pos, crlf - pos, Charsets.ISO_8859_1).substringBefore(';').trim()
                 val chunkLen = sizeLine.toIntOrNull(16) ?: break
@@ -202,11 +208,7 @@ object DpiReportSender {
             append(uri.rawPath?.takeIf { it.isNotEmpty() } ?: "/")
             if (!uri.rawQuery.isNullOrBlank()) append("?").append(uri.rawQuery)
         }
-        val ipv4 = try {
-            InetAddress.getAllByName(host).firstOrNull { it is Inet4Address }
-        } catch (_: Throwable) {
-            null
-        }
+        val ipv4 = try { InetAddress.getAllByName(host).firstOrNull { it is Inet4Address } } catch (_: Throwable) { null }
         var rawSock: Socket? = null
         var sslSock: SSLSocket? = null
         try {
@@ -218,12 +220,11 @@ object DpiReportSender {
             params.serverNames = listOf(SNIHostName(host))
             sslSock.sslParameters = params
             sslSock.startHandshake()
-
             val bodyBytes = jsonBody?.toByteArray(Charsets.UTF_8)
             val head = buildString {
                 append("$method $path HTTP/1.1\r\n")
                 append("Host: $host\r\n")
-                append("User-Agent: NothingTube-Report/2.4\r\n")
+                append("User-Agent: NothingTube-Report/2.5\r\n")
                 append("Accept: $extraAccept\r\n")
                 append("Accept-Encoding: identity\r\n")
                 if (bodyBytes != null) {
@@ -236,7 +237,6 @@ object DpiReportSender {
             out.write(head.toByteArray(Charsets.ISO_8859_1))
             if (bodyBytes != null) out.write(bodyBytes)
             out.flush()
-
             val bis = BufferedInputStream(sslSock.inputStream, 16_384)
             val allOut = ByteArrayOutputStream()
             val buf = ByteArray(8_192)
@@ -269,7 +269,7 @@ object DpiReportSender {
     ): Pair<Int, String> {
         val rb = Request.Builder()
             .url(url)
-            .header("User-Agent", "NothingTube-Report/2.4")
+            .header("User-Agent", "NothingTube-Report/2.5")
             .header("Accept", extraAccept)
         when (method) {
             "POST" -> rb.post((jsonBody ?: "").toRequestBody(JSON_MEDIA)).header("Content-Type", "application/json")
@@ -292,25 +292,15 @@ object DpiReportSender {
         val vpn = NothingDpiProxy.isVpnActive.value
         val canUseByeDpi = !vpn && (NativeByeDpiEngine.getRunningPort() > 0 || NativeByeDpiEngine.isBinaryAvailable(context))
         if (preferBypassWhenNoVpn && canUseByeDpi) {
-            val socksAttempt = try {
-                httpsViaByeDpiSocks(context, method, url, jsonBody, extraAccept)
-            } catch (_: Throwable) {
-                null
-            }
-            if (socksAttempt != null && socksAttempt.first in 200..499) {
-                return socksAttempt
-            }
+            val socksAttempt = try { httpsViaByeDpiSocks(context, method, url, jsonBody, extraAccept) } catch (_: Throwable) { null }
+            if (socksAttempt != null && socksAttempt.first in 200..499) return socksAttempt
             return executeDirectHttp(method, url, jsonBody, extraAccept)
         }
         return try {
             executeDirectHttp(method, url, jsonBody, extraAccept)
         } catch (directErr: Throwable) {
             if (canUseByeDpi) {
-                try {
-                    httpsViaByeDpiSocks(context, method, url, jsonBody, extraAccept)
-                } catch (_: Throwable) {
-                    throw directErr
-                }
+                try { httpsViaByeDpiSocks(context, method, url, jsonBody, extraAccept) } catch (_: Throwable) { throw directErr }
             } else {
                 throw directErr
             }
@@ -325,43 +315,36 @@ object DpiReportSender {
         init(context)
         val cleanChat = chatId.trim()
         val cleanToken = botToken.trim().ifBlank { if (cleanChat.isNotBlank()) cachedToken else "" }
-        if (cleanToken.isNotBlank() && !cleanToken.contains(":")) {
-            return@withContext Result.failure(IllegalArgumentException("Неверный формат токена бота"))
+        if (cleanToken.isNotBlank() && !cleanToken.contains(":") && !cleanToken.startsWith("https://")) {
+            return@withContext Result.failure(IllegalArgumentException("Укажи HTTPS Webhook URL или Bot Token"))
+        }
+        if (cleanToken.startsWith("https://")) {
+            cachedWebhookUrl = cleanToken
+            cachedToken = ""
+            cachedChatId = cleanChat
+            lastConfigSyncMs = System.currentTimeMillis()
+            prefs?.edit()
+                ?.putString(KEY_WEBHOOK_URL, cleanToken)
+                ?.remove(KEY_TOKEN_B64)
+                ?.putString(KEY_CHAT_ID, cleanChat)
+                ?.apply()
+            return@withContext Result.success("Webhook сохранён локально (в Firebase настрой webhook_url через консоль)")
         }
         val b64 = encodeB64(cleanToken)
         cachedToken = cleanToken
         cachedChatId = cleanChat
         lastConfigSyncMs = System.currentTimeMillis()
         prefs?.edit()
-            ?.putString(KEY_TOKEN_B64, b64)
+            ?.putString(KEY_TOKEN_B64, SecureStorage.encrypt(b64))
             ?.putString(KEY_CHAT_ID, cleanChat)
             ?.apply()
-        try {
-            val body = JSONObject().apply {
-                put("token_b64", b64)
-                put("chat_id", cleanChat)
-                put("updated_at", System.currentTimeMillis())
-            }
-            val (code, _) = executeHttpSmart(
-                context = context,
-                method = "PUT",
-                url = "$DB_BASE_URL/rooms/NT_CONFIG/tg_report.json",
-                jsonBody = body.toString(),
-                preferBypassWhenNoVpn = false
-            )
-            if (code !in 200..299) {
-                return@withContext Result.failure(IllegalStateException("Firebase HTTP $code"))
-            }
-            Result.success(if (cleanToken.isBlank()) "Настройки бота очищены" else "Telegram-бот сохранён для всех пользователей")
-        } catch (t: Throwable) {
-            Result.failure(IllegalStateException("Сохранено локально, облако: ${t.message ?: t.javaClass.simpleName}"))
-        }
+        Result.success(if (cleanToken.isBlank()) "Локальные настройки бота очищены" else "Сохранено локально в зашифрованном хранилище")
     }
 
     suspend fun syncTelegramConfigFromCloud(context: Context, force: Boolean = false): Pair<String, String> = withContext(Dispatchers.IO) {
         init(context)
         val now = System.currentTimeMillis()
-        if (!force && cachedToken.isNotBlank() && cachedChatId.isNotBlank() && (now - lastConfigSyncMs) < 10 * 60_000L) {
+        if (!force && (cachedWebhookUrl.startsWith("https://") || (cachedToken.isNotBlank() && cachedChatId.isNotBlank())) && (now - lastConfigSyncMs) < 10 * 60_000L) {
             return@withContext cachedToken to cachedChatId
         }
         try {
@@ -376,20 +359,35 @@ object DpiReportSender {
                 if (raw == "null" || raw.isBlank()) {
                     cachedToken = ""
                     cachedChatId = ""
+                    cachedWebhookUrl = ""
                     lastConfigSyncMs = now
-                    prefs?.edit()?.remove(KEY_TOKEN_B64)?.remove(KEY_CHAT_ID)?.apply()
+                    prefs?.edit()?.remove(KEY_TOKEN_B64)?.remove(KEY_CHAT_ID)?.remove(KEY_WEBHOOK_URL)?.apply()
                 } else if (raw.startsWith("{")) {
                     val obj = JSONObject(raw)
-                    val rawB64 = obj.optString("token_b64", "").trim()
-                    val tok = decodeB64(rawB64)
+                    val wh = obj.optString("webhook_url", "").trim().takeIf { it.startsWith("https://") }.orEmpty()
                     val cid = obj.optString("chat_id", "").trim()
-                    cachedToken = tok
-                    cachedChatId = cid
                     lastConfigSyncMs = now
-                    prefs?.edit()
-                        ?.putString(KEY_TOKEN_B64, rawB64)
-                        ?.putString(KEY_CHAT_ID, cid)
-                        ?.apply()
+                    if (wh.isNotBlank()) {
+                        cachedWebhookUrl = wh
+                        cachedToken = ""
+                        cachedChatId = cid
+                        prefs?.edit()
+                            ?.putString(KEY_WEBHOOK_URL, wh)
+                            ?.remove(KEY_TOKEN_B64)
+                            ?.putString(KEY_CHAT_ID, cid)
+                            ?.apply()
+                    } else {
+                        val rawB64 = obj.optString("token_b64", "").trim()
+                        val tok = decodeB64(rawB64)
+                        cachedWebhookUrl = ""
+                        cachedToken = tok
+                        cachedChatId = cid
+                        prefs?.edit()
+                            ?.remove(KEY_WEBHOOK_URL)
+                            ?.putString(KEY_TOKEN_B64, SecureStorage.encrypt(rawB64))
+                            ?.putString(KEY_CHAT_ID, cid)
+                            ?.apply()
+                    }
                 }
             }
         } catch (_: Throwable) {
@@ -399,11 +397,11 @@ object DpiReportSender {
 
     suspend fun sendTestBotMessage(context: Context): Result<String> = withContext(Dispatchers.IO) {
         val (tok, cid) = syncTelegramConfigFromCloud(context, force = true)
-        if (tok.isBlank() || cid.isBlank()) {
-            return@withContext Result.failure(IllegalStateException("Сначала укажи Bot Token и Chat ID"))
+        if (cachedWebhookUrl.isBlank() && (tok.isBlank() || cid.isBlank())) {
+            return@withContext Result.failure(IllegalStateException("Сначала укажи Webhook или Bot Token и Chat ID"))
         }
-        val txt = "NothingTube — тест Telegram-бота прошёл успешно.\nУстройство: ${buildDeviceSummary(context)}\nСеть: ${buildNetworkSummary()}"
-        postToTelegram(context, tok, cid, txt)
+        val txt = "NothingTube — тест Telegram прошёл успешно.\nУстройство: ${buildDeviceSummary(context)}\nСеть: ${buildNetworkSummary()}"
+        postToTelegramOrWebhook(context, tok, cid, txt)
     }
 
     suspend fun sendErrorReportToTelegram(
@@ -419,17 +417,19 @@ object DpiReportSender {
         val tsStr = timeFmt.format(Date(nowMs))
         val dev = buildDeviceSummary(appCtx)
         val net = buildNetworkSummary()
-        val netLogs = if (extraLogs.isNotEmpty()) extraLogs.take(15) else NetworkClient.getLogs().take(12)
+        val safeErr = SecureStorage.redactSensitive(errorText).take(400)
+        val safeDetails = SecureStorage.redactSensitive(details).take(1500)
+        val netLogs = sanitizeLogs(if (extraLogs.isNotEmpty()) extraLogs else NetworkClient.getLogs(), 12)
 
         val msg = buildString {
             appendLine("ОШИБКА NOTHINGTUBE: ${title.take(80)}")
             appendLine("Время: $tsStr")
             appendLine("Устройство: $dev")
             appendLine("Сеть: $net")
-            appendLine("Ошибка: ${errorText.take(400)}")
-            if (details.isNotBlank()) {
+            appendLine("Ошибка: $safeErr")
+            if (safeDetails.isNotBlank()) {
                 appendLine("--- Детали ---")
-                appendLine(details.take(1500))
+                appendLine(safeDetails)
             }
             if (netLogs.isNotEmpty()) {
                 appendLine("--- Логи ---")
@@ -446,24 +446,18 @@ object DpiReportSender {
                 put("device", dev)
                 put("network", net)
                 put("preset", title.take(80))
-                put("reason", errorText.take(300))
-                put("logs", (details + "\n" + netLogs.joinToString("\n")).trim().take(2400))
+                put("reason", safeErr.take(300))
+                put("logs", (safeDetails + "\n" + netLogs.joinToString("\n")).trim().take(2400))
             }
-            val (fbCode, _) = executeHttpSmart(
-                context = appCtx,
-                method = "PUT",
-                url = "$DB_BASE_URL/rooms/NT_DPI_REPORTS/$repId.json",
-                jsonBody = fbBody.toString()
-            )
+            val (fbCode, _) = executeHttpSmart(appCtx, "PUT", "$DB_BASE_URL/rooms/NT_DPI_REPORTS/$repId.json", fbBody.toString())
             savedCloud = fbCode in 200..299
-        } catch (_: Throwable) {
-        }
+        } catch (_: Throwable) {}
 
         val (tok, cid) = syncTelegramConfigFromCloud(appCtx, force = false)
         var tgOk = false
         var tgErr: String? = null
-        if (tok.isNotBlank() && cid.isNotBlank()) {
-            val res = postToTelegram(appCtx, tok, cid, msg)
+        if (cachedWebhookUrl.startsWith("https://") || (tok.isNotBlank() && cid.isNotBlank())) {
+            val res = postToTelegramOrWebhook(appCtx, tok, cid, msg)
             if (res.isSuccess) tgOk = true else tgErr = res.exceptionOrNull()?.message
         }
         when {
@@ -483,16 +477,14 @@ object DpiReportSender {
     ): Result<String> = withContext(Dispatchers.IO) {
         init(context)
         val cleanMsg = message.trim()
-        if (cleanMsg.length < 3) {
-            return@withContext Result.failure(IllegalArgumentException("Напишите сообщение (от 3 символов)"))
-        }
+        if (cleanMsg.length < 3) return@withContext Result.failure(IllegalArgumentException("Напишите сообщение (от 3 символов)"))
         val appCtx = context.applicationContext
         val nowMs = System.currentTimeMillis()
         val tsStr = timeFmt.format(Date(nowMs))
         val dev = buildDeviceSummary(appCtx)
         val net = buildNetworkSummary()
         val contact = userContact.trim().ifBlank { "не указан" }
-        val logs = if (includeDiagnostics) NetworkClient.getLogs().take(10).joinToString("\n") else ""
+        val logs = if (includeDiagnostics) sanitizeLogs(NetworkClient.getLogs(), 10).joinToString("\n") else ""
 
         val tgText = buildString {
             appendLine("ПОДДЕРЖКА NOTHINGTUBE [$category]")
@@ -522,21 +514,15 @@ object DpiReportSender {
                 put("reason", cleanMsg.take(500))
                 put("logs", logs.take(1500))
             }
-            val (fbCode, _) = executeHttpSmart(
-                context = appCtx,
-                method = "PUT",
-                url = "$DB_BASE_URL/rooms/NT_DPI_REPORTS/$supId.json",
-                jsonBody = fbBody.toString()
-            )
+            val (fbCode, _) = executeHttpSmart(appCtx, "PUT", "$DB_BASE_URL/rooms/NT_DPI_REPORTS/$supId.json", fbBody.toString())
             savedCloud = fbCode in 200..299
-        } catch (_: Throwable) {
-        }
+        } catch (_: Throwable) {}
 
         val (tok, cid) = syncTelegramConfigFromCloud(appCtx, force = false)
         var tgOk = false
         var tgErr: String? = null
-        if (tok.isNotBlank() && cid.isNotBlank()) {
-            val res = postToTelegram(appCtx, tok, cid, tgText)
+        if (cachedWebhookUrl.startsWith("https://") || (tok.isNotBlank() && cid.isNotBlank())) {
+            val res = postToTelegramOrWebhook(appCtx, tok, cid, tgText)
             if (res.isSuccess) tgOk = true else tgErr = res.exceptionOrNull()?.message
         }
         when {
@@ -549,21 +535,13 @@ object DpiReportSender {
 
     suspend fun sendLatestStableDownloadsToTelegram(context: Context): Result<String> = withContext(Dispatchers.IO) {
         val (tok, cid) = syncTelegramConfigFromCloud(context, force = true)
-        if (tok.isBlank() || cid.isBlank()) {
-            return@withContext Result.failure(IllegalStateException("Сначала подключи Telegram-бота в СИСТ."))
+        if (cachedWebhookUrl.isBlank() && (tok.isBlank() || cid.isBlank())) {
+            return@withContext Result.failure(IllegalStateException("Сначала подключи Telegram в СИСТ."))
         }
         try {
-            val (code, rawBody) = executeHttpSmart(
-                context = context,
-                method = "GET",
-                url = RELEASES_API_URL,
-                preferBypassWhenNoVpn = false,
-                extraAccept = "application/vnd.github+json"
-            )
+            val (code, rawBody) = executeHttpSmart(context, "GET", RELEASES_API_URL, preferBypassWhenNoVpn = false, extraAccept = "application/vnd.github+json")
             val raw = rawBody.trim()
-            if (code !in 200..299 || !raw.startsWith("[")) {
-                return@withContext Result.failure(IllegalStateException("GitHub API HTTP $code"))
-            }
+            if (code !in 200..299 || !raw.startsWith("[")) return@withContext Result.failure(IllegalStateException("GitHub API HTTP $code"))
             val arr = JSONArray(raw)
             data class StableRelInfo(val tag: String, val date: String, val downloads: Long, val assetLines: List<String>)
             var latestStable: StableRelInfo? = null
@@ -572,16 +550,11 @@ object DpiReportSender {
             var stableCount = 0
             var totalAllDl = 0L
             var allCount = 0
-
             for (i in 0 until arr.length()) {
                 val r = arr.optJSONObject(i) ?: continue
                 if (r.optBoolean("draft", false)) continue
                 val tag = r.optString("tag_name", "").trim()
-                val isBeta = r.optBoolean("prerelease", false) ||
-                    tag.contains("beta", true) ||
-                    tag.contains("alpha", true) ||
-                    tag.contains("rc", true) ||
-                    tag.contains("dev", true)
+                val isBeta = r.optBoolean("prerelease", false) || tag.contains("beta", true) || tag.contains("alpha", true) || tag.contains("rc", true) || tag.contains("dev", true)
                 val assets = r.optJSONArray("assets")
                 var relDl = 0L
                 val aLines = ArrayList<String>()
@@ -604,19 +577,14 @@ object DpiReportSender {
                     if (latestStable == null) latestStable = info else if (prevStable == null) prevStable = info
                 }
             }
-
-            val stable = latestStable
-                ?: return@withContext Result.failure(IllegalStateException("На GitHub не найдено стабильных (не бета) релизов"))
-
+            val stable = latestStable ?: return@withContext Result.failure(IllegalStateException("На GitHub не найдено стабильных релизов"))
             val report = buildString {
                 appendLine("СТАТИСТИКА СКАЧИВАНИЙ NOTHINGTUBE")
                 appendLine("Дата: ${timeFmt.format(Date())}")
                 appendLine()
                 appendLine("Последнее крупное обновление: ${stable.tag} (${stable.date})")
                 appendLine("Скачиваний: ${stable.downloads}")
-                if (stable.assetLines.size > 1) {
-                    stable.assetLines.forEach { appendLine(it) }
-                }
+                if (stable.assetLines.size > 1) stable.assetLines.forEach { appendLine(it) }
                 if (prevStable != null) {
                     appendLine()
                     appendLine("Предыдущее крупное (${prevStable.tag}): ${prevStable.downloads} скач.")
@@ -625,36 +593,20 @@ object DpiReportSender {
                 appendLine("Всего по крупным релизам ($stableCount): $totalStableDl")
                 appendLine("Всего по всем релизам с бетами ($allCount): $totalAllDl")
             }
-            val sent = postToTelegram(context, tok, cid, report)
-            if (sent.isSuccess) {
-                Result.success("Отправлено в Telegram: ${stable.tag} — ${stable.downloads} скач.")
-            } else {
-                sent
-            }
+            val sent = postToTelegramOrWebhook(context, tok, cid, report)
+            if (sent.isSuccess) Result.success("Отправлено в Telegram: ${stable.tag} — ${stable.downloads} скач.") else sent
         } catch (t: Throwable) {
             Result.failure(t)
         }
     }
 
-    suspend fun fetchBotInboxMessages(
-        context: Context,
-        forwardNewToOwner: Boolean = true
-    ): Result<List<TgInboxMessage>> = withContext(Dispatchers.IO) {
+    suspend fun fetchBotInboxMessages(context: Context, forwardNewToOwner: Boolean = true): Result<List<TgInboxMessage>> = withContext(Dispatchers.IO) {
         init(context)
         val (tok, ownerCid) = syncTelegramConfigFromCloud(context, force = true)
-        if (tok.isBlank()) {
-            return@withContext Result.failure(IllegalStateException("Сначала укажи Bot Token"))
-        }
+        if (tok.isBlank()) return@withContext Result.failure(IllegalStateException("Доступно только с локальным Bot Token"))
         try {
-            val (code, bodyStr) = executeHttpSmart(
-                context = context,
-                method = "GET",
-                url = "https://api.telegram.org/bot$tok/getUpdates?limit=30&allowed_updates=%5B%22message%22%5D",
-                preferBypassWhenNoVpn = true
-            )
-            if (code !in 200..299) {
-                return@withContext Result.failure(IllegalStateException("Telegram HTTP $code"))
-            }
+            val (code, bodyStr) = executeHttpSmart(context, "GET", "https://api.telegram.org/bot$tok/getUpdates?limit=30&allowed_updates=%5B%22message%22%5D", preferBypassWhenNoVpn = true)
+            if (code !in 200..299) return@withContext Result.failure(IllegalStateException("Telegram HTTP $code"))
             val root = JSONObject(bodyStr)
             val resArr = root.optJSONArray("result") ?: JSONArray()
             val lastFwd = prefs?.getLong(KEY_LAST_FWD_UPD, 0L) ?: 0L
@@ -670,47 +622,31 @@ object DpiReportSender {
                 val chatId = chatObj.optLong("id", 0L).toString()
                 if (chatId == "0" || chatId == ownerCid) continue
                 val fromObj = msg.optJSONObject("from")
-                val fn = fromObj?.optString("first_name", "").orEmpty()
-                val ln = fromObj?.optString("last_name", "").orEmpty()
-                val name = listOf(fn, ln).filter { it.isNotBlank() }.joinToString(" ").ifBlank { "Пользователь" }
+                val name = listOf(fromObj?.optString("first_name", "").orEmpty(), fromObj?.optString("last_name", "").orEmpty()).filter { it.isNotBlank() }.joinToString(" ").ifBlank { "Пользователь" }
                 val uname = fromObj?.optString("username", "").orEmpty()
-                val dateSec = msg.optLong("date", 0L)
-                val item = TgInboxMessage(updId, chatId, name, uname, text, dateSec)
+                val item = TgInboxMessage(updId, chatId, name, uname, text, msg.optLong("date", 0L))
                 out.add(item)
                 if (forwardNewToOwner && ownerCid.isNotBlank() && updId > lastFwd) {
                     val handleStr = if (uname.isNotBlank()) " (@$uname)" else ""
-                    val fwdTxt = "СООБЩЕНИЕ В БОТ ОТ $name$handleStr [ID: $chatId]:\n\n$text"
-                    if (postToTelegram(context, tok, ownerCid, fwdTxt).isSuccess && updId > maxFwd) {
-                        maxFwd = updId
-                    }
+                    if (postToTelegramOrWebhook(context, tok, ownerCid, "СООБЩЕНИЕ В БОТ ОТ $name$handleStr [ID: $chatId]:\n\n$text").isSuccess && updId > maxFwd) maxFwd = updId
                 }
             }
-            if (maxFwd > lastFwd) {
-                prefs?.edit()?.putLong(KEY_LAST_FWD_UPD, maxFwd)?.apply()
-            }
+            if (maxFwd > lastFwd) prefs?.edit()?.putLong(KEY_LAST_FWD_UPD, maxFwd)?.apply()
             Result.success(out.sortedByDescending { it.updateId }.take(15))
         } catch (t: Throwable) {
             Result.failure(t)
         }
     }
 
-    suspend fun replyViaBot(
-        context: Context,
-        targetChatId: String,
-        replyText: String
-    ): Result<String> = withContext(Dispatchers.IO) {
+    suspend fun replyViaBot(context: Context, targetChatId: String, replyText: String): Result<String> = withContext(Dispatchers.IO) {
         val clean = replyText.trim()
         if (clean.isBlank()) return@withContext Result.failure(IllegalArgumentException("Пустой ответ"))
         val (tok, _) = syncTelegramConfigFromCloud(context, force = false)
-        if (tok.isBlank()) return@withContext Result.failure(IllegalStateException("Бот не настроен"))
-        postToTelegram(context, tok, targetChatId.trim(), "Ответ поддержки NothingTube:\n\n$clean")
+        if (tok.isBlank()) return@withContext Result.failure(IllegalStateException("Бот не настроен локально"))
+        postToTelegramOrWebhook(context, tok, targetChatId.trim(), "Ответ поддержки NothingTube:\n\n$clean")
     }
 
-    suspend fun sendDpiReport(
-        context: Context,
-        reason: String,
-        videoId: String? = null
-    ): Result<String> = withContext(Dispatchers.IO) {
+    suspend fun sendDpiReport(context: Context, reason: String, videoId: String? = null): Result<String> = withContext(Dispatchers.IO) {
         init(context)
         val appCtx = context.applicationContext
         val ver = AppUpdater.getCurrentVersionName(appCtx)
@@ -721,7 +657,8 @@ object DpiReportSender {
         val effDpi = NothingDpiProxy.effectiveMode.value
         val presetId = NativeByeDpiEngine.activePresetId ?: AppSettings.getPresetForNetwork(netType)
         val presetObj = NativeByeDpiEngine.findPreset(presetId)
-        val logs = NetworkClient.getLogs().take(18).joinToString("\n")
+        val logs = sanitizeLogs(NetworkClient.getLogs(), 18).joinToString("\n")
+        val safeReason = SecureStorage.redactSensitive(reason).take(220)
         val devStr = "${Build.MANUFACTURER} ${Build.MODEL} | Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"
         val nowMs = System.currentTimeMillis()
         val tsStr = timeFmt.format(Date(nowMs))
@@ -733,7 +670,7 @@ object DpiReportSender {
             appendLine("Сеть: $netLbl | Режим: $dpiMode ($effDpi)")
             appendLine("Стратегия: ${presetObj.title} [${presetObj.id}]")
             if (!videoId.isNullOrBlank()) appendLine("Видео ID: $videoId")
-            appendLine("Причина: ${reason.take(220)}")
+            appendLine("Причина: $safeReason")
             appendLine("Поток: ${YouTubeRepository.lastStreamSource} (${YouTubeRepository.lastStreamLoadMs} мс)")
             if (logs.isNotBlank()) {
                 appendLine("--- Логи ---")
@@ -750,33 +687,21 @@ object DpiReportSender {
                 put("device", "v$ver | $devStr")
                 put("network", "$netLbl | $effDpi")
                 put("preset", "${presetObj.title} (${presetObj.id})")
-                put("reason", reason.take(220))
+                put("reason", safeReason)
                 put("logs", logs.take(2200))
             }
-            val (fbCode, _) = executeHttpSmart(
-                context = appCtx,
-                method = "PUT",
-                url = "$DB_BASE_URL/rooms/NT_DPI_REPORTS/$reportId.json",
-                jsonBody = fbBody.toString()
-            )
+            val (fbCode, _) = executeHttpSmart(appCtx, "PUT", "$DB_BASE_URL/rooms/NT_DPI_REPORTS/$reportId.json", fbBody.toString())
             savedCloud = fbCode in 200..299
-        } catch (_: Throwable) {
-        }
+        } catch (_: Throwable) {}
 
         val (tok, cid) = syncTelegramConfigFromCloud(appCtx, force = false)
         var tgOk = false
         var tgErr: String? = null
-        if (tok.isNotBlank() && cid.isNotBlank()) {
-            val tgRes = postToTelegram(appCtx, tok, cid, reportText)
-            if (tgRes.isSuccess) {
-                tgOk = true
-            } else {
-                tgErr = tgRes.exceptionOrNull()?.message
-            }
+        if (cachedWebhookUrl.startsWith("https://") || (tok.isNotBlank() && cid.isNotBlank())) {
+            val tgRes = postToTelegramOrWebhook(appCtx, tok, cid, reportText)
+            if (tgRes.isSuccess) tgOk = true else tgErr = tgRes.exceptionOrNull()?.message
         }
-
-        CrashBugTracker.recordIssue("DPI_Report", "$netLbl | ${presetObj.title}: $reason", "WARN", logs.take(1600))
-
+        CrashBugTracker.recordIssue("DPI_Report", "$netLbl | ${presetObj.title}: $safeReason", "WARN", logs.take(1600))
         when {
             tgOk -> Result.success("Отчёт отправлен разработчику в Telegram")
             savedCloud -> Result.success("Отчёт сохранён в облако разработчика")
@@ -789,12 +714,8 @@ object DpiReportSender {
         try {
             val (code, rawBody) = executeDirectHttp("GET", "$DB_BASE_URL/rooms/NT_DPI_REPORTS.json")
             val raw = rawBody.trim()
-            if (code !in 200..299) {
-                return@withContext Result.failure(IllegalStateException("HTTP $code"))
-            }
-            if (raw.isBlank() || raw == "null" || !raw.startsWith("{")) {
-                return@withContext Result.success(emptyList())
-            }
+            if (code !in 200..299) return@withContext Result.failure(IllegalStateException("HTTP $code"))
+            if (raw.isBlank() || raw == "null" || !raw.startsWith("{")) return@withContext Result.success(emptyList())
             val root = JSONObject(raw)
             val out = ArrayList<DpiCloudReport>()
             val keys = root.keys()
@@ -819,25 +740,28 @@ object DpiReportSender {
         }
     }
 
-    private fun postToTelegram(context: Context, token: String, chatId: String, text: String): Result<String> {
+    private fun postToTelegramOrWebhook(context: Context, token: String, chatId: String, text: String): Result<String> {
+        val wh = cachedWebhookUrl
+        if (wh.startsWith("https://")) {
+            return try {
+                val payload = JSONObject().put("text", text)
+                val (code, body) = executeHttpSmart(context, "POST", wh, payload.toString(), preferBypassWhenNoVpn = true)
+                if (code in 200..299) Result.success("Сообщение доставлено")
+                else Result.failure(IllegalStateException("Webhook HTTP $code: ${body.take(120)}"))
+            } catch (t: Throwable) {
+                Result.failure(t)
+            }
+        }
+        if (token.isBlank() || chatId.isBlank()) return Result.failure(IllegalStateException("Telegram не настроен"))
         return try {
             val payload = JSONObject().apply {
                 put("chat_id", chatId)
                 put("text", text)
                 put("disable_web_page_preview", true)
             }
-            val (code, body) = executeHttpSmart(
-                context = context,
-                method = "POST",
-                url = "https://api.telegram.org/bot$token/sendMessage",
-                jsonBody = payload.toString(),
-                preferBypassWhenNoVpn = true
-            )
-            if (code in 200..299) {
-                Result.success("Сообщение доставлено в Telegram")
-            } else {
-                Result.failure(IllegalStateException("Telegram HTTP $code: ${body.take(120)}"))
-            }
+            val (code, body) = executeHttpSmart(context, "POST", "https://api.telegram.org/bot$token/sendMessage", payload.toString(), preferBypassWhenNoVpn = true)
+            if (code in 200..299) Result.success("Сообщение доставлено в Telegram")
+            else Result.failure(IllegalStateException("Telegram HTTP $code: ${body.take(120)}"))
         } catch (t: Throwable) {
             Result.failure(t)
         }

@@ -95,7 +95,7 @@ class OkHttpDownloader : Downloader() {
             builder.header("Cookie", finalCookie)
         }
 
-        val shortUrl = url.substringAfter("://").take(42)
+        val shortUrl = url.substringAfter("://").substringBefore("?").take(42)
         try {
             NetworkClient.okHttpClient.newCall(builder.build()).execute().use { response ->
                 NetworkClient.log("$httpMethod ${response.code} $shortUrl")

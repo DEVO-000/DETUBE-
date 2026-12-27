@@ -110,8 +110,15 @@ fun GoogleLoginScreen(
                 return@LaunchedEffect
             }
             pairReady = true
-            pairStatus = "Ожидание подтверждения со смартфона..."
+            pairStatus = "Ожидание подтверждения (E2EE, действует 3 мин)..."
+            val startedAt = System.currentTimeMillis()
             while (true) {
+                if (System.currentTimeMillis() - startedAt >= 180_000L) {
+                    TvAccountPairingManager.deleteTvWaitingCode(loginContext, pairCode)
+                    pairCode = TvAccountPairingManager.generateCode()
+                    pairNonce++
+                    break
+                }
                 delay(2_200L)
                 val received = TvAccountPairingManager.pollPairedAccount(loginContext, pairCode)
                 if (received != null) {
@@ -172,26 +179,26 @@ fun GoogleLoginScreen(
                         fontSize = 22.sp,
                         textAlign = TextAlign.Center
                     )
-                    val prettyCode = "${pairCode.take(3)} ${pairCode.drop(3)}"
+                    val prettyCode = "${pairCode.take(4)}-${pairCode.drop(4)}"
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .clip(RoundedCornerShape(18.dp))
                             .background(NothingColors.SurfaceElevated)
                             .border(1.5.dp, accentCol.copy(alpha = 0.75f), RoundedCornerShape(18.dp))
-                            .padding(horizontal = 36.dp, vertical = 16.dp)
+                            .padding(horizontal = 32.dp, vertical = 16.dp)
                     ) {
                         Text(
                             text = prettyCode,
                             color = NothingColors.White,
                             fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.ExtraBold,
-                            fontSize = 38.sp,
-                            letterSpacing = 6.sp
+                            fontSize = 34.sp,
+                            letterSpacing = 5.sp
                         )
                     }
                     Text(
-                        text = "1. Откройте NothingTube на телефоне\n2. Перейдите в Настройки → Аккаунт и данные → Войти на телевизоре\n3. Введите этот 6-значный код — вход выполнится сам",
+                        text = "1. Откройте NothingTube на телефоне\n2. Перейдите в Настройки → Аккаунт и данные → Войти на телевизоре\n3. Введите этот 8-символьный код (передача защищена E2EE)",
                         color = NothingColors.TextSecondary,
                         fontSize = 14.sp,
                         lineHeight = 21.sp,
@@ -532,7 +539,14 @@ fun GoogleLoginScreen(
                         settings.loadsImagesAutomatically = true
                         settings.javaScriptCanOpenWindowsAutomatically = true
                         settings.setSupportMultipleWindows(false)
-                        settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                        settings.allowFileAccess = false
+                        settings.allowContentAccess = false
+                        @Suppress("DEPRECATION")
+                        run {
+                            settings.allowFileAccessFromFileURLs = false
+                            settings.allowUniversalAccessFromFileURLs = false
+                        }
+                        settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                         settings.cacheMode = WebSettings.LOAD_DEFAULT
                         applyLoginUa(this, compatUaMode)
 
@@ -549,10 +563,17 @@ fun GoogleLoginScreen(
                         webViewClient = object : WebViewClient() {
                             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                                 val u = request?.url?.toString().orEmpty()
-                                if (u.startsWith("http://") || u.startsWith("https://")) {
-                                    return false
-                                }
-                                return true
+                                val host = request?.url?.host?.lowercase(java.util.Locale.US).orEmpty()
+                                val allowed = u.startsWith("https://") && (
+                                    host == "youtube.com" || host.endsWith(".youtube.com") ||
+                                    host == "google.com" || host.endsWith(".google.com") ||
+                                    host.startsWith("accounts.google.") ||
+                                    host.endsWith(".gstatic.com") ||
+                                    host.endsWith(".googleapis.com") ||
+                                    host.endsWith(".googleusercontent.com") ||
+                                    host == "g.co" || host.endsWith(".g.co")
+                                )
+                                return !allowed
                             }
 
                             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {

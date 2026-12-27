@@ -45,16 +45,21 @@ object YouTubeAuthManager {
             if (prefs != null) return
             val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             prefs = sp
-            val loaded = decodeAccounts(sp.getString(KEY_ACCOUNTS, null))
+            val rawAccountsPref = sp.getString(KEY_ACCOUNTS, null)
+            val decryptedAccounts = SecureStorage.decrypt(rawAccountsPref)
+            val loaded = decodeAccounts(decryptedAccounts)
             if (loaded.isNotEmpty()) {
                 _accounts.value = loaded
                 val savedActive = sp.getString(KEY_ACTIVE_ID, null)
                 val active = if (savedActive == "__guest__") null else loaded.firstOrNull { it.id == savedActive } ?: loaded.first()
                 _activeAccountId.value = active?.id
                 _activeAccount.value = active
+                if (!SecureStorage.isEncrypted(rawAccountsPref)) {
+                    persistAccounts()
+                }
                 syncLegacyCookiePref(active?.cookie)
             } else {
-                val legacyCookie = sp.getString(KEY_COOKIE, null)?.trim()
+                val legacyCookie = SecureStorage.decrypt(sp.getString(KEY_COOKIE, null)).trim()
                 if (!legacyCookie.isNullOrBlank() && hasAuthTokens(legacyCookie)) {
                     val id = accountKeyForCookie(legacyCookie)
                     val migrated = SavedGoogleAccount(
@@ -78,8 +83,8 @@ object YouTubeAuthManager {
         val active = _activeAccount.value
         if (active != null && active.cookie.isNotBlank()) return active.cookie
         if (_activeAccountId.value == null && _accounts.value.isNotEmpty()) return null
-        val raw = prefs?.getString(KEY_COOKIE, null)?.trim()
-        return if (raw.isNullOrBlank()) null else raw
+        val raw = SecureStorage.decrypt(prefs?.getString(KEY_COOKIE, null)).trim()
+        return if (raw.isBlank()) null else raw
     }
 
     fun isLoggedIn(): Boolean {
@@ -305,7 +310,7 @@ object YouTubeAuthManager {
         if (cookie.isNullOrBlank()) {
             prefs?.edit()?.remove(KEY_COOKIE)?.apply()
         } else {
-            prefs?.edit()?.putString(KEY_COOKIE, cookie)?.apply()
+            prefs?.edit()?.putString(KEY_COOKIE, SecureStorage.encrypt(cookie))?.apply()
         }
     }
 
@@ -322,7 +327,7 @@ object YouTubeAuthManager {
             })
         }
         prefs?.edit()
-            ?.putString(KEY_ACCOUNTS, arr.toString())
+            ?.putString(KEY_ACCOUNTS, SecureStorage.encrypt(arr.toString()))
             ?.putString(KEY_ACTIVE_ID, _activeAccountId.value ?: "__guest__")
             ?.apply()
     }

@@ -649,6 +649,8 @@ class MainActivity : ComponentActivity() {
         super.onTrimMemory(level)
         if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
             com.nothingtube.app.data.FastStartByteCache.clear()
+            AppSessionCache.extraFeedItems = emptyList()
+            AppSessionCache.globalShortsItems = emptyList()
             try {
                 coil.Coil.imageLoader(applicationContext).memoryCache?.clear()
             } catch (_: Throwable) {
@@ -1267,7 +1269,7 @@ private fun NothingTubeApp() {
                 val fresh = more.filter { existingIds.add(it.id) }
                 if (fresh.isNotEmpty()) {
                     gotFresh = true
-                    extraFeedItems = extraFeedItems + fresh
+                    extraFeedItems = (extraFeedItems + fresh).takeLast(180)
                     AppSessionCache.extraFeedItems = extraFeedItems
                 }
                 extraFeedGoogleCont = nextCont?.takeIf { it != extraFeedGoogleCont }
@@ -3506,7 +3508,7 @@ private fun NothingTubeApp() {
                                                 val fresh = more.items.filter {
                                                     seenKeys.add(WatchHistoryManager.canonicalKey(it.url)) && seenIds.add(it.id)
                                                 }
-                                                globalShortsItems = globalShortsItems + fresh
+                                                globalShortsItems = (globalShortsItems + fresh).takeLast(100)
                                                 globalShortsNextPage = more.nextPage
                                             } else {
                                                 globalShortsSeed++
@@ -3517,7 +3519,7 @@ private fun NothingTubeApp() {
                                                 )
                                                 val fresh = more.filter { seenIds.add(it.id) }
                                                 if (fresh.isNotEmpty()) {
-                                                    globalShortsItems = globalShortsItems + fresh
+                                                    globalShortsItems = (globalShortsItems + fresh).takeLast(100)
                                                 }
                                                 globalShortsGoogleCont = nextCont
                                             }

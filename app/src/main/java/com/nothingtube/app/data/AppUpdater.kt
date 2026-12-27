@@ -327,7 +327,7 @@ object AppUpdater {
     fun startDownloadAndInstall(context: Context) {
         val release = _state.value.availableRelease ?: return
         val apkUrl = release.apkUrl
-        if (apkUrl.isNullOrBlank()) {
+        if (!isTrustedApkUrl(apkUrl)) {
             openReleasePage(context, release.htmlUrl)
             return
         }
@@ -502,20 +502,26 @@ object AppUpdater {
 
     private fun triggerInstall(context: Context, apkFile: File) {
         try {
+            val sigFlagLong = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                PackageManager.GET_SIGNING_CERTIFICATES.toLong()
+            } else {
+                @Suppress("DEPRECATION")
+                PackageManager.GET_SIGNATURES.toLong()
+            }
             val pkgInfo = try {
                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-                    context.packageManager.getPackageArchiveInfo(apkFile.absolutePath, PackageManager.PackageInfoFlags.of(0))
+                    context.packageManager.getPackageArchiveInfo(apkFile.absolutePath, PackageManager.PackageInfoFlags.of(sigFlagLong))
                 } else {
                     @Suppress("DEPRECATION")
-                    context.packageManager.getPackageArchiveInfo(apkFile.absolutePath, 0)
+                    context.packageManager.getPackageArchiveInfo(apkFile.absolutePath, sigFlagLong.toInt())
                 }
             } catch (_: Throwable) { null }
             val curInfo = try {
                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-                    context.packageManager.getPackageInfo(context.packageName, PackageManager.PackageInfoFlags.of(0))
+                    context.packageManager.getPackageInfo(context.packageName, PackageManager.PackageInfoFlags.of(sigFlagLong))
                 } else {
                     @Suppress("DEPRECATION")
-                    context.packageManager.getPackageInfo(context.packageName, 0)
+                    context.packageManager.getPackageInfo(context.packageName, sigFlagLong.toInt())
                 }
             } catch (_: Throwable) { null }
             if (pkgInfo != null && curInfo != null) {
@@ -524,6 +530,16 @@ object AppUpdater {
                     _state.value = _state.value.copy(
                         downloadedApkPath = null,
                         errorMessage = "Скачан APK другой версии (${pkgInfo.packageName}), установка отменена"
+                    )
+                    return
+                }
+                val apkDigests = extractSigningDigests(pkgInfo)
+                val curDigests = extractSigningDigests(curInfo)
+                if (apkDigests.isNotEmpty() && curDigests.isNotEmpty() && apkDigests.intersect(curDigests).isEmpty()) {
+                    apkFile.delete()
+                    _state.value = _state.value.copy(
+                        downloadedApkPath = null,
+                        errorMessage = "Цифровая подпись APK не совпадает — установка заблокирована"
                     )
                     return
                 }
@@ -583,6 +599,33 @@ object AppUpdater {
         return if (f.exists() && f.length() > 100_000L) f else null
     }
 
+    private fun isTrustedApkUrl(url: String?): Boolean {
+        if (url.isNullOrBlank() || !url.startsWith("https://", ignoreCase = true)) return false
+        return try {
+            val host = java.net.URI(url).host?.lowercase(Locale.US).orEmpty()
+            host == "github.com" ||
+                host.endsWith(".github.com") ||
+                host == "objects.githubusercontent.com" ||
+                host == "release-assets.githubusercontent.com" ||
+                host == "github-releases.githubusercontent.com"
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun extractSigningDigests(info: android.content.pm.PackageInfo): Set<String> {
+        val sigs = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+            val si = info.signingInfo
+            if (si == null) emptyArray() else if (si.hasMultipleSigners()) si.apkContentsSigners else si.signingCertificateHistory
+        } else {
+            @Suppress("DEPRECATION")
+            info.signatures ?: emptyArray()
+        }
+        return sigs.mapNotNull { sig ->
+            try { SecureStorage.sha256Hex(sig.toByteArray()) } catch (_: Throwable) { null }
+        }.toSet()
+    }
+
     private fun isTvApkName(fileName: String): Boolean {
         val low = fileName.trim().lowercase(Locale.US)
         return low.startsWith("tv-") ||
@@ -613,7 +656,7 @@ object AppUpdater {
                 val a = assets.optJSONObject(i) ?: continue
                 val aName = a.optString("name", "").trim()
                 val dlUrl = a.optString("browser_download_url", "").trim()
-                if (aName.endsWith(".apk", ignoreCase = true) && dlUrl.startsWith("http")) {
+                if (aName.endsWith(".apk", ignoreCase = true) && isTrustedApkUrl(dlUrl)) {
                     if (isTvBuild == isTvApkName(aName)) {
                         apkUrl = dlUrl
                         apkName = aName

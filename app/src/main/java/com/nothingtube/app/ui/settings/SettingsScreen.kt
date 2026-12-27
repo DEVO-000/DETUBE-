@@ -300,7 +300,7 @@ fun SettingsScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(20.dp)) {
                     Text("Войти на телевизоре", color = primaryFg, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                     Text(
-                        text = "Откройте NothingTube TV на телевизоре и введите 6-значный код с экрана.",
+                        text = "Откройте NothingTube TV на телевизоре и введите 8-символьный код с экрана (передача защищена E2EE).",
                         color = secondaryFg,
                         fontSize = 13.sp,
                         lineHeight = 18.sp
@@ -308,13 +308,13 @@ fun SettingsScreen(
                     androidx.compose.material3.OutlinedTextField(
                         value = tvCodeInput,
                         onValueChange = { raw ->
-                            tvCodeInput = raw.filter { it.isDigit() }.take(6)
+                            tvCodeInput = com.nothingtube.app.data.TvAccountPairingManager.normalizeCode(raw).take(8)
                             tvPairResult = null
                         },
-                        placeholder = { Text("Например: 482915", color = secondaryFg, fontSize = 14.sp) },
+                        placeholder = { Text("Например: K7M9P4X2", color = secondaryFg, fontSize = 14.sp) },
                         singleLine = true,
                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                            keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
+                            keyboardType = androidx.compose.ui.text.input.KeyboardType.Ascii,
                             imeAction = androidx.compose.ui.text.input.ImeAction.Done
                         ),
                         shape = RoundedCornerShape(14.dp),
@@ -344,8 +344,8 @@ fun SettingsScreen(
                             modifier = Modifier
                                 .weight(1.4f)
                                 .clip(CircleShape)
-                                .background(if (tvCodeInput.length == 6 && !tvPairBusy) NothingColors.Red else Color(0xFF3A3D4A))
-                                .clickable(enabled = tvCodeInput.length == 6 && !tvPairBusy) {
+                                .background(if (tvCodeInput.length == 8 && !tvPairBusy) NothingColors.Red else Color(0xFF3A3D4A))
+                                .clickable(enabled = tvCodeInput.length == 8 && !tvPairBusy) {
                                     tvPairBusy = true
                                     tvPairResult = "Передача аккаунта..."
                                     scope.launch {

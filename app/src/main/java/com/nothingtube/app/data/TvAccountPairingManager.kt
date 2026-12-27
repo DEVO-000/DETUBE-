@@ -1,7 +1,6 @@
 package com.nothingtube.app.data
 
 import android.content.Context
-import android.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Dns
@@ -16,6 +15,8 @@ import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.Socket
 import java.net.URI
+import java.security.SecureRandom
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SNIHostName
 import javax.net.ssl.SSLSocket
@@ -30,7 +31,11 @@ data class PairedTvAccountPayload(
 
 object TvAccountPairingManager {
     private const val DB_BASE_URL = "https://nothingtube-sync-default-rtdb.europe-west1.firebasedatabase.app"
+    private const val CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+    private const val CODE_LEN = 8
+    private const val CODE_TTL_MS = 3L * 60_000L
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
+    private val secureRandom = SecureRandom()
 
     private val ipv4Dns = object : Dns {
         override fun lookup(hostname: String): List<InetAddress> {
@@ -50,9 +55,22 @@ object TvAccountPairingManager {
             .build()
     }
 
-    fun generateCode(): String = (100_000..999_999).random().toString()
+    fun generateCode(): String {
+        val sb = StringBuilder(CODE_LEN)
+        for (i in 0 until CODE_LEN) {
+            sb.append(CODE_ALPHABET[secureRandom.nextInt(CODE_ALPHABET.length)])
+        }
+        return sb.toString()
+    }
 
-    private fun pairUrl(code: String): String = "$DB_BASE_URL/rooms/NT_TV_PAIR/${code.filter { it.isDigit() }}.json"
+    fun normalizeCode(raw: String): String =
+        raw.uppercase(Locale.US).filter { it in 'A'..'Z' || it in '0'..'9' }
+
+    private fun pairSlotId(normalizedCode: String): String =
+        SecureStorage.sha256Hex("nt_tv_pair_slot_v2:$normalizedCode").take(24)
+
+    private fun pairUrl(normalizedCode: String): String =
+        "$DB_BASE_URL/rooms/NT_TV_PAIR/${pairSlotId(normalizedCode)}.json"
 
     private fun executeSmart(context: Context, method: String, url: String, jsonBody: String? = null): Pair<Int, String> {
         return try {
@@ -124,12 +142,15 @@ object TvAccountPairingManager {
     }
 
     suspend fun registerTvWaitingCode(context: Context, code: String): Result<Unit> = withContext(Dispatchers.IO) {
+        val norm = normalizeCode(code)
+        if (norm.length != CODE_LEN) return@withContext Result.failure(IllegalArgumentException("Bad code"))
         try {
             val body = JSONObject().apply {
                 put("status", "waiting")
+                put("enc", 2)
                 put("ts", System.currentTimeMillis())
             }
-            val (httpCode, _) = executeSmart(context, "PUT", pairUrl(code), body.toString())
+            val (httpCode, _) = executeSmart(context, "PUT", pairUrl(norm), body.toString())
             if (httpCode in 200..299) Result.success(Unit)
             else Result.failure(IllegalStateException("HTTP $httpCode"))
         } catch (t: Throwable) {
@@ -137,23 +158,40 @@ object TvAccountPairingManager {
         }
     }
 
+    suspend fun deleteTvWaitingCode(context: Context, code: String) = withContext(Dispatchers.IO) {
+        val norm = normalizeCode(code)
+        if (norm.length != CODE_LEN) return@withContext
+        try { executeSmart(context, "DELETE", pairUrl(norm)) } catch (_: Throwable) {}
+    }
+
     suspend fun pollPairedAccount(context: Context, code: String): PairedTvAccountPayload? = withContext(Dispatchers.IO) {
+        val norm = normalizeCode(code)
+        if (norm.length != CODE_LEN) return@withContext null
         try {
-            val (httpCode, raw) = executeSmart(context, "GET", pairUrl(code))
+            val (httpCode, raw) = executeSmart(context, "GET", pairUrl(norm))
             if (httpCode !in 200..299 || !raw.startsWith("{")) return@withContext null
             val o = JSONObject(raw)
             if (o.optString("status") != "ready") return@withContext null
-            val ckB64 = o.optString("cookie_b64", "").trim()
-            if (ckB64.isBlank()) return@withContext null
-            val cookie = String(Base64.decode(ckB64, Base64.DEFAULT), Charsets.UTF_8).trim()
+            val ts = o.optLong("ts", 0L)
+            if (ts > 0L && kotlin.math.abs(System.currentTimeMillis() - ts) > CODE_TTL_MS + 60_000L) {
+                try { executeSmart(context, "DELETE", pairUrl(norm)) } catch (_: Throwable) {}
+                return@withContext null
+            }
+            val saltB64 = o.optString("salt", "").trim()
+            val payloadB64 = o.optString("payload", "").trim()
+            if (saltB64.isBlank() || payloadB64.isBlank()) return@withContext null
+            val plain = SecureStorage.aesGcmDecryptWithPassphrase(payloadB64, saltB64, "nt_tv_e2ee_v2:$norm")
+                ?: return@withContext null
+            val inner = JSONObject(plain)
+            val cookie = inner.optString("cookie", "").trim()
             if (cookie.isBlank()) return@withContext null
             val payload = PairedTvAccountPayload(
                 cookie = cookie,
-                name = o.optString("name", "Аккаунт Google"),
-                handle = o.optString("handle", ""),
-                avatarUrl = o.optString("avatar", "").takeIf { it.isNotBlank() }
+                name = inner.optString("name", "Аккаунт Google"),
+                handle = inner.optString("handle", ""),
+                avatarUrl = inner.optString("avatar", "").takeIf { it.isNotBlank() }
             )
-            try { executeSmart(context, "DELETE", pairUrl(code)) } catch (_: Throwable) {}
+            try { executeSmart(context, "DELETE", pairUrl(norm)) } catch (_: Throwable) {}
             payload
         } catch (_: Throwable) {
             null
@@ -161,9 +199,9 @@ object TvAccountPairingManager {
     }
 
     suspend fun sendActiveAccountToTv(context: Context, rawCode: String): Result<String> = withContext(Dispatchers.IO) {
-        val code = rawCode.filter { it.isDigit() }
-        if (code.length != 6) {
-            return@withContext Result.failure(IllegalArgumentException("Введи ровно 6 цифр кода с телевизора"))
+        val code = normalizeCode(rawCode)
+        if (code.length != CODE_LEN) {
+            return@withContext Result.failure(IllegalArgumentException("Введи ровно 8 символов кода с телевизора"))
         }
         val cookie = YouTubeAuthManager.getCookieString()
         if (cookie.isNullOrBlank() || !YouTubeAuthManager.isLoggedIn()) {
@@ -172,20 +210,31 @@ object TvAccountPairingManager {
         try {
             val (checkCode, checkRaw) = executeSmart(context, "GET", pairUrl(code))
             if (checkCode !in 200..299 || checkRaw == "null" || !checkRaw.startsWith("{")) {
-                return@withContext Result.failure(IllegalStateException("Код $code не найден — проверь цифры на экране ТВ"))
+                return@withContext Result.failure(IllegalStateException("Код не найден — проверь символы на экране ТВ"))
+            }
+            val existing = JSONObject(checkRaw)
+            val createdAt = existing.optLong("ts", 0L)
+            if (createdAt > 0L && (System.currentTimeMillis() - createdAt) > CODE_TTL_MS + 30_000L) {
+                return@withContext Result.failure(IllegalStateException("Срок действия кода истёк — нажми «Новый код» на ТВ"))
             }
             val active = YouTubeAuthManager.activeAccount.value
-            val payload = JSONObject().apply {
-                put("status", "ready")
-                put("ts", System.currentTimeMillis())
-                put("cookie_b64", Base64.encodeToString(cookie.toByteArray(Charsets.UTF_8), Base64.NO_WRAP))
+            val secretJson = JSONObject().apply {
+                put("cookie", cookie)
                 put("name", active?.name ?: "Аккаунт Google")
                 put("handle", active?.handle ?: "")
                 put("avatar", active?.avatarUrl ?: "")
+            }.toString()
+            val (saltB64, cipherB64) = SecureStorage.aesGcmEncryptWithPassphrase(secretJson, "nt_tv_e2ee_v2:$code")
+            val payload = JSONObject().apply {
+                put("status", "ready")
+                put("enc", 2)
+                put("ts", System.currentTimeMillis())
+                put("salt", saltB64)
+                put("payload", cipherB64)
             }
             val (putCode, _) = executeSmart(context, "PUT", pairUrl(code), payload.toString())
             if (putCode in 200..299) {
-                Result.success("Аккаунт передан на телевизор! Вход выполнится через пару секунд.")
+                Result.success("Аккаунт зашифрован и передан на ТВ — вход выполнится через пару секунд.")
             } else {
                 Result.failure(IllegalStateException("Ошибка передачи (HTTP $putCode)"))
             }

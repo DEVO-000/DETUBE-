@@ -82,6 +82,15 @@ object ActiveVideoWebHolder {
         "i.ytimg.com/vi/"
     )
     private val rangeRegex = Regex("[?&](?:range|rn|rbuf)=[^&]*")
+    private val strictVideoIdRegex = Regex("^[a-zA-Z0-9_-]{11}$")
+
+    private fun isAllowedPlayerHost(host: String): Boolean {
+        val h = host.lowercase(Locale.US)
+        return h == "youtube.com" || h.endsWith(".youtube.com") ||
+            h == "youtu.be" || h.endsWith(".googlevideo.com") ||
+            h.endsWith(".ytimg.com") || h.endsWith(".google.com") ||
+            h.endsWith(".gstatic.com") || h.endsWith(".googleapis.com")
+    }
 
     private var currentVideoId: String? = null
     @Volatile private var currentStartSec: Float = 0f
@@ -126,6 +135,7 @@ object ActiveVideoWebHolder {
         initialStartSec: Float,
         controller: NothingEngineController
     ) {
+        if (!strictVideoIdRegex.matches(videoId)) return
         val glReg = AppSettings.contentRegion.value.ifBlank { "RU" }
         if (container != null && webView != null) {
             val existingRoot = container!!
@@ -253,6 +263,14 @@ object ActiveVideoWebHolder {
             settings.textZoom = 100
             settings.setSupportZoom(false)
             settings.builtInZoomControls = false
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
+            @Suppress("DEPRECATION")
+            run {
+                settings.allowFileAccessFromFileURLs = false
+                settings.allowUniversalAccessFromFileURLs = false
+            }
+            settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             val cleanUa = settings.userAgentString
                 .replace("; wv)", ")")
                 .replace("Version/4.0 ", "")
@@ -347,6 +365,12 @@ object ActiveVideoWebHolder {
 
             val safeStartSec = initialStartSec.coerceAtLeast(0f)
             webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                    val u = request?.url?.toString().orEmpty()
+                    val host = request?.url?.host.orEmpty()
+                    return !(u.startsWith("https://") && isAllowedPlayerHost(host))
+                }
+
                 override fun shouldInterceptRequest(
                     view: WebView?,
                     request: WebResourceRequest?
@@ -443,6 +467,7 @@ object ActiveVideoWebHolder {
     }
 
     fun forceReloadAt(videoId: String, startSec: Float) {
+        if (!strictVideoIdRegex.matches(videoId)) return
         val wv = webView ?: return
         currentVideoId = videoId
         val safeStart = startSec.coerceAtLeast(0f)
@@ -656,6 +681,7 @@ class NothingEngineController {
     }
 
     fun reload(videoId: String) {
+        if (!Regex("^[a-zA-Z0-9_-]{11}$").matches(videoId)) return
         val wv = webView ?: return
         wv.post {
             wv.loadUrl(
