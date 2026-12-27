@@ -3319,6 +3319,11 @@ fun NothingPlayerScreen(
             rotatePulse = false
         }
     }
+    LaunchedEffect(initialVideo.url) {
+        if (com.nothingtube.app.ui.theme.isTvModeActive(context) && !isMinimized) {
+            isFullscreen = true
+        }
+    }
     val rotAnimScale by animateFloatAsState(
         targetValue = if (rotatePulse) 0.965f else 1f,
         animationSpec = spring(dampingRatio = 0.82f, stiffness = 360f),

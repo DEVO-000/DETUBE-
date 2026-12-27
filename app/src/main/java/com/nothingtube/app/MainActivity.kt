@@ -422,6 +422,40 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (event.action == android.view.KeyEvent.ACTION_DOWN) {
+            when (event.keyCode) {
+                android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+                android.view.KeyEvent.KEYCODE_MEDIA_PLAY,
+                android.view.KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                    if (onPipTogglePlayCallback != null) {
+                        onPipTogglePlayCallback?.invoke()
+                        return true
+                    }
+                }
+                android.view.KeyEvent.KEYCODE_MEDIA_REWIND -> {
+                    if (onPipSeekByCallback != null) {
+                        onPipSeekByCallback?.invoke(-10f)
+                        return true
+                    }
+                }
+                android.view.KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+                    if (onPipSeekByCallback != null) {
+                        onPipSeekByCallback?.invoke(10f)
+                        return true
+                    }
+                }
+                android.view.KeyEvent.KEYCODE_MEDIA_NEXT -> {
+                    if (onPipNextCallback != null) {
+                        onPipNextCallback?.invoke()
+                        return true
+                    }
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
     override fun onPause() {
         com.nothingtube.app.ui.components.FeedPreviewPlayerManager.stop()
         com.nothingtube.app.data.UsageStatsManager.onAppBackground()
@@ -675,7 +709,14 @@ private fun NothingTubeApp() {
     val wallpaperDim by AppSettings.wallpaperDim.collectAsState()
     val liteModeEnabled by AppSettings.liteModeEnabled.collectAsState()
     val miniPlayerStyle by AppSettings.miniPlayerStyle.collectAsState()
-    val hasCompletedOnboarding by AppSettings.hasCompletedOnboarding.collectAsState()
+    val isTvDeviceOnLaunch = remember { com.nothingtube.app.ui.theme.isTvModeActive(context) }
+    val hasCompletedOnboardingRaw by AppSettings.hasCompletedOnboarding.collectAsState()
+    val hasCompletedOnboarding = hasCompletedOnboardingRaw || isTvDeviceOnLaunch
+    LaunchedEffect(isTvDeviceOnLaunch) {
+        if (isTvDeviceOnLaunch && !hasCompletedOnboardingRaw) {
+            AppSettings.setOnboardingCompleted(true)
+        }
+    }
     val newYearModeEnabled by AppSettings.newYearModeEnabled.collectAsState()
     val snowIntensity by AppSettings.snowIntensity.collectAsState()
     val snowSpeed by AppSettings.snowSpeed.collectAsState()
