@@ -2,6 +2,7 @@ package com.nothingtube.app.ui.auth
 
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
+import android.os.Build
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -57,8 +58,10 @@ import com.nothingtube.app.data.NothingDpiProxy
 import com.nothingtube.app.data.UiStyleManager
 import com.nothingtube.app.data.YouTubeAuthManager
 import com.nothingtube.app.ui.theme.NothingColors
+import kotlinx.coroutines.delay
 
-private const val LOGIN_URL = "https://accounts.google.com/ServiceLogin?service=youtube&uilel=3&passive=true&continue=https%3A%2F%2Fm.youtube.com%2F"
+private const val LOGIN_URL = "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fm.youtube.com%2F&hl=ru"
+private const val COMPAT_UA = "Mozilla/5.0 (Android 9; Mobile; rv:128.0) Gecko/128.0 Firefox/128.0"
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -76,12 +79,18 @@ fun GoogleLoginScreen(
     var reloadNonce by remember { mutableIntStateOf(0) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var completed by remember { mutableStateOf(false) }
+    var compatUaMode by remember { mutableStateOf(Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) }
     val vpnActive by NothingDpiProxy.isVpnActive.collectAsState()
     val effDpiMode by NothingDpiProxy.effectiveMode.collectAsState()
     val loginDpiPaused by NothingDpiProxy.isLoginDpiPaused.collectAsState()
 
-    LaunchedEffect(Unit) {
-        NothingDpiProxy.refreshNetworkState()
+    fun applyLoginUa(wv: WebView, compat: Boolean) {
+        val rawUa = try { WebSettings.getDefaultUserAgent(wv.context) } catch (_: Throwable) { wv.settings.userAgentString }
+        val cleanChromeUa = rawUa
+            .replace("; wv)", ")")
+            .replace("Version/4.0 ", "")
+            .replace("Version/4.0", "")
+        wv.settings.userAgentString = if (compat) COMPAT_UA else cleanChromeUa
     }
 
     fun checkAndFinish(): Boolean {
@@ -94,18 +103,30 @@ fun GoogleLoginScreen(
         return false
     }
 
+    LaunchedEffect(Unit) {
+        NothingDpiProxy.refreshNetworkState()
+        while (!completed) {
+            delay(1_500L)
+            if (checkAndFinish()) break
+        }
+    }
+
     fun resetSessionAndReload() {
         errorText = null
         failedUrl = null
         statusHint = "Сброс сессии и перезапуск входа..."
         val cm = CookieManager.getInstance()
-        cm.removeAllCookies(null)
-        cm.flush()
-        webViewRef?.apply {
-            stopLoading()
-            clearCache(true)
-            clearHistory()
-            loadUrl(LOGIN_URL)
+        cm.removeAllCookies {
+            cm.flush()
+            webViewRef?.post {
+                webViewRef?.apply {
+                    applyLoginUa(this, compatUaMode)
+                    stopLoading()
+                    clearCache(true)
+                    clearHistory()
+                    loadUrl(LOGIN_URL)
+                }
+            }
         }
         reloadNonce++
     }
@@ -236,28 +257,56 @@ fun GoogleLoginScreen(
                 text = transportLabel,
                 color = transportColor,
                 fontWeight = FontWeight.Medium,
-                fontSize = 11.sp
+                fontSize = 11.sp,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
-            if (!vpnActive && (effDpiMode != "off" || loginDpiPaused)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Box(
                     modifier = Modifier
                         .clip(CircleShape)
                         .background(NothingColors.SurfaceElevated)
-                        .border(1.dp, NothingColors.Border, CircleShape)
+                        .border(1.dp, if (compatUaMode) accentCol else NothingColors.Border, CircleShape)
                         .clickable {
-                            NothingDpiProxy.setLoginBypassPaused(!loginDpiPaused)
+                            compatUaMode = !compatUaMode
                             errorText = null
                             failedUrl = null
-                            webViewRef?.reload()
+                            webViewRef?.let { wv ->
+                                applyLoginUa(wv, compatUaMode)
+                                wv.loadUrl(LOGIN_URL)
+                            }
                         }
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                        .padding(horizontal = 9.dp, vertical = 4.dp)
                 ) {
                     Text(
-                        text = if (loginDpiPaused) "Вкл. DPI" else "Пауза DPI",
+                        text = if (compatUaMode) "UA: Совм." else "UA: Станд.",
                         color = NothingColors.White,
                         fontWeight = FontWeight.Medium,
                         fontSize = 10.sp
                     )
+                }
+                if (!vpnActive && (effDpiMode != "off" || loginDpiPaused)) {
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(NothingColors.SurfaceElevated)
+                            .border(1.dp, NothingColors.Border, CircleShape)
+                            .clickable {
+                                NothingDpiProxy.setLoginBypassPaused(!loginDpiPaused)
+                                errorText = null
+                                failedUrl = null
+                                webViewRef?.reload()
+                            }
+                            .padding(horizontal = 9.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = if (loginDpiPaused) "Вкл. DPI" else "Пауза DPI",
+                            color = NothingColors.White,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 10.sp
+                        )
+                    }
                 }
             }
         }
@@ -272,21 +321,21 @@ fun GoogleLoginScreen(
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             AndroidView(
                 factory = { ctx ->
-                    if (addAdditionalAccount) {
-                        YouTubeAuthManager.prepareForAddAccount()
-                    }
                     WebView(ctx).apply {
                         setBackgroundColor(android.graphics.Color.BLACK)
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
                         settings.databaseEnabled = true
+                        settings.loadsImagesAutomatically = true
+                        settings.javaScriptCanOpenWindowsAutomatically = true
+                        settings.setSupportMultipleWindows(false)
+                        settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                         settings.cacheMode = WebSettings.LOAD_DEFAULT
-                        CookieManager.getInstance().setAcceptCookie(true)
-                        CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                        if (addAdditionalAccount) {
-                            clearCache(true)
-                            clearHistory()
-                        }
+                        applyLoginUa(this, compatUaMode)
+
+                        val cm = CookieManager.getInstance()
+                        cm.setAcceptCookie(true)
+                        cm.setAcceptThirdPartyCookies(this, true)
 
                         webChromeClient = object : WebChromeClient() {
                             override fun onProgressChanged(view: WebView?, newProgress: Int) {
@@ -295,9 +344,18 @@ fun GoogleLoginScreen(
                         }
 
                         webViewClient = object : WebViewClient() {
+                            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                                val u = request?.url?.toString().orEmpty()
+                                if (u.startsWith("http://") || u.startsWith("https://")) {
+                                    return false
+                                }
+                                return true
+                            }
+
                             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                                 errorText = null
                                 failedUrl = null
+                                if (url?.contains("youtube.com") == true && checkAndFinish()) return
                                 statusHint = "Загрузка..."
                             }
 
@@ -315,17 +373,25 @@ fun GoogleLoginScreen(
                                 error: WebResourceError?
                             ) {
                                 if (request?.isForMainFrame != true) return
+                                if (checkAndFinish()) return
                                 val desc = error?.description?.toString().orEmpty()
                                 val url = request.url?.toString().orEmpty()
-                                if (url.contains("accounts.youtube.com") && checkAndFinish()) {
-                                    return
-                                }
                                 failedUrl = url
                                 errorText = if (desc.isBlank()) "Тайм-аут соединения при входе" else desc
                                 statusHint = "Ошибка загрузки страницы входа"
                             }
                         }
-                        loadUrl(LOGIN_URL)
+
+                        if (addAdditionalAccount) {
+                            clearCache(true)
+                            clearHistory()
+                            cm.removeAllCookies {
+                                cm.flush()
+                                post { loadUrl(LOGIN_URL) }
+                            }
+                        } else {
+                            loadUrl(LOGIN_URL)
+                        }
                         webViewRef = this
                     }
                 },
@@ -391,6 +457,30 @@ fun GoogleLoginScreen(
                         ) {
                             Text("Сбросить сессию", color = NothingColors.White, fontSize = 12.5.sp)
                         }
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(NothingColors.SurfaceElevated)
+                            .border(1.dp, NothingColors.Border, RoundedCornerShape(12.dp))
+                            .clickable {
+                                compatUaMode = !compatUaMode
+                                errorText = null
+                                failedUrl = null
+                                webViewRef?.let { wv ->
+                                    applyLoginUa(wv, compatUaMode)
+                                    wv.loadUrl(LOGIN_URL)
+                                }
+                            }
+                            .padding(horizontal = 16.dp, vertical = 10.dp)
+                    ) {
+                        Text(
+                            text = if (compatUaMode) "Попробовать стандартный браузер" else "Включить режим совместимости (Android 8–9)",
+                            color = NothingColors.White,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.sp
+                        )
                     }
                     if (!vpnActive && (effDpiMode != "off" || loginDpiPaused)) {
                         Spacer(modifier = Modifier.height(10.dp))

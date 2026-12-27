@@ -113,7 +113,8 @@ object YouTubeAuthManager {
             val urls = listOf(
                 "https://www.youtube.com",
                 "https://m.youtube.com",
-                "https://youtube.com"
+                "https://youtube.com",
+                "https://accounts.youtube.com"
             )
             for (u in urls) {
                 val raw = cm.getCookie(u) ?: continue
@@ -233,17 +234,22 @@ object YouTubeAuthManager {
     private fun applyCookiesToWebView(cookieStr: String?) {
         try {
             val cm = CookieManager.getInstance()
-            cm.removeAllCookies(null)
-            if (!cookieStr.isNullOrBlank()) {
-                for (part in cookieStr.split(";")) {
-                    val trimmed = part.trim()
-                    if (trimmed.contains("=")) {
-                        cm.setCookie("https://.youtube.com", "$trimmed; Path=/; Domain=.youtube.com; Secure")
-                        cm.setCookie("https://www.youtube.com", "$trimmed; Path=/; Secure")
+            cm.removeAllCookies {
+                try {
+                    if (!cookieStr.isNullOrBlank()) {
+                        for (part in cookieStr.split(";")) {
+                            val trimmed = part.trim()
+                            if (trimmed.contains("=")) {
+                                cm.setCookie("https://youtube.com", "$trimmed; Path=/; Domain=.youtube.com; Secure")
+                                cm.setCookie("https://www.youtube.com", "$trimmed; Path=/; Secure")
+                                cm.setCookie("https://m.youtube.com", "$trimmed; Path=/; Secure")
+                            }
+                        }
                     }
+                    cm.flush()
+                } catch (_: Throwable) {
                 }
             }
-            cm.flush()
         } catch (_: Throwable) {
         }
     }

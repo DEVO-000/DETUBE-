@@ -1085,7 +1085,7 @@ private fun NothingTubeApp() {
         }
     }
 
-    LaunchedEffect(shouldPrefetchFeed, feedNextPage, feedContinuation, feedLoading, feedLoadingMore) {
+    LaunchedEffect(shouldPrefetchFeed, feedNextPage, feedContinuation, feedLoading) {
         if (!shouldPrefetchFeed || feedLoading || feedLoadingMore) return@LaunchedEffect
         val cont = feedContinuation
         val next = feedNextPage
@@ -1099,7 +1099,7 @@ private fun NothingTubeApp() {
                 }
                 val existing = feedItems.map { it.id }.toHashSet()
                 feedItems = feedItems + more.items.filter { existing.add(it.id) }
-                feedContinuation = more.continuation
+                feedContinuation = more.continuation?.takeIf { it != cont }
             } catch (ce: CancellationException) {
                 throw ce
             } catch (_: Throwable) {
@@ -1167,7 +1167,7 @@ private fun NothingTubeApp() {
         }
     }
 
-    LaunchedEffect(shouldPrefetchSearch, searchNextPage, searchLoading, searchLoadingMore) {
+    LaunchedEffect(shouldPrefetchSearch, searchNextPage, searchLoading) {
         val next = searchNextPage
         if (shouldPrefetchSearch && next != null && !searchLoading && !searchLoadingMore && activeSearchQuery.isNotBlank()) {
             searchLoadingMore = true
@@ -2767,9 +2767,9 @@ private fun NothingTubeApp() {
                                 if (feedLoadingMore || extraFeedLoading) {
                                     item { NothingSkeletonCard() }
                                 }
-                                if (!feedLoading && (displayFeed.isNotEmpty() || extraFeedItems.isNotEmpty())) {
-                                    item(key = "inf_tail_${selectedCategory}_${displayFeed.size}_${extraFeedItems.size}_${extraFeedStep}") {
-                                        LaunchedEffect(selectedCategory, extraFeedStep, feedLoadingMore) {
+                                if (!feedLoading && feedContinuation.isNullOrBlank() && feedNextPage == null && (displayFeed.isNotEmpty() || extraFeedItems.isNotEmpty())) {
+                                    item(key = "inf_tail_${selectedCategory}_${extraFeedStep}") {
+                                        LaunchedEffect(selectedCategory, extraFeedStep) {
                                             if (feedLoadingMore || extraFeedLoading) return@LaunchedEffect
                                             extraFeedLoading = true
                                             try {

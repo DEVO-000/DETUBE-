@@ -496,17 +496,19 @@ object GoogleSyncApi {
         if (YouTubeAccountApi.isPaidOrMovieContent(owner, meta, obj)) return null
         val thumb = extractBestThumbnail(obj.optJSONObject("thumbnail"))
             ?: "https://i.ytimg.com/vi/$vid/hqdefault.jpg"
-        val avatar = extractBestThumbnail(
-            obj.optJSONObject("channelThumbnailSupportedRenderers")
-                ?.optJSONObject("channelThumbnailWithLinkRenderer")
-                ?.optJSONObject("thumbnail")
-        )
         val chBrowseId = obj.optJSONObject("ownerText")
             ?.optJSONArray("runs")?.optJSONObject(0)
             ?.optJSONObject("navigationEndpoint")
             ?.optJSONObject("browseEndpoint")
             ?.optString("browseId", "").orEmpty()
         val chUrl = if (chBrowseId.startsWith("UC")) "https://www.youtube.com/channel/$chBrowseId" else null
+        val rawAvatar = extractBestThumbnail(
+            obj.optJSONObject("channelThumbnailSupportedRenderers")
+                ?.optJSONObject("channelThumbnailWithLinkRenderer")
+                ?.optJSONObject("thumbnail")
+        ) ?: extractBestThumbnail(obj.optJSONObject("channelThumbnail"))
+        if (!rawAvatar.isNullOrBlank()) YouTubeAccountApi.rememberChannelAvatar(owner, chUrl, rawAvatar)
+        val avatar = rawAvatar ?: YouTubeAccountApi.getCachedChannelAvatar(owner, chUrl)
         val isLive = lengthTxt.isBlank() && meta.lowercase(Locale.US).contains("эфир")
         val isShort = lengthTxt.startsWith("0:") || lengthTxt == "1:00"
         val url = if (isShort) "https://www.youtube.com/shorts/$vid" else "https://www.youtube.com/watch?v=$vid"

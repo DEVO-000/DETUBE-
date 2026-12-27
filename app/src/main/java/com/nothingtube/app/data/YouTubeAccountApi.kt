@@ -25,6 +25,39 @@ object YouTubeAccountApi {
     private const val WEB_VERSION = "2.20251201.00.00"
     private val channelBrowseIdCache = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val channelRuTitlesCache = java.util.concurrent.ConcurrentHashMap<String, Map<String, String>>()
+    private val channelAvatarCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    fun rememberChannelAvatar(channelName: String?, channelUrl: String?, avatarUrl: String?) {
+        val av = avatarUrl?.trim()?.takeIf { it.startsWith("http") } ?: return
+        if (channelAvatarCache.size > 400) channelAvatarCache.clear()
+        val cleanName = channelName?.trim()?.lowercase(java.util.Locale.US)
+        if (!cleanName.isNullOrBlank() && cleanName != "youtube") {
+            channelAvatarCache[cleanName] = av
+        }
+        val cleanUrl = channelUrl?.trim()?.lowercase(java.util.Locale.US)
+        if (!cleanUrl.isNullOrBlank()) {
+            channelAvatarCache[cleanUrl] = av
+        }
+    }
+
+    fun getCachedChannelAvatar(channelName: String?, channelUrl: String? = null): String? {
+        val cleanUrl = channelUrl?.trim()?.lowercase(java.util.Locale.US)
+        if (!cleanUrl.isNullOrBlank()) {
+            channelAvatarCache[cleanUrl]?.let { return it }
+        }
+        val cleanName = channelName?.trim()?.lowercase(java.util.Locale.US)
+        if (!cleanName.isNullOrBlank() && cleanName != "youtube") {
+            channelAvatarCache[cleanName]?.let { return it }
+            val fromSub = WatchHistoryManager.subscriptions.value.firstOrNull {
+                it.name.equals(channelName.trim(), ignoreCase = true) && !it.avatarUrl.isNullOrBlank()
+            }?.avatarUrl
+            if (!fromSub.isNullOrBlank()) {
+                channelAvatarCache[cleanName] = fromSub
+                return fromSub
+            }
+        }
+        return null
+    }
 
     private fun forceRuPrefCookie(raw: String?, region: String = AppSettings.contentRegion.value): String {
         if (raw.isNullOrBlank()) return "PREF=hl=ru&gl=$region&f6=400"
@@ -89,18 +122,26 @@ object YouTubeAccountApi {
             put("context", JSONObject().put("client", clientJson))
             put("url", channelUrl)
         }
-        val req = Request.Builder()
+        val rb = Request.Builder()
             .url("https://www.youtube.com/youtubei/v1/navigation/resolve_url?prettyPrint=false")
             .post(payload.toString().toRequestBody(JSON_MEDIA))
             .header("User-Agent", NetworkClient.USER_AGENT)
             .header("Content-Type", "application/json")
             .header("Accept-Language", "ru-RU,ru;q=0.9")
-            .header("Cookie", "PREF=hl=ru&gl=RU&f6=400")
             .header("Origin", "https://www.youtube.com")
             .header("X-Origin", "https://www.youtube.com")
             .header("X-YouTube-Client-Name", "1")
             .header("X-YouTube-Client-Version", WEB_VERSION)
-            .build()
+        if (YouTubeAuthManager.isLoggedIn()) {
+            rb.header("Cookie", forceRuPrefCookie(YouTubeAuthManager.getCookieString(), "RU"))
+            YouTubeAuthManager.buildSapisidHash("https://www.youtube.com")?.let {
+                rb.header("Authorization", it)
+                rb.header("X-Goog-AuthUser", "0")
+            }
+        } else {
+            rb.header("Cookie", "PREF=hl=ru&gl=RU&f6=400")
+        }
+        val req = rb.build()
         NetworkClient.okHttpClient.newCall(req).execute().use { resp ->
             val raw = resp.body?.string().orEmpty()
             if (!resp.isSuccessful || raw.isBlank()) return null
@@ -120,14 +161,20 @@ object YouTubeAccountApi {
         out: MutableMap<String, String>,
         fetchSecondPage: Boolean
     ) {
-        val firstRoot = postRuChannelBrowse(browseId, params, null) ?: return
-        val contHolder = arrayOfNulls<String>(1)
-        collectRuTitles(firstRoot, out, contHolder)
-        if (fetchSecondPage && !contHolder[0].isNullOrBlank()) {
-            val nextRoot = postRuChannelBrowse(null, null, contHolder[0])
-            if (nextRoot != null) {
-                collectRuTitles(nextRoot, out, arrayOfNulls(1))
-            }
+        val maxPages = if (fetchSecondPage) 4 else 1
+        var nextCont: String? = null
+        for (pageIdx in 0 until maxPages) {
+            val root = if (pageIdx == 0) { 
+                postRuChannelBrowse(browseId, params, null)
+            } else {
+                val tok = nextCont ?: break
+                postRuChannelBrowse(null, null, tok)
+            } ?: break
+            val contHolder = arrayOfNulls<String>(1)
+            collectRuTitles(root, out, contHolder)
+            val cand = contHolder[0]
+            if (cand.isNullOrBlank() || cand == nextCont) break
+            nextCont = cand
         }
     }
 
@@ -149,18 +196,26 @@ object YouTubeAccountApi {
                     if (!params.isNullOrBlank()) put("params", params)
                 }
             }
-            val req = Request.Builder()
+            val rb = Request.Builder()
                 .url("https://www.youtube.com/youtubei/v1/browse?prettyPrint=false")
                 .post(payload.toString().toRequestBody(JSON_MEDIA))
                 .header("User-Agent", NetworkClient.USER_AGENT)
                 .header("Content-Type", "application/json")
                 .header("Accept-Language", "ru-RU,ru;q=0.9")
-                .header("Cookie", "PREF=hl=ru&gl=RU&f6=400")
                 .header("Origin", "https://www.youtube.com")
                 .header("X-Origin", "https://www.youtube.com")
                 .header("X-YouTube-Client-Name", "1")
                 .header("X-YouTube-Client-Version", WEB_VERSION)
-                .build()
+            if (YouTubeAuthManager.isLoggedIn()) {
+                rb.header("Cookie", forceRuPrefCookie(YouTubeAuthManager.getCookieString(), "RU"))
+                YouTubeAuthManager.buildSapisidHash("https://www.youtube.com")?.let {
+                    rb.header("Authorization", it)
+                    rb.header("X-Goog-AuthUser", "0")
+                }
+            } else {
+                rb.header("Cookie", "PREF=hl=ru&gl=RU&f6=400")
+            }
+            val req = rb.build()
             NetworkClient.okHttpClient.newCall(req).execute().use { resp ->
                 val raw = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful || raw.isBlank()) null else JSONObject(raw)
@@ -569,12 +624,17 @@ object YouTubeAccountApi {
 
         val thumb = pickOptimalThumbnailUrl(obj.optJSONObject("thumbnail")?.optJSONArray("thumbnails"))
             ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
-        val avatar = pickOptimalAvatarUrl(
+        val chUrl = extractChannelUrl(obj)
+        val rawAvatar = pickOptimalAvatarUrl(
             obj.optJSONObject("channelThumbnailSupportedRenderers")
                 ?.optJSONObject("channelThumbnailWithLinkRenderer")
                 ?.optJSONObject("thumbnail")
                 ?.optJSONArray("thumbnails")
         ) ?: pickOptimalAvatarUrl(obj.optJSONObject("channelThumbnail")?.optJSONArray("thumbnails"))
+            ?: findAnyAvatarUrl(obj.opt("channelThumbnailSupportedRenderers"))
+            ?: findAnyAvatarUrl(obj.opt("avatar"))
+        if (rawAvatar != null) rememberChannelAvatar(channel, chUrl, rawAvatar)
+        val avatar = rawAvatar ?: getCachedChannelAvatar(channel, chUrl)
 
         val url = "https://www.youtube.com/watch?v=$videoId"
         return VideoCardItem(
@@ -587,7 +647,7 @@ object YouTubeAccountApi {
             durationText = if (isLive) "ЭФИР" else lengthText,
             metaText = meta,
             isLive = isLive,
-            channelUrl = extractChannelUrl(obj),
+            channelUrl = chUrl,
             isShort = !isLive && isShortDuration(lengthText)
         )
     }
@@ -631,14 +691,16 @@ object YouTubeAccountApi {
         val thumbVm = obj.optJSONObject("contentImage")?.optJSONObject("thumbnailViewModel")
         val thumb = pickOptimalThumbnailUrl(thumbVm?.optJSONObject("image")?.optJSONArray("sources"))
             ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
-        val avatar = pickOptimalAvatarUrl(
+        val rawAvatar = pickOptimalAvatarUrl(
             metaVm.optJSONObject("image")
                 ?.optJSONObject("decoratedAvatarViewModel")
                 ?.optJSONObject("avatar")
                 ?.optJSONObject("avatarViewModel")
                 ?.optJSONObject("image")
                 ?.optJSONArray("sources")
-        )
+        ) ?: findAnyAvatarUrl(metaVm.opt("image"))
+        if (rawAvatar != null) rememberChannelAvatar(channel, null, rawAvatar)
+        val avatar = rawAvatar ?: getCachedChannelAvatar(channel, null)
 
         val badgeInfo = extractLockupBadge(thumbVm?.opt("overlays"))
         val duration = badgeInfo.first
@@ -736,6 +798,28 @@ object YouTubeAccountApi {
             }
         }
         return bestFit ?: fallback
+    }
+
+    private fun findAnyAvatarUrl(node: Any?, depth: Int = 0): String? {
+        if (node == null || depth > 8) return null
+        when (node) {
+            is JSONObject -> {
+                pickOptimalAvatarUrl(node.optJSONArray("sources"))?.let { return it }
+                pickOptimalAvatarUrl(node.optJSONArray("thumbnails"))?.let { return it }
+                val keys = node.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    if (k == "sources" || k == "thumbnails") continue
+                    findAnyAvatarUrl(node.opt(k), depth + 1)?.let { return it }
+                }
+            }
+            is JSONArray -> {
+                for (i in 0 until minOf(node.length(), 4)) {
+                    findAnyAvatarUrl(node.opt(i), depth + 1)?.let { return it }
+                }
+            }
+        }
+        return null
     }
 
     private fun pickOptimalAvatarUrl(arr: JSONArray?): String? {

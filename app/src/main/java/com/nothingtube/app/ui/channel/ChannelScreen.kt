@@ -265,7 +265,7 @@ fun ChannelScreen(
         }
     }
 
-    LaunchedEffect(shouldLoadMore, activeTabKey, tabNextPages, isLoading, isTabLoading, isLoadingMore) {
+    LaunchedEffect(shouldLoadMore, activeTabKey, tabNextPages, isLoading, isTabLoading) {
         if (activeTabKey == "home") return@LaunchedEffect
         val d = details ?: return@LaunchedEffect
         val np = tabNextPages[activeTabKey] ?: return@LaunchedEffect
@@ -907,7 +907,7 @@ fun ChannelScreen(
                                 meta = ruMeta,
                                 duration = ruDur,
                                 thumbnailUrl = video.thumbnailUrl,
-                                avatarUrl = video.avatarUrl,
+                                avatarUrl = video.avatarUrl ?: resolvedAvatar,
                                 isLive = video.isLive,
                                 watchProgress = progressMap[key] ?: 0f,
                                 videoUrl = video.url,
@@ -959,7 +959,7 @@ fun ChannelScreen(
                                 meta = ruMeta,
                                 duration = ruDur,
                                 thumbnailUrl = video.thumbnailUrl,
-                                avatarUrl = video.avatarUrl,
+                                avatarUrl = video.avatarUrl ?: resolvedAvatar,
                                 isLive = video.isLive,
                                 watchProgress = progressMap[key] ?: 0f,
                                 videoUrl = video.url,

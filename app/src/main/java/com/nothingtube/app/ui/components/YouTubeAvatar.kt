@@ -37,6 +37,7 @@ import coil.request.ImageRequest
 import com.nothingtube.app.data.AppSettings
 import com.nothingtube.app.data.UiStyleExtras
 import com.nothingtube.app.data.UiStyleManager
+import com.nothingtube.app.data.YouTubeAccountApi
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -123,6 +124,15 @@ fun YouTubeAvatar(
     val spinOn by UiStyleExtras.avatarSpinEnabled.collectAsState()
     val liteMode by AppSettings.liteModeEnabled.collectAsState()
 
+    val effectiveAvatarUrl = remember(name, avatarUrl) {
+        val direct = avatarUrl?.trim()?.takeIf { it.startsWith("http") }
+        if (direct != null) {
+            YouTubeAccountApi.rememberChannelAvatar(name, null, direct)
+            direct
+        } else {
+            YouTubeAccountApi.getCachedChannelAvatar(name)
+        }
+    }
     val effectiveShapeId = if (uiPreset == "youtube") "circle" else shapeId
     val shape = remember(effectiveShapeId) { avatarShapeForId(effectiveShapeId) }
     val bg = remember(name) { youtubeAvatarColor(name) }
@@ -171,10 +181,10 @@ fun YouTubeAvatar(
                 fontWeight = FontWeight.SemiBold,
                 fontSize = fontSize
             )
-            if (!avatarUrl.isNullOrBlank()) {
+            if (!effectiveAvatarUrl.isNullOrBlank()) {
                 AsyncImage(
                     model = ImageRequest.Builder(context)
-                        .data(avatarUrl)
+                        .data(effectiveAvatarUrl)
                         .crossfade(120)
                         .build(),
                     contentDescription = name,

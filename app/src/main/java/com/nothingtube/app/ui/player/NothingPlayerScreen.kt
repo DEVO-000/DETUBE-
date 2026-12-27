@@ -986,6 +986,8 @@ fun NothingPlayerScreen(
     var miniOffsetX by remember { mutableStateOf(0f) }
     var miniOffsetY by remember { mutableStateOf(0f) }
     var miniWidthDp by remember { mutableStateOf(216f) }
+    var isMiniDragging by remember { mutableStateOf(false) }
+    var miniDismissing by remember(initialVideo.url, isMinimized) { mutableStateOf(false) }
     var pipBoundsRect by remember { mutableStateOf<android.graphics.Rect?>(null) }
     var miniControlsVisible by remember(initialVideo.url) { mutableStateOf(false) }
     var miniTouchNonce by remember(initialVideo.url) { mutableStateOf(0) }
@@ -1927,7 +1929,7 @@ fun NothingPlayerScreen(
         }
     }
 
-    LaunchedEffect(shouldPrefetchRelated, relatedContinuation, relatedLoading, relatedLoadingMore, relatedInfiniteStep) {
+    LaunchedEffect(shouldPrefetchRelated, relatedContinuation, relatedLoading, relatedInfiniteStep) {
         if (isLocalFile) return@LaunchedEffect
         if (!shouldPrefetchRelated || relatedLoading || relatedLoadingMore) return@LaunchedEffect
         val token = relatedContinuation
@@ -1939,7 +1941,7 @@ fun NothingPlayerScreen(
                 val more = YouTubeAccountApi.fetchRelatedVideos(initialVideo.url, token)
                 val fresh = more.items.filter { existingKeys.add(WatchHistoryManager.canonicalKey(it.url)) }
                 relatedItems = relatedItems + fresh
-                relatedContinuation = more.continuation
+                relatedContinuation = more.continuation?.takeIf { it != token }
             } else {
                 // Бесконечная подгрузка похожих и персональных рекомендаций, когда кончился токен YouTube
                 val (extra, _) = GoogleSyncApi.fetchInfiniteRecommendations(
@@ -2502,6 +2504,18 @@ fun NothingPlayerScreen(
     val curRoadMode by rememberUpdatedState(isRoadMode)
     val curInPip by rememberUpdatedState(inPip)
     val curIsFullscreen by rememberUpdatedState(isFullscreen)
+    val curPlaybackRate by rememberUpdatedState(playbackRate)
+    val curSpeedBoost by rememberUpdatedState(isSpeedBoost)
+    val curHoldSpeedRate by rememberUpdatedState(hudCfg.holdSpeedRate)
+
+    LaunchedEffect(playbackRate, usingExo, usingWeb, exoReady, webHadReady, isSpeedBoost) {
+        if (isSpeedBoost) return@LaunchedEffect
+        if (usingExo && exoReady) {
+            exoPlayer.setPlaybackSpeed(playbackRate)
+        } else if (usingWeb && webHadReady) {
+            webController.setPlaybackRate(playbackRate)
+        }
+    }
     val curPlayingState by rememberUpdatedState(currentlyPlaying)
     val curIsMinimized by rememberUpdatedState(isMinimized)
     val curPipEnabled by rememberUpdatedState(appCfg.pipEnabled)
@@ -2718,6 +2732,7 @@ fun NothingPlayerScreen(
                     if (!curRoadMode) {
                         BackgroundAudioService.stop(context)
                     }
+                    val restoreRate = if (curSpeedBoost) curHoldSpeedRate else curPlaybackRate
                     if (curUsingExo) {
                         if (playerViewRef?.player !== exoPlayer) {
                             playerViewRef?.player = exoPlayer
@@ -2725,6 +2740,7 @@ fun NothingPlayerScreen(
                         if (exoPlayer.playbackState == androidx.media3.common.Player.STATE_IDLE) {
                             exoPlayer.prepare()
                         }
+                        exoPlayer.setPlaybackSpeed(restoreRate)
                         if (exoPlayer.isPlaying || (bgAny && exoPlayer.playWhenReady)) {
                             exoReady = true
                             exoFirstFrame = true
@@ -2734,12 +2750,23 @@ fun NothingPlayerScreen(
                             val pMs = exoPlayer.currentPosition.coerceAtLeast(0L)
                             if (pMs > 0L) exoPlayer.seekTo(pMs)
                         }
+                        lifecycleHandler.postDelayed({
+                            if (curUsingExo) {
+                                try { exoPlayer.setPlaybackSpeed(if (curSpeedBoost) curHoldSpeedRate else curPlaybackRate) } catch (_: Throwable) {}
+                            }
+                        }, 260L)
                     } else if (curUsingWeb) {
                         if (bgAny && shouldResume) {
                             webController.refit()
                         } else {
                             webController.onAppResumed(shouldResume)
                         }
+                        webController.setPlaybackRate(restoreRate)
+                        lifecycleHandler.postDelayed({
+                            if (curUsingWeb) {
+                                webController.setPlaybackRate(if (curSpeedBoost) curHoldSpeedRate else curPlaybackRate)
+                            }
+                        }, 340L)
                     }
                 }
                 else -> {}
@@ -3035,22 +3062,57 @@ fun NothingPlayerScreen(
         animationSpec = spring(dampingRatio = 0.84f, stiffness = 360f),
         label = "miniWidth"
     )
+    val animMiniOffsetX by animateFloatAsState(
+        targetValue = miniOffsetX,
+        animationSpec = if (isMiniDragging) tween(0) else spring(dampingRatio = 0.78f, stiffness = 360f),
+        label = "miniOffsetX"
+    )
+    val animMiniOffsetY by animateFloatAsState(
+        targetValue = miniOffsetY,
+        animationSpec = if (isMiniDragging) tween(0) else spring(dampingRatio = 0.78f, stiffness = 360f),
+        label = "miniOffsetY"
+    )
     val densityPx = androidx.compose.ui.platform.LocalDensity.current.density
-    val maxHorizDrag = (configuration.screenWidthDp - animMiniWidth.value - 20f).coerceAtLeast(16f) * densityPx
+    val maxHorizDrag = (configuration.screenWidthDp - animMiniWidth.value - 24f).coerceAtLeast(16f) * densityPx
     val maxVertDrag = (configuration.screenHeightDp - (animMiniWidth.value * 9f / 16f) - 180f).coerceAtLeast(60f) * densityPx
     val isMiniLeft = appCfg.miniPlayerCorner == "bottom_start" || appCfg.miniPlayerCorner == "top_start"
     val isMiniTop = appCfg.miniPlayerCorner == "top_start" || appCfg.miniPlayerCorner == "top_end"
-    val minXBound = if (isMiniLeft) 0f else -maxHorizDrag
-    val maxXBound = if (isMiniLeft) maxHorizDrag else 0f
-    val minYBound = if (isMiniTop) 0f else -maxVertDrag
-    val maxYBound = if (isMiniTop) maxVertDrag else 0f
+    val effMiniLeft = !isYtUiMode && isMiniLeft
+    val effMiniTop = !isYtUiMode && isMiniTop
+    val minXBound = if (effMiniLeft) 0f else -maxHorizDrag
+    val maxXBound = if (effMiniLeft) maxHorizDrag else 0f
+    val minYBound = if (effMiniTop) 0f else -maxVertDrag
+    val maxYBound = if (effMiniTop) maxVertDrag else 0f
+    val dismissOverscrollPx = 180f * densityPx
+    val dismissTriggerPx = 72f * densityPx
+    val overscrollOut = when {
+        animMiniOffsetX < minXBound -> (minXBound - animMiniOffsetX)
+        animMiniOffsetX > maxXBound -> (animMiniOffsetX - maxXBound)
+        else -> 0f
+    }
+    val animMiniAlpha by animateFloatAsState(
+        targetValue = if (miniDismissing) 0f else (1f - (overscrollOut / (dismissOverscrollPx * 1.15f))).coerceIn(0.28f, 1f),
+        animationSpec = if (isMiniDragging) tween(0) else tween(160),
+        label = "miniAlpha"
+    )
+    val animMiniDragScale by animateFloatAsState(
+        targetValue = when {
+            miniDismissing -> 0.84f
+            isMiniDragging -> 1.03f
+            else -> 1f
+        },
+        animationSpec = spring(dampingRatio = 0.76f, stiffness = 420f),
+        label = "miniDragScale"
+    )
     LaunchedEffect(appCfg.miniPlayerCorner) {
         miniOffsetX = 0f
         miniOffsetY = 0f
     }
     LaunchedEffect(minXBound, maxXBound, minYBound, maxYBound) {
-        miniOffsetX = miniOffsetX.coerceIn(minXBound, maxXBound)
-        miniOffsetY = miniOffsetY.coerceIn(minYBound, maxYBound)
+        if (!isMiniDragging && !miniDismissing) {
+            miniOffsetX = miniOffsetX.coerceIn(minXBound, maxXBound)
+            miniOffsetY = miniOffsetY.coerceIn(minYBound, maxYBound)
+        }
     }
 
     val floatMiniAlign = when (appCfg.miniPlayerCorner) {
@@ -3158,7 +3220,7 @@ fun NothingPlayerScreen(
                         else Modifier.navigationBarsPadding().padding(bottom = if (isYtUiMode) 60.dp else 86.dp)
                     )
                     .padding(start = if (!isYtUiMode && isMiniLeft) 12.dp else 0.dp, end = if (isYtUiMode || !isMiniLeft) 12.dp else 0.dp)
-                    .offset { IntOffset(kotlin.math.round(miniOffsetX).toInt(), kotlin.math.round(miniOffsetY).toInt()) }
+                    .offset { IntOffset(kotlin.math.round(animMiniOffsetX).toInt(), kotlin.math.round(animMiniOffsetY).toInt()) }
                     .pointerInput(maxMiniW) {
                         awaitEachGesture {
                             awaitFirstDown(requireUnconsumed = false)
@@ -3174,18 +3236,66 @@ fun NothingPlayerScreen(
                             } while (ev.changes.any { it.pressed })
                         }
                     }
-                    .pointerInput(minXBound, maxXBound, minYBound, maxYBound) {
-                        detectDragGestures { change, dragAmount ->
+                    .pointerInput(minXBound, maxXBound, minYBound, maxYBound, dismissOverscrollPx, dismissTriggerPx) {
+                        var vx = 0f
+                        var vy = 0f
+                        var lastTimeMs = 0L
+                        detectDragGestures(
+                            onDragStart = {
+                                isMiniDragging = true
+                                vx = 0f
+                                vy = 0f
+                                lastTimeMs = android.os.SystemClock.elapsedRealtime()
+                            },
+                            onDragCancel = {
+                                isMiniDragging = false
+                                val midX = (minXBound + maxXBound) * 0.5f
+                                miniOffsetX = if (miniOffsetX < midX) minXBound else maxXBound
+                                miniOffsetY = miniOffsetY.coerceIn(minYBound, maxYBound)
+                            },
+                            onDragEnd = {
+                                isMiniDragging = false
+                                val flingLeft = miniOffsetX < minXBound - dismissTriggerPx || (miniOffsetX < minXBound - 14f * densityPx && vx < -750f)
+                                val flingRight = miniOffsetX > maxXBound + dismissTriggerPx || (miniOffsetX > maxXBound + 14f * densityPx && vx > 750f)
+                                if (flingLeft || flingRight) {
+                                    miniDismissing = true
+                                    NothingHaptics.tick()
+                                    miniOffsetX = if (flingLeft) minXBound - 240f * densityPx else maxXBound + 240f * densityPx
+                                    scope.launch {
+                                        delay(160L)
+                                        onClose()
+                                        miniOffsetX = 0f
+                                        miniOffsetY = 0f
+                                    }
+                                } else {
+                                    val projectedX = miniOffsetX + vx * 0.16f
+                                    val projectedY = miniOffsetY + vy * 0.14f
+                                    val midX = (minXBound + maxXBound) * 0.5f
+                                    miniOffsetX = if (projectedX < midX) minXBound else maxXBound
+                                    miniOffsetY = projectedY.coerceIn(minYBound, maxYBound)
+                                    NothingHaptics.tick()
+                                }
+                            }
+                        ) { change, dragAmount ->
                             change.consume()
-                            miniOffsetX = (miniOffsetX + dragAmount.x).coerceIn(minXBound, maxXBound)
-                            miniOffsetY = (miniOffsetY + dragAmount.y).coerceIn(minYBound, maxYBound)
+                            val nowMs = android.os.SystemClock.elapsedRealtime()
+                            val dtSec = ((nowMs - lastTimeMs).coerceIn(4L, 80L)) / 1000f
+                            lastTimeMs = nowMs
+                            val instVx = dragAmount.x / dtSec
+                            val instVy = dragAmount.y / dtSec
+                            vx = vx * 0.45f + instVx * 0.55f
+                            vy = vy * 0.45f + instVy * 0.55f
+                            val nextX = miniOffsetX + dragAmount.x
+                            val nextY = miniOffsetY + dragAmount.y
+                            miniOffsetX = nextX.coerceIn(minXBound - dismissOverscrollPx, maxXBound + dismissOverscrollPx)
+                            miniOffsetY = nextY.coerceIn(minYBound - 28f * densityPx, maxYBound + 28f * densityPx)
                         }
                     }
                     .width(animMiniWidth)
                     .graphicsLayer {
-                        alpha = miniEnterAlpha
-                        scaleX = miniEnterScale
-                        scaleY = miniEnterScale
+                        alpha = miniEnterAlpha * animMiniAlpha
+                        scaleX = miniEnterScale * animMiniDragScale
+                        scaleY = miniEnterScale * animMiniDragScale
                     }
                     .clip(RoundedCornerShape(if (isYtUiMode) 12.dp else 18.dp))
                     .background(Color.Black)
