@@ -1134,8 +1134,8 @@ fun NothingPlayerScreen(
     var showCommentsSheet by remember(initialVideo.url) { mutableStateOf(false) }
     var showWatchPartySheet by remember(initialVideo.url) { mutableStateOf(false) }
     var isRoadMode by remember(initialVideo.url) { mutableStateOf(false) }
-    var sleepMinutes by remember(initialVideo.url) { mutableStateOf(0) }
-    var sleepEndMs by remember(initialVideo.url) { mutableStateOf(0L) }
+    var sleepMinutes by remember { mutableStateOf(0) }
+    var sleepEndMs by remember { mutableStateOf(0L) }
     var descriptionExpanded by remember(initialVideo.url) { mutableStateOf(false) }
     var downloadBanner by remember(initialVideo.url) { mutableStateOf<String?>(null) }
 
@@ -1571,12 +1571,12 @@ fun NothingPlayerScreen(
                         selectedDirectQuality = nextFallback
                         return
                     }
-                    com.nothingtube.app.data.CrashBugTracker.recordNonFatal("ExoPlayer", error, initialVideo.title)
+                    com.nothingtube.app.data.CrashBugTracker.recordNonFatal("ExoPlayer", error, "stream")
                     if (!videoId.isNullOrBlank()) {
                         useWebFallback = true
                     }
                 } else {
-                    com.nothingtube.app.data.CrashBugTracker.recordNonFatal("ExoPlayer", error, initialVideo.title)
+                    com.nothingtube.app.data.CrashBugTracker.recordNonFatal("ExoPlayer", error, "local")
                 }
             }
         }
@@ -1631,9 +1631,10 @@ fun NothingPlayerScreen(
         }
     }
 
-    LaunchedEffect(videoId, appCfg.sbEnabled, appCfg.sbCategories) {
+    LaunchedEffect(videoId, appCfg.sbEnabled, appCfg.sbCategories, playFromLocal, offlineLocalFile?.absolutePath) {
         skippedSponsorIds = emptySet()
-        if (!isLocalFile && !videoId.isNullOrBlank() && appCfg.sbEnabled && appCfg.sbCategories.isNotEmpty()) {
+        val offlineAdsAlreadyCut = offlineLocalFile?.let { VideoDownloadManager.getOfflineMeta(it.absolutePath)?.adsCut == true } == true
+        if (!isLocalFile && !offlineAdsAlreadyCut && !videoId.isNullOrBlank() && appCfg.sbEnabled && appCfg.sbCategories.isNotEmpty()) {
             sponsorSegments = SponsorBlockApi.fetchSegments(videoId)
         } else {
             sponsorSegments = emptyList()
@@ -1687,7 +1688,7 @@ fun NothingPlayerScreen(
         }
     }
 
-    LaunchedEffect(initialVideo.url, offlineLocalFile?.absolutePath) {
+    LaunchedEffect(initialVideo.url, offlineLocalFile?.absolutePath, streamReloadNonce) {
         if (playFromLocal) {
             try {
                 exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
@@ -2030,7 +2031,7 @@ fun NothingPlayerScreen(
             }
         }
         playerViewRef?.let { pv -> if (pv.player !== exoPlayer) pv.player = exoPlayer }
-        val resumePlayNow = if (sameVideo) (keepPlaying || exoPlayer.isPlaying || seamlessSwitchInProgress) else true
+        val resumePlayNow = if (sameVideo) (keepPlaying || exoPlayer.isPlaying) else true
         if (sameVideo) {
             awaitingSwapFrame = true
             seamlessSwitchInProgress = true
@@ -2496,7 +2497,6 @@ fun NothingPlayerScreen(
                         VideoDownloadManager.saveOfflineProgress(context, lp, cur, latestDurSec)
                     } else {
                         WatchHistoryManager.saveProgress(latestHistoryVideo, cur, latestDurSec)
-                        com.nothingtube.app.data.SocialFriendsManager.pushHandoffState(latestHistoryVideo, cur)
                         offlineLocalFile?.let { VideoDownloadManager.saveOfflineProgress(context, it.absolutePath, cur, latestDurSec) }
                     }
                 }
@@ -2605,7 +2605,8 @@ fun NothingPlayerScreen(
     val pipNextActionRef = remember { arrayOfNulls<() -> Unit>(1) }
     pipNextActionRef[0] = {
         if (canGoNext) {
-            onNextVideo(latestCurSec, nextCandidate)
+            val fromQ = if (!hasForwardHistory) com.nothingtube.app.data.PlaybackQueueManager.popNext() else null
+            onNextVideo(latestCurSec, fromQ ?: nextCandidate)
         }
     }
     val pipMutedNow = if (usingExo) exoMuted else webState.isMuted
@@ -2624,6 +2625,16 @@ fun NothingPlayerScreen(
     }
 
     DisposableEffect(usingExo, usingWeb, exoPlayer, webController, videoId) {
+        MainActivity.onPipSetPlayStateCallback = { shouldPlay ->
+            val wpNow = com.nothingtube.app.data.WatchPartyManager.state.value
+            if (wpNow.isActive && !com.nothingtube.app.data.WatchPartyManager.canControl(wpNow)) {
+                com.nothingtube.app.data.WatchPartyManager.showBanner("Управляет только ведущий комнаты", 1_800L)
+            } else if (usingExo) {
+                if (shouldPlay) exoPlayer.play() else exoPlayer.pause()
+            } else if (usingWeb) {
+                if (shouldPlay != curPlayingState) webController.togglePlayPause()
+            }
+        }
         MainActivity.onPipTogglePlayCallback = {
             val wpNow = com.nothingtube.app.data.WatchPartyManager.state.value
             if (wpNow.isActive && !com.nothingtube.app.data.WatchPartyManager.canControl(wpNow)) {
@@ -2671,6 +2682,7 @@ fun NothingPlayerScreen(
             }
         }
         onDispose {
+            MainActivity.onPipSetPlayStateCallback = null
             MainActivity.onPipTogglePlayCallback = null
             MainActivity.onPipSeekByCallback = null
             MainActivity.onPipToggleMuteCallback = null
@@ -2821,6 +2833,9 @@ fun NothingPlayerScreen(
     val curScreenOffPlay by rememberUpdatedState(appCfg.screenOffPlaybackEnabled)
     val curTitleState by rememberUpdatedState(resolvedTitle)
     val curChannelState by rememberUpdatedState(resolvedChannel)
+    val curVideoUrlState by rememberUpdatedState(initialVideo.url)
+    val curIsLocalFileState by rememberUpdatedState(isLocalFile)
+    val curOfflineFileState by rememberUpdatedState(offlineLocalFile)
     var wasPlayingBeforeStop by remember { mutableStateOf(false) }
     DisposableEffect(context) {
         val lifecycleHandler = Handler(Looper.getMainLooper())
@@ -2851,8 +2866,11 @@ fun NothingPlayerScreen(
             BackgroundAudioService.bindControls(
                 onTogglePlay = {
                     if (curUsingExo) {
-                        if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                        val willPlay = !exoPlayer.isPlaying
+                        wasPlayingBeforeStop = willPlay
+                        if (willPlay) exoPlayer.play() else exoPlayer.pause()
                     } else {
+                        wasPlayingBeforeStop = !curPlayingState
                         webController.togglePlayPause()
                     }
                 },
@@ -2865,7 +2883,13 @@ fun NothingPlayerScreen(
                     }
                 },
                 onStop = {
-                    if (curUsingExo) exoPlayer.pause() else webController.pauseForBackground()
+                    wasPlayingBeforeStop = false
+                    if (curUsingExo) {
+                        exoPlayer.pause()
+                    } else {
+                        webController.setBackgroundAudioMode(false)
+                        webController.pauseForBackground()
+                    }
                 }
             )
             BackgroundAudioService.startOrUpdate(
@@ -2873,7 +2897,7 @@ fun NothingPlayerScreen(
                 title = curTitleState,
                 channel = curChannelState,
                 isPlaying = true,
-                thumbnailUrl = initialVideo.thumbnailUrl,
+                thumbnailUrl = latestHistoryVideo.thumbnailUrl,
                 positionMs = (latestCurSec * 1000f).toLong(),
                 durationMs = (latestDurSec * 1000f).toLong()
             )
@@ -2978,12 +3002,12 @@ fun NothingPlayerScreen(
                 }
                 Lifecycle.Event.ON_STOP -> {
                     if (latestCurSec >= 1f) {
-                        if (isLocalFile) {
-                            val lp = Uri.parse(initialVideo.url).path ?: initialVideo.url.removePrefix("file://")
+                        if (curIsLocalFileState) {
+                            val lp = Uri.parse(curVideoUrlState).path ?: curVideoUrlState.removePrefix("file://")
                             VideoDownloadManager.saveOfflineProgress(context, lp, latestCurSec, latestDurSec)
                         } else {
                             WatchHistoryManager.saveProgress(latestHistoryVideo, latestCurSec, latestDurSec)
-                            offlineLocalFile?.let { VideoDownloadManager.saveOfflineProgress(context, it.absolutePath, latestCurSec, latestDurSec) }
+                            curOfflineFileState?.let { VideoDownloadManager.saveOfflineProgress(context, it.absolutePath, latestCurSec, latestDurSec) }
                         }
                     }
                     com.nothingtube.app.data.AppSessionCache.saveActiveVideo(context, latestHistoryVideo, latestCurSec, curIsMinimized)
@@ -4481,7 +4505,8 @@ fun NothingPlayerScreen(
                         var dpiReportBusy by remember(initialVideo.url, streamReloadNonce) { mutableStateOf(false) }
                         var dpiReportMsg by remember(initialVideo.url, streamReloadNonce) { mutableStateOf<String?>(null) }
                         var dpiSwitchBusy by remember(initialVideo.url, streamReloadNonce) { mutableStateOf(false) }
-                        val showSwitchBypassBtn = !vpnActiveNow && AppSettings.dpiBypassMode.value != "off"
+                        val dpiModeNow by AppSettings.dpiBypassMode.collectAsState()
+                        val showSwitchBypassBtn = !vpnActiveNow && dpiModeNow != "off"
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
@@ -5052,7 +5077,10 @@ fun NothingPlayerScreen(
                             if (blockIfWpHostLocked()) return@CompactMiniPlayerOverlay
                             miniTouchNonce++
                             NothingHaptics.tick()
-                            if (canGoNext) onNextVideo(curSec, nextCandidate)
+                            if (canGoNext) {
+                                val fromQ = if (!hasForwardHistory) com.nothingtube.app.data.PlaybackQueueManager.popNext() else null
+                                onNextVideo(curSec, fromQ ?: nextCandidate)
+                            }
                         },
                         onTogglePlay = {
                             if (blockIfWpHostLocked()) return@CompactMiniPlayerOverlay
@@ -5625,7 +5653,12 @@ fun NothingPlayerScreen(
                     }
                 },
                 onPrevious = { if (!blockIfWpHostLocked() && canGoPrevious) onPreviousVideo(curSec) },
-                onNext = { if (!blockIfWpHostLocked() && canGoNext) onNextVideo(curSec, nextCandidate) },
+                onNext = {
+                    if (!blockIfWpHostLocked() && canGoNext) {
+                        val fromQ = if (!hasForwardHistory) com.nothingtube.app.data.PlaybackQueueManager.popNext() else null
+                        onNextVideo(curSec, fromQ ?: nextCandidate)
+                    }
+                },
                 onCycleSpeed = {
                     if (!blockIfWpHostLocked()) {
                         val speeds = listOf(1f, 1.25f, 1.5f, 1.75f, 2f, 0.75f)

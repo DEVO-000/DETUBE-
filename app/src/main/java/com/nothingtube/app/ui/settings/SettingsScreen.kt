@@ -1173,7 +1173,7 @@ fun SettingsScreen(
                             AdaptiveDivider(isYtMode, isLight, indented = false)
                             YtValueRow("Воспроизведение в фидах", feedLbl, primaryFg, secondaryFg) { activeRadioDialog = "feed_preview" }
                             AdaptiveDivider(isYtMode, isLight, indented = false)
-                            AdaptiveSwitchRow("Безопасный режим", "Скрывает видео с возрастными ограничениями", restricted, primaryFg, secondaryFg, switchAccent) {
+                            AdaptiveSwitchRow("Безопасный режим", "Фильтр возрастных ограничений для рекомендаций и прямых потоков", restricted, primaryFg, secondaryFg, switchAccent) {
                                 AppSettings.setRestrictedModeEnabled(it)
                                 onRegionChanged()
                             }

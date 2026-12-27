@@ -331,12 +331,7 @@ object WatchPartyManager {
         if (_state.value.isActive && _state.value.roomCode == code && _state.value.isConnected) {
             return@withContext Result.success(_state.value)
         }
-        leaveRoomInternal(deleteIfEmpty = false)
-        _state.value = WatchPartyRoomState(
-            roomCode = code,
-            isActive = true,
-            isConnecting = true
-        )
+        val prevActive = _state.value.isActive
         try {
             val req = Request.Builder()
                 .url("$DB_BASE_URL/rooms/$code.json")
@@ -354,6 +349,12 @@ object WatchPartyManager {
             if (json.optString("videoId", "").length != 11) {
                 throw IllegalStateException("Комната $code пуста или повреждена")
             }
+            leaveRoomInternal(deleteIfEmpty = false)
+            _state.value = WatchPartyRoomState(
+                roomCode = code,
+                isActive = true,
+                isConnecting = true
+            )
             justJoinedUntilMs = System.currentTimeMillis() + 3_500L
             markApplyingRemote(2_000L)
             sendMemberHeartbeat(code)
@@ -368,7 +369,11 @@ object WatchPartyManager {
             throw ce
         } catch (t: Throwable) {
             val msg = t.message ?: t.javaClass.simpleName
-            _state.value = WatchPartyRoomState(errorText = msg)
+            if (prevActive) {
+                showBanner("Не удалось перейти: $msg", 2_600L)
+            } else {
+                _state.value = WatchPartyRoomState(errorText = msg)
+            }
             NetworkClient.log("WatchParty join ERR: $msg")
             Result.failure(t)
         }
@@ -391,9 +396,29 @@ object WatchPartyManager {
         seenReactionIds.clear()
         _floatingReactions.value = emptyList()
         _state.value = WatchPartyRoomState()
+        val prevCache = roomJsonCache
         if (prev.isActive && prev.roomCode.isNotBlank()) {
             val code = prev.roomCode
             try {
+                if (prev.isHost && prev.memberCount > 1) {
+                    val membersObj = prevCache.optJSONObject("members")
+                    var nextHostId: String? = null
+                    if (membersObj != null) {
+                        val ks = membersObj.keys()
+                        while (ks.hasNext()) {
+                            val mk = ks.next()
+                            if (mk != clientId) {
+                                nextHostId = mk
+                                break
+                            }
+                        }
+                    }
+                    val handoffPatch = JSONObject().apply {
+                        if (!nextHostId.isNullOrBlank()) put("hostId", nextHostId)
+                        else put("hostOnly", false)
+                    }
+                    try { executeJson("PATCH", "$DB_BASE_URL/rooms/$code.json", handoffPatch) } catch (_: Throwable) {}
+                }
                 val delUrl = if (deleteIfEmpty && prev.memberCount <= 1) {
                     "$DB_BASE_URL/rooms/$code.json"
                 } else {

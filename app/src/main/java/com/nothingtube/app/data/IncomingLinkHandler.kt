@@ -26,7 +26,10 @@ object IncomingLinkHandler {
         }?.trim().orEmpty()
         if (rawText.isBlank()) return false
 
-        val urlMatch = Regex("https?://[^\\s]+").find(rawText)?.value ?: rawText
+        val urlMatch = Regex("https?://[^\\s]+").find(rawText)?.value ?: return false
+        val lowUrl = urlMatch.lowercase(java.util.Locale.US)
+        val isYtDomain = lowUrl.contains("youtube.com/") || lowUrl.contains("youtu.be/") || lowUrl.contains("youtube-nocookie.com/")
+        if (!isYtDomain) return false
         val videoId = InnerTubeFallback.extractVideoId(urlMatch) ?: return false
         val isShort = urlMatch.contains("/shorts/", ignoreCase = true)
         val startSec = parseStartSeconds(urlMatch)

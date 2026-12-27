@@ -36,6 +36,17 @@ object WatchHistoryManager {
     @Volatile
     private var prefs: SharedPreferences? = null
 
+    @Volatile
+    private var activeAccountScope: String = ""
+
+    private val ucIdRegex = Regex("/channel/(UC[a-zA-Z0-9_-]{16,})")
+    private val handleRegex = Regex("/(@[^/?#]+)")
+
+    private fun scopedKey(base: String): String {
+        val sc = activeAccountScope
+        return if (sc.isBlank()) base else "${base}_$sc"
+    }
+
     private val _history = MutableStateFlow(emptyList<WatchHistoryEntry>())
     val history: StateFlow<List<WatchHistoryEntry>> = _history.asStateFlow()
 
@@ -55,11 +66,35 @@ object WatchHistoryManager {
         if (prefs != null) return
         val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs = sp
-        _history.value = parseHistory(sp.getString(KEY_HISTORY, null))
-        _videoReactions.value = parseIntMap(sp.getString(KEY_VIDEO_REACTIONS, null))
-        _commentReactions.value = parseIntMap(sp.getString(KEY_COMMENT_REACTIONS, null))
-        _subscriptions.value = parseSubscriptions(sp.getString(KEY_SUBSCRIPTIONS, null))
-        _searchHistory.value = parseStringList(sp.getString(KEY_SEARCH_HISTORY, null))
+        reloadCurrentScope()
+    }
+
+    fun setActiveAccountScope(accountId: String?) {
+        val sp = prefs ?: return
+        val nextScope = accountId?.trim().orEmpty()
+        if (nextScope == activeAccountScope) return
+        if (nextScope.isNotBlank() && !sp.getBoolean("migrated_legacy_scope_v1", false)) {
+            val ed = sp.edit()
+            listOf(KEY_HISTORY, KEY_VIDEO_REACTIONS, KEY_COMMENT_REACTIONS, KEY_SUBSCRIPTIONS, KEY_SEARCH_HISTORY).forEach { base ->
+                val legacyVal = sp.getString(base, null)
+                val targetKey = "${base}_$nextScope"
+                if (!legacyVal.isNullOrBlank() && !sp.contains(targetKey)) {
+                    ed.putString(targetKey, legacyVal)
+                }
+            }
+            ed.putBoolean("migrated_legacy_scope_v1", true).apply()
+        }
+        activeAccountScope = nextScope
+        reloadCurrentScope()
+    }
+
+    private fun reloadCurrentScope() {
+        val sp = prefs ?: return
+        _history.value = parseHistory(sp.getString(scopedKey(KEY_HISTORY), null))
+        _videoReactions.value = parseIntMap(sp.getString(scopedKey(KEY_VIDEO_REACTIONS), null))
+        _commentReactions.value = parseIntMap(sp.getString(scopedKey(KEY_COMMENT_REACTIONS), null))
+        _subscriptions.value = parseSubscriptions(sp.getString(scopedKey(KEY_SUBSCRIPTIONS), null))
+        _searchHistory.value = parseStringList(sp.getString(scopedKey(KEY_SEARCH_HISTORY), null))
     }
 
     fun addSearchQuery(query: String) {
@@ -79,7 +114,7 @@ object WatchHistoryManager {
 
     fun clearSearchHistory() {
         _searchHistory.value = emptyList()
-        prefs?.edit()?.remove(KEY_SEARCH_HISTORY)?.apply()
+        prefs?.edit()?.remove(scopedKey(KEY_SEARCH_HISTORY))?.apply()
     }
 
     fun canonicalKey(url: String): String {
@@ -88,14 +123,26 @@ object WatchHistoryManager {
 
     fun channelKey(channelUrl: String?, channelName: String): String {
         val cleanUrl = channelUrl?.trim().orEmpty()
-        if (cleanUrl.isNotBlank()) return cleanUrl.lowercase()
+        if (cleanUrl.isNotBlank()) {
+            ucIdRegex.find(cleanUrl)?.groupValues?.get(1)?.let { return "uc:" + it.lowercase() }
+            handleRegex.find(cleanUrl)?.groupValues?.get(1)?.let { return "h:" + it.lowercase() }
+            return cleanUrl.substringBefore('?').trimEnd('/').lowercase()
+        }
         return "name:" + channelName.trim().lowercase()
+    }
+
+    private fun isSameChannel(existing: SubscribedChannel, targetKey: String, targetUrl: String?, targetName: String): Boolean {
+        if (existing.key == targetKey) return true
+        val hasTargetUrl = !targetUrl.isNullOrBlank()
+        val hasExistingUrl = !existing.url.isNullOrBlank()
+        if (hasTargetUrl && hasExistingUrl) return false
+        val nameKey = "name:" + targetName.trim().lowercase()
+        return existing.key == nameKey || existing.name.equals(targetName.trim(), ignoreCase = true)
     }
 
     fun isSubscribed(channelUrl: String?, channelName: String): Boolean {
         val k = channelKey(channelUrl, channelName)
-        val nameKey = "name:" + channelName.trim().lowercase()
-        return _subscriptions.value.any { it.key == k || it.key == nameKey || it.name.equals(channelName.trim(), ignoreCase = true) }
+        return _subscriptions.value.any { isSameChannel(it, k, channelUrl, channelName) }
     }
 
     fun toggleSubscription(
@@ -106,11 +153,8 @@ object WatchHistoryManager {
     ): Boolean {
         val cleanName = channelName.trim().ifBlank { "Канал" }
         val k = channelKey(channelUrl, cleanName)
-        val nameKey = "name:" + cleanName.lowercase()
         val current = _subscriptions.value.toMutableList()
-        val existingIdx = current.indexOfFirst {
-            it.key == k || it.key == nameKey || it.name.equals(cleanName, ignoreCase = true)
-        }
+        val existingIdx = current.indexOfFirst { isSameChannel(it, k, channelUrl, cleanName) }
         val nowSubscribed = if (existingIdx >= 0) {
             current.removeAt(existingIdx)
             false
@@ -132,17 +176,24 @@ object WatchHistoryManager {
         return nowSubscribed
     }
 
+    fun replaceCloudSubscriptions(cloud: List<SubscribedChannel>) {
+        if (cloud.isEmpty()) return
+        val normalized = cloud.map { c -> c.copy(key = channelKey(c.url, c.name)) }
+        _subscriptions.value = normalized
+        persistSubscriptions(normalized)
+    }
+
     fun mergeCloudSubscriptions(cloud: List<SubscribedChannel>) {
         if (cloud.isEmpty()) return
         val current = _subscriptions.value.toMutableList()
         var changed = false
-        for (c in cloud) {
-            val idx = current.indexOfFirst {
-                it.key == c.key || it.name.equals(c.name, ignoreCase = true)
-            }
+        for (raw in cloud) {
+            val c = raw.copy(key = channelKey(raw.url, raw.name))
+            val idx = current.indexOfFirst { isSameChannel(it, c.key, c.url, c.name) }
             if (idx >= 0) {
                 val old = current[idx]
                 val updated = old.copy(
+                    key = c.key,
                     url = old.url ?: c.url,
                     avatarUrl = c.avatarUrl ?: old.avatarUrl,
                     subscribersText = c.subscribersText.ifBlank { old.subscribersText }
@@ -369,7 +420,7 @@ object WatchHistoryManager {
 
     fun clearHistory() {
         _history.value = emptyList()
-        prefs?.edit()?.remove(KEY_HISTORY)?.apply()
+        prefs?.edit()?.remove(scopedKey(KEY_HISTORY))?.apply()
     }
 
     fun getVideoReaction(videoKey: String): Int {
@@ -401,7 +452,7 @@ object WatchHistoryManager {
     private fun persistStringList(key: String, list: List<String>) {
         val arr = JSONArray()
         for (s in list) arr.put(s)
-        prefs?.edit()?.putString(key, arr.toString())?.apply()
+        prefs?.edit()?.putString(scopedKey(key), arr.toString())?.apply()
     }
 
     private fun parseStringList(raw: String?): List<String> {
@@ -441,7 +492,7 @@ object WatchHistoryManager {
             }
             arr.put(obj)
         }
-        prefs?.edit()?.putString(KEY_HISTORY, arr.toString())?.apply()
+        prefs?.edit()?.putString(scopedKey(KEY_HISTORY), arr.toString())?.apply()
     }
 
     private fun parseHistory(raw: String?): List<WatchHistoryEntry> {
@@ -495,7 +546,7 @@ object WatchHistoryManager {
                 }
             )
         }
-        prefs?.edit()?.putString(KEY_SUBSCRIPTIONS, arr.toString())?.apply()
+        prefs?.edit()?.putString(scopedKey(KEY_SUBSCRIPTIONS), arr.toString())?.apply()
     }
 
     private fun parseSubscriptions(raw: String?): List<SubscribedChannel> {
@@ -527,7 +578,7 @@ object WatchHistoryManager {
     private fun persistIntMap(key: String, map: Map<String, Int>) {
         val obj = JSONObject()
         for ((k, v) in map) obj.put(k, v)
-        prefs?.edit()?.putString(key, obj.toString())?.apply()
+        prefs?.edit()?.putString(scopedKey(key), obj.toString())?.apply()
     }
 
     private fun parseIntMap(raw: String?): Map<String, Int> {

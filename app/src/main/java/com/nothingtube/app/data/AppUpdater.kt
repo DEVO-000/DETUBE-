@@ -452,6 +452,30 @@ object AppUpdater {
 
     private fun triggerInstall(context: Context, apkFile: File) {
         try {
+            val pkgInfo = try {
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                    context.packageManager.getPackageArchiveInfo(apkFile.absolutePath, PackageManager.PackageInfoFlags.of(0))
+                } else {
+                    @Suppress("DEPRECATION")
+                    context.packageManager.getPackageArchiveInfo(apkFile.absolutePath, 0)
+                }
+            } catch (_: Throwable) { null }
+            val curInfo = try {
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                    context.packageManager.getPackageInfo(context.packageName, PackageManager.PackageInfoFlags.of(0))
+                } else {
+                    @Suppress("DEPRECATION")
+                    context.packageManager.getPackageInfo(context.packageName, 0)
+                }
+            } catch (_: Throwable) { null }
+            if (pkgInfo != null && curInfo != null) {
+                val apkCode = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) pkgInfo.longVersionCode else @Suppress("DEPRECATION") pkgInfo.versionCode.toLong()
+                val curCode = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) curInfo.longVersionCode else @Suppress("DEPRECATION") curInfo.versionCode.toLong()
+                if (apkCode < curCode) {
+                    _state.value = _state.value.copy(errorMessage = "Установлена более новая сборка (code $curCode > $apkCode)")
+                    return
+                }
+            }
             if (!context.packageManager.canRequestPackageInstalls()) {
                 _state.value = _state.value.copy(
                     needsInstallPermission = true,

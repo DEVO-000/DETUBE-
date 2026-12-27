@@ -92,6 +92,7 @@ object UserLibraryManager {
     fun importWatchLaterJson(arr: JSONArray): Int {
         val imported = decodeList(arr.toString())
         if (imported.isEmpty()) return 0
+        val prevKeys = _watchLater.value.mapTo(HashSet()) { WatchHistoryManager.canonicalKey(it.url) }
         val seen = HashSet<String>()
         val merged = ArrayList<VideoCardItem>()
         for (v in _watchLater.value + imported) {
@@ -99,12 +100,13 @@ object UserLibraryManager {
         }
         val finalList = merged.take(MAX_ITEMS)
         updateWatchLater(finalList)
-        return imported.size
+        return finalList.count { WatchHistoryManager.canonicalKey(it.url) !in prevKeys }
     }
 
     fun importLikedJson(arr: JSONArray): Int {
         val imported = decodeList(arr.toString())
         if (imported.isEmpty()) return 0
+        val prevKeys = _likedVideos.value.mapTo(HashSet()) { WatchHistoryManager.canonicalKey(it.url) }
         val seen = HashSet<String>()
         val merged = ArrayList<VideoCardItem>()
         for (v in _likedVideos.value + imported) {
@@ -113,7 +115,7 @@ object UserLibraryManager {
         val finalList = merged.take(MAX_ITEMS)
         _likedVideos.value = finalList
         persist(KEY_LIKED, finalList)
-        return imported.size
+        return finalList.count { WatchHistoryManager.canonicalKey(it.url) !in prevKeys }
     }
 
     private fun encodeList(list: List<VideoCardItem>): JSONArray {

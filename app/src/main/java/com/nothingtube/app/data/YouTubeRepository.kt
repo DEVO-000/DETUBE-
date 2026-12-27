@@ -296,14 +296,28 @@ object YouTubeRepository {
         InnerTubeFallback.clearVerifiedHosts()
     }
 
+    fun refreshLocalization() {
+        synchronized(this) {
+            val reg = AppSettings.contentRegion.value.ifBlank { "RU" }
+            NewPipe.init(
+                OkHttpDownloader(),
+                Localization("ru", reg),
+                ContentCountry(reg)
+            )
+            initialized = true
+            NetworkClient.log("NewPipe локализация обновлена: $reg")
+        }
+    }
+
     fun ensureInitialized() {
         if (!initialized) {
             synchronized(this) {
                 if (!initialized) {
+                    val reg = AppSettings.contentRegion.value.ifBlank { "RU" }
                     NewPipe.init(
                         OkHttpDownloader(),
-                        Localization("ru", "RU"),
-                        ContentCountry("RU")
+                        Localization("ru", reg),
+                        ContentCountry(reg)
                     )
                     initialized = true
                     NetworkClient.log("NewPipeExtractor инициализирован")
@@ -974,7 +988,9 @@ object YouTubeRepository {
                     it.audioTrackType?.name?.equals("ORIGINAL", ignoreCase = true) == true
                 }.thenByDescending {
                     it.format?.suffix.equals("m4a", ignoreCase = true)
-                }.thenByDescending { it.averageBitrate }
+                }.thenByDescending {
+                    if (AppSettings.highAudioQuality.value) it.averageBitrate else -it.averageBitrate
+                }
             )
             .firstOrNull()
             ?.content

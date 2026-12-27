@@ -55,7 +55,7 @@ object CrashBugTracker {
     private val _reports = MutableStateFlow<List<BugReportEntry>>(emptyList())
     val reports: StateFlow<List<BugReportEntry>> = _reports.asStateFlow()
 
-    private val _cloudSyncEnabled = MutableStateFlow(true)
+    private val _cloudSyncEnabled = MutableStateFlow(false)
     val cloudSyncEnabled: StateFlow<Boolean> = _cloudSyncEnabled.asStateFlow()
 
     fun init(context: Context): String? {
@@ -67,7 +67,7 @@ object CrashBugTracker {
         }
         val sp = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs = sp
-        _cloudSyncEnabled.value = sp.getBoolean(KEY_CLOUD_SYNC, true)
+        _cloudSyncEnabled.value = sp.getBoolean(KEY_CLOUD_SYNC, false)
         val loaded = decodeReports(sp.getString(KEY_REPORTS, null))
         _reports.value = loaded
 

@@ -227,6 +227,8 @@ class MainActivity : ComponentActivity() {
         @Volatile
         var onPipTogglePlayCallback: (() -> Unit)? = null
         @Volatile
+        var onPipSetPlayStateCallback: ((Boolean) -> Unit)? = null
+        @Volatile
         var onPipSeekByCallback: ((Float) -> Unit)? = null
         @Volatile
         var onPipToggleMuteCallback: (() -> Unit)? = null
@@ -424,16 +426,29 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    @android.annotation.SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
         val tvHandler = onTvPlayerKeyEvent
         if (tvHandler != null && tvHandler(event)) {
             return true
         }
-        if (event.action == android.view.KeyEvent.ACTION_DOWN) {
+        if (event.action == android.view.KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
             when (event.keyCode) {
-                android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
-                android.view.KeyEvent.KEYCODE_MEDIA_PLAY,
+                android.view.KeyEvent.KEYCODE_MEDIA_PLAY -> {
+                    val cb = onPipSetPlayStateCallback
+                    if (cb != null) {
+                        cb.invoke(true)
+                        return true
+                    }
+                }
                 android.view.KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                    val cb = onPipSetPlayStateCallback
+                    if (cb != null) {
+                        cb.invoke(false)
+                        return true
+                    }
+                }
+                android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
                     if (onPipTogglePlayCallback != null) {
                         onPipTogglePlayCallback?.invoke()
                         return true
@@ -598,7 +613,6 @@ class MainActivity : ComponentActivity() {
             VideoDownloadManager.refreshSavedFiles(applicationContext)
             VideoDownloadManager.cleanupStaleTemps(applicationContext)
             AppUpdater.cleanupOldApks(applicationContext)
-            com.nothingtube.app.data.DpiReportSender.prefetchConfigAsync(applicationContext)
             com.nothingtube.app.data.DpiCloudUpdater.syncIfDueAsync(applicationContext)
             com.nothingtube.app.data.NetworkClient.prewarmConnectionsAsync()
         }
@@ -664,42 +678,42 @@ private fun NothingTubeApp() {
             "2.1.1_111"
         }
     }
-    val autoSkipAds = AppSettings.autoSkipAds.value
-    val subtitleSizeSp = AppSettings.subtitleSizeSp.value
-    val subtitleAlign = AppSettings.subtitleAlign.value
-    val themeMode = AppSettings.themeMode.value
+    val autoSkipAds by AppSettings.autoSkipAds.collectAsState()
+    val subtitleSizeSp by AppSettings.subtitleSizeSp.collectAsState()
+    val subtitleAlign by AppSettings.subtitleAlign.collectAsState()
+    val themeMode by AppSettings.themeMode.collectAsState()
     val miniPlayerEnabled by AppSettings.miniPlayerEnabled.collectAsState()
-    val pipEnabled = AppSettings.pipEnabled.value
-    val swipeGesturesEnabled = AppSettings.swipeGesturesEnabled.value
-    val brightnessOnLeft = AppSettings.brightnessOnLeft.value
-    val brightnessZonePercent = AppSettings.brightnessZonePercent.value
-    val volumeZonePercent = AppSettings.volumeZonePercent.value
-    val gestureHudScale = AppSettings.gestureHudScale.value
-    val aiEnhanceMode = AppSettings.aiEnhanceMode.value
-    val wifiQualityHeight = AppSettings.wifiQualityHeight.value
-    val mobileQualityHeight = AppSettings.mobileQualityHeight.value
-    val sbEnabled = AppSettings.sbEnabled.value
-    val sbCategories = AppSettings.sbCategories.value
+    val pipEnabled by AppSettings.pipEnabled.collectAsState()
+    val swipeGesturesEnabled by AppSettings.swipeGesturesEnabled.collectAsState()
+    val brightnessOnLeft by AppSettings.brightnessOnLeft.collectAsState()
+    val brightnessZonePercent by AppSettings.brightnessZonePercent.collectAsState()
+    val volumeZonePercent by AppSettings.volumeZonePercent.collectAsState()
+    val gestureHudScale by AppSettings.gestureHudScale.collectAsState()
+    val aiEnhanceMode by AppSettings.aiEnhanceMode.collectAsState()
+    val wifiQualityHeight by AppSettings.wifiQualityHeight.collectAsState()
+    val mobileQualityHeight by AppSettings.mobileQualityHeight.collectAsState()
+    val sbEnabled by AppSettings.sbEnabled.collectAsState()
+    val sbCategories by AppSettings.sbCategories.collectAsState()
     val showQuickNotifs by AppSettings.showQuickNotifs.collectAsState()
-    val showQuickQuality = AppSettings.showQuickQuality.value
+    val showQuickQuality by AppSettings.showQuickQuality.collectAsState()
     val showCategoriesRow by AppSettings.showCategoriesRow.collectAsState()
-    val categoriesAboveQuickBar = AppSettings.categoriesAboveQuickBar.value
+    val categoriesAboveQuickBar by AppSettings.categoriesAboveQuickBar.collectAsState()
     val navTabOrder by AppSettings.navTabOrder.collectAsState()
     val hiddenNavTabs by AppSettings.hiddenNavTabs.collectAsState()
     val navBarPosition by AppSettings.navBarPosition.collectAsState()
     val navBarStyle by AppSettings.navBarStyle.collectAsState()
     val miniPlayerCorner by AppSettings.miniPlayerCorner.collectAsState()
-    val dpiBypassMode = AppSettings.dpiBypassMode.value
-    val dpiAutoVpn = AppSettings.dpiAutoVpn.value
-    val vpnActive = NothingDpiProxy.isVpnActive.value
+    val dpiBypassMode by AppSettings.dpiBypassMode.collectAsState()
+    val dpiAutoVpn by AppSettings.dpiAutoVpn.collectAsState()
+    val vpnActive by NothingDpiProxy.isVpnActive.collectAsState()
     val startupAnimationEnabled by AppSettings.startupAnimationEnabled.collectAsState()
     val tabTransitionsEnabled by AppSettings.tabTransitionsEnabled.collectAsState()
-    val hapticProfile = AppSettings.hapticProfile.value
-    val antiClickbaitEnabled = AppSettings.antiClickbaitEnabled.value
-    val antiClickbaitTitles = AppSettings.antiClickbaitTitles.value
-    val antiClickbaitThumbs = AppSettings.antiClickbaitThumbs.value
-    val antiClickbaitApi = AppSettings.antiClickbaitDeArrowApi.value
-    val nightAudioEnabled = AppSettings.nightAudioEnabled.value
+    val hapticProfile by AppSettings.hapticProfile.collectAsState()
+    val antiClickbaitEnabled by AppSettings.antiClickbaitEnabled.collectAsState()
+    val antiClickbaitTitles by AppSettings.antiClickbaitTitles.collectAsState()
+    val antiClickbaitThumbs by AppSettings.antiClickbaitThumbs.collectAsState()
+    val antiClickbaitApi by AppSettings.antiClickbaitDeArrowApi.collectAsState()
+    val nightAudioEnabled by AppSettings.nightAudioEnabled.collectAsState()
     val showWhatsNewDialog = false
     val topGlowEnabled by AppSettings.topGlowEnabled.collectAsState()
     val uiPreset by com.nothingtube.app.data.UiStyleManager.uiPreset.collectAsState()
@@ -833,14 +847,27 @@ private fun NothingTubeApp() {
         AppSessionCache.saveNavState(context, selectedTab, selectedCategory)
         com.nothingtube.app.data.CrashBugTracker.breadcrumb("Вкладка: $selectedTab / $selectedCategory")
     }
-    LaunchedEffect(selectedTab, shortsLimitMin) {
-        if (selectedTab == "shorts" && shortsLimitMin > 0) {
-            delay(shortsLimitMin * 60_000L)
-            if (selectedTab == "shorts") {
+    var activeShortsSessionNonce by remember { mutableStateOf(0) }
+    var activeShortsItems by remember { mutableStateOf(emptyList<VideoCardItem>()) }
+    LaunchedEffect(selectedTab, activeShortsItems.isNotEmpty(), shortsLimitMin) {
+        val watchingShorts = selectedTab == "shorts" || activeShortsItems.isNotEmpty()
+        if (!watchingShorts || shortsLimitMin <= 0) return@LaunchedEffect
+        val limitSec = shortsLimitMin * 60
+        val sp = context.getSharedPreferences("nothingtube_shorts_limit_v1", android.content.Context.MODE_PRIVATE)
+        while (true) {
+            val todayKey = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US).format(java.util.Date())
+            val savedDay = sp.getString("day", "")
+            val usedSec = if (savedDay == todayKey) sp.getInt("sec", 0) else 0
+            if (usedSec >= limitSec) {
                 wellnessAlertTitle = "Лимит Shorts исчерпан"
                 wellnessAlertBody = "Вы достигли дневного ограничения Shorts ($shortsLimitMin мин)."
-                selectedTab = "feed"
+                activeShortsSessionNonce++
+                activeShortsItems = emptyList()
+                if (selectedTab == "shorts") selectedTab = "feed"
+                break
             }
+            delay(5_000L)
+            sp.edit().putString("day", todayKey).putInt("sec", usedSec + 5).apply()
         }
     }
     val restoredSession = remember(isTvDeviceOnLaunch) {
@@ -901,7 +928,6 @@ private fun NothingTubeApp() {
     var activeChannelName by remember { mutableStateOf<String?>(null) }
     var activeChannelAvatar by remember { mutableStateOf<String?>(null) }
     var activeChannelSourceVideo by remember { mutableStateOf<String?>(null) }
-    var activeShortsItems by remember { mutableStateOf(emptyList<VideoCardItem>()) }
     var activeShortsIndex by remember { mutableStateOf(0) }
     var globalShortsItems by remember { mutableStateOf(AppSessionCache.globalShortsItems) }
     var globalShortsNextPage by remember { mutableStateOf<Page?>(AppSessionCache.globalShortsNextPage) }
@@ -933,6 +959,8 @@ private fun NothingTubeApp() {
     var searchLoading by remember { mutableStateOf(false) }
     var searchLoadingMore by remember { mutableStateOf(false) }
     var searchError by remember { mutableStateOf<String?>(null) }
+    var searchRequestSeq by remember { mutableStateOf(0) }
+    var activeSearchJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var searchFilter by remember { mutableStateOf(com.nothingtube.app.data.SearchFilterState()) }
     val searchFocusRequester = remember { FocusRequester() }
 
@@ -1031,7 +1059,8 @@ private fun NothingTubeApp() {
         val bestItem = info.visibleItemsInfo.minByOrNull { kotlin.math.abs((it.offset + it.size / 2) - centerY) }
         val keyStr = bestItem?.key as? String
         val pool = if (extraFeedItems.isEmpty()) feedItems else feedItems + extraFeedItems
-        val matched = pool.firstOrNull { !it.isLive && !it.isShort && (it.id == keyStr || "inf_${it.id}" == keyStr) }
+        val cleanKey = keyStr?.removePrefix("fg_")?.removePrefix("inf_")
+        val matched = pool.firstOrNull { !it.isLive && !it.isShort && (it.id == keyStr || it.id == cleanKey || "inf_${it.id}" == keyStr) }
         activePreviewUrl = matched?.url
     }
     val searchListState = rememberLazyListState()
@@ -1163,8 +1192,9 @@ private fun NothingTubeApp() {
         }
     }
 
-    LaunchedEffect(shouldPrefetchFeed, feedNextPage, feedContinuation, feedLoading, extraFeedStep, selectedCategory) {
-        if (!shouldPrefetchFeed || feedLoading || feedLoadingMore || extraFeedLoading) return@LaunchedEffect
+    var consecutiveEmptyFeedSteps by remember(selectedCategory, feedRefreshNonce) { mutableStateOf(0) }
+    LaunchedEffect(shouldPrefetchFeed, feedNextPage, feedContinuation, feedLoading, extraFeedStep, selectedCategory, selectedTab, isSearchOpen, activeVideo == null) {
+        if (selectedTab != "feed" || isSearchOpen || activeVideo != null || !shouldPrefetchFeed || feedLoading || feedLoadingMore || extraFeedLoading) return@LaunchedEffect
         val cont = feedContinuation
         val next = feedNextPage
         if (!cont.isNullOrBlank() && isLoggedIn && (selectedCategory == "РЕКОМЕНДАЦИИ" || selectedCategory == "ИСТОРИЯ")) {
@@ -1215,7 +1245,7 @@ private fun NothingTubeApp() {
                 feedLoadingMore = false
                 logLines = NetworkClient.getLogs()
             }
-        } else if (selectedCategory != "ИСТОРИЯ" && (feedItems.isNotEmpty() || extraFeedItems.isNotEmpty())) {
+        } else if (selectedCategory != "ИСТОРИЯ" && consecutiveEmptyFeedSteps < 3 && (feedItems.isNotEmpty() || extraFeedItems.isNotEmpty())) {
             extraFeedLoading = true
             val nextStep = extraFeedStep + 1
             var gotFresh = false
@@ -1245,7 +1275,12 @@ private fun NothingTubeApp() {
             } finally {
                 extraFeedLoading = false
             }
-            if (!gotFresh) delay(1_200L)
+            if (gotFresh) {
+                consecutiveEmptyFeedSteps = 0
+            } else {
+                consecutiveEmptyFeedSteps++
+                delay(2_500L * consecutiveEmptyFeedSteps)
+            }
             extraFeedStep = nextStep
             AppSessionCache.extraFeedStep = nextStep
         }
@@ -1259,12 +1294,15 @@ private fun NothingTubeApp() {
         activeSearchQuery = trimmed
         showSearchSuggestions = false
         WatchHistoryManager.addSearchQuery(trimmed)
-        scope.launch {
+        activeSearchJob?.cancel()
+        val reqId = ++searchRequestSeq
+        activeSearchJob = scope.launch {
             searchLoading = true
             searchError = null
             searchNextPage = null
             try {
                 val page = YouTubeRepository.loadFeed(trimmed)
+                if (reqId != searchRequestSeq) return@launch
                 if (page.items.isEmpty()) {
                     searchItems = emptyList()
                     searchError = "Ничего не найдено по запросу «$trimmed»"
@@ -1275,11 +1313,14 @@ private fun NothingTubeApp() {
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
+                if (reqId != searchRequestSeq) return@launch
                 searchItems = emptyList()
                 searchError = "${t.javaClass.simpleName}: ${t.message ?: "Ошибка поиска"}"
             } finally {
-                searchLoading = false
-                logLines = NetworkClient.getLogs()
+                if (reqId == searchRequestSeq) {
+                    searchLoading = false
+                    logLines = NetworkClient.getLogs()
+                }
             }
         }
     }
@@ -1486,9 +1527,13 @@ private fun NothingTubeApp() {
             initialIndex = activeShortsIndex,
             showBackButton = true,
             hasBottomNavBar = false,
-            onBack = { activeShortsItems = emptyList() },
+            onBack = {
+                activeShortsSessionNonce++
+                activeShortsItems = emptyList()
+            },
             onNeedMore = {
                 if (!activeShortsLoadingMore) {
+                    val reqSession = activeShortsSessionNonce
                     scope.launch {
                         activeShortsLoadingMore = true
                         try {
@@ -1498,7 +1543,7 @@ private fun NothingTubeApp() {
                                 step = activeShortsStep,
                                 googleContinuation = null
                             )
-                            if (more.isNotEmpty()) {
+                            if (reqSession == activeShortsSessionNonce && activeShortsItems.isNotEmpty() && more.isNotEmpty()) {
                                 activeShortsItems = activeShortsItems + more
                             }
                             activeShortsStep++
@@ -1513,6 +1558,7 @@ private fun NothingTubeApp() {
                 }
             },
             onOpenChannel = { chUrl, chName, chAvatar, srcVideoUrl ->
+                activeShortsSessionNonce++
                 activeShortsItems = emptyList()
                 activeChannelUrl = chUrl
                 activeChannelName = chName
@@ -1855,7 +1901,13 @@ private fun NothingTubeApp() {
                 onToggleAsk = { AppSettings.setAskBeforeOpeningLinks(it) },
                 onOpenInNothingTube = { openIncomingInNothingTube() },
                 onOpenInOfficialYouTube = {
-                    val targetUrl = chosen.video.url
+                    val baseUrl = chosen.video.url
+                    val targetUrl = if (chosen.startSec >= 1f && !baseUrl.contains("t=") && !baseUrl.contains("start=")) {
+                        val sep = if (baseUrl.contains("?")) "&" else "?"
+                        "${baseUrl}${sep}t=${chosen.startSec.toInt()}s"
+                    } else {
+                        baseUrl
+                    }
                     pendingLinkChoice = null
                     try {
                         val ytIntent = Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)).apply {
@@ -3718,6 +3770,7 @@ private fun NothingTubeApp() {
                                 notifRefreshNonce++
                             },
                             onRegionChanged = {
+                                YouTubeRepository.refreshLocalization()
                                 AppSessionCache.feedItems = emptyList()
                                 feedRefreshNonce++
                             },

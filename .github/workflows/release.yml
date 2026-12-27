@@ -68,12 +68,17 @@ jobs:
         run: |
           sed -i '/android.aapt2FromMavenOverride/d' gradle.properties
           chmod +x gradlew
+          ./gradlew -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g" testMobileDebugUnitTest compileMobileDebugAndroidTestKotlin --no-daemon
           if [ "${{ steps.sign.outputs.signed }}" = "true" ]; then
             ./gradlew -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g" assembleMobileRelease --no-daemon
             ./gradlew -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g" assembleTvRelease --no-daemon
             cp app/build/outputs/apk/mobile/release/app-mobile-release.apk "NothingTube-${{ steps.meta.outputs.tag }}.apk"
             cp app/build/outputs/apk/tv/release/app-tv-release.apk "NothingTube-TV-${{ steps.meta.outputs.tag }}.apk"
           else
+            if [ "${{ steps.meta.outputs.is_prerelease }}" != "true" ]; then
+              echo "::error::KEYSTORE_BASE64 не настроен — публикация публичного релиза с debug-ключом запрещена"
+              exit 1
+            fi
             ./gradlew -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g" assembleMobileDebug --no-daemon
             ./gradlew -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g" assembleTvDebug --no-daemon
             cp app/build/outputs/apk/mobile/debug/app-mobile-debug.apk "NothingTube-${{ steps.meta.outputs.tag }}.apk"

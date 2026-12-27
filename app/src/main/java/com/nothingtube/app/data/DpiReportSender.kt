@@ -372,16 +372,22 @@ object DpiReportSender {
                 preferBypassWhenNoVpn = false
             )
             val raw = rawBody.trim()
-            if (code in 200..299 && raw.startsWith("{")) {
-                val obj = JSONObject(raw)
-                val tok = decodeB64(obj.optString("token_b64", ""))
-                val cid = obj.optString("chat_id", "").trim()
-                if (tok.isNotBlank() && cid.isNotBlank()) {
+            if (code in 200..299) {
+                if (raw == "null" || raw.isBlank()) {
+                    cachedToken = ""
+                    cachedChatId = ""
+                    lastConfigSyncMs = now
+                    prefs?.edit()?.remove(KEY_TOKEN_B64)?.remove(KEY_CHAT_ID)?.apply()
+                } else if (raw.startsWith("{")) {
+                    val obj = JSONObject(raw)
+                    val rawB64 = obj.optString("token_b64", "").trim()
+                    val tok = decodeB64(rawB64)
+                    val cid = obj.optString("chat_id", "").trim()
                     cachedToken = tok
                     cachedChatId = cid
                     lastConfigSyncMs = now
                     prefs?.edit()
-                        ?.putString(KEY_TOKEN_B64, obj.optString("token_b64", ""))
+                        ?.putString(KEY_TOKEN_B64, rawB64)
                         ?.putString(KEY_CHAT_ID, cid)
                         ?.apply()
                 }

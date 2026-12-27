@@ -169,7 +169,7 @@ fun ProfileScreen(
         }
     }
 
-    LaunchedEffect(profileSection, shouldLoadMore, cloudContinuation, cloudLoading, cloudLoadingMore) {
+    LaunchedEffect(profileSection, shouldLoadMore, cloudContinuation, cloudLoading) {
         val token = cloudContinuation
         if (profileSection == "history" && isLoggedIn && shouldLoadMore && !token.isNullOrBlank() && !cloudLoading && !cloudLoadingMore) {
             cloudLoadingMore = true
@@ -615,16 +615,40 @@ fun ProfileScreen(
                 modifier = Modifier.fillMaxWidth().staggeredEntrance(profileAnim, 1, 26f, 410)
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(15.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Rounded.Devices, contentDescription = null, tint = NothingColors.Red, modifier = Modifier.size(18.dp))
-                        Text(
-                            text = "ПРОДОЛЖИТЬ С ДРУГОГО УСТРОЙСТВА",
-                            color = NothingColors.White,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 10.5.sp,
-                            letterSpacing = 1.sp
-                        )
+                    val handoffShareOn by com.nothingtube.app.data.SocialFriendsManager.handoffSharingEnabled.collectAsState()
+                    val myHandoffCode by com.nothingtube.app.data.SocialFriendsManager.myFriendCode.collectAsState()
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Rounded.Devices, contentDescription = null, tint = NothingColors.Red, modifier = Modifier.size(18.dp))
+                            Text(
+                                text = "ПРОДОЛЖИТЬ С ДРУГОГО УСТРОЙСТВА",
+                                color = NothingColors.White,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 10.5.sp,
+                                letterSpacing = 1.sp
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (handoffShareOn) Color(0x2830D158) else NothingColors.SurfaceElevated)
+                                .border(1.dp, if (handoffShareOn) Color(0xFF30D158) else NothingColors.Border, CircleShape)
+                                .clickable { com.nothingtube.app.data.SocialFriendsManager.setHandoffSharingEnabled(!handoffShareOn) }
+                                .padding(horizontal = 9.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = if (handoffShareOn) "РАздача: $myHandoffCode" else "Передача: Выкл",
+                                color = if (handoffShareOn) Color(0xFF30D158) else NothingColors.TextSecondary,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 9.sp
+                            )
+                        }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(

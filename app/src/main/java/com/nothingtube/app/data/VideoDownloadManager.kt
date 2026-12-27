@@ -70,7 +70,8 @@ data class OfflineFileMeta(
     val thumbnailUrl: String? = null,
     val channelUrl: String? = null,
     val positionSec: Float = 0f,
-    val durationSec: Float = 0f
+    val durationSec: Float = 0f,
+    val adsCut: Boolean = false
 )
 
 typealias OfflineProgressMap = Map<String, Pair<Float, Float>>
@@ -474,6 +475,7 @@ object VideoDownloadManager {
         put("chUrl", m.channelUrl ?: "")
         put("pos", m.positionSec.toDouble())
         put("dur", m.durationSec.toDouble())
+        put("adsCut", m.adsCut)
     }.toString()
 
     private fun decodeMeta(raw: String): OfflineFileMeta? = try {
@@ -486,7 +488,8 @@ object VideoDownloadManager {
             thumbnailUrl = o.optString("thumb", "").takeIf { it.isNotBlank() },
             channelUrl = o.optString("chUrl", "").takeIf { it.isNotBlank() },
             positionSec = o.optDouble("pos", 0.0).toFloat().coerceAtLeast(0f),
-            durationSec = o.optDouble("dur", 0.0).toFloat().coerceAtLeast(0f)
+            durationSec = o.optDouble("dur", 0.0).toFloat().coerceAtLeast(0f),
+            adsCut = o.optBoolean("adsCut", false)
         )
     } catch (_: Throwable) {
         null
@@ -525,7 +528,8 @@ object VideoDownloadManager {
         avatarUrl: String?,
         thumbnailUrl: String?,
         channelUrl: String?,
-        durationSec: Float
+        durationSec: Float,
+        adsCut: Boolean = false
     ) {
         if (!file.exists()) return
         init(context)
@@ -539,7 +543,8 @@ object VideoDownloadManager {
             thumbnailUrl = thumbnailUrl,
             channelUrl = channelUrl,
             positionSec = prev?.positionSec ?: 0f,
-            durationSec = if (durationSec > 1f) durationSec else (prev?.durationSec ?: 0f)
+            durationSec = if (durationSec > 1f) durationSec else (prev?.durationSec ?: 0f),
+            adsCut = adsCut
         )
         offlineMetaByPath[path] = meta
         metaPrefs?.edit()?.putString(path, encodeMeta(meta))?.apply()
@@ -555,34 +560,31 @@ object VideoDownloadManager {
             val mapped = offlineByVideoId[vid]
             if (!mapped.isNullOrBlank()) {
                 val f = File(mapped)
-                if (f.exists() && f.length() > 1024L && !f.name.endsWith(".m4a", ignoreCase = true)) {
+                val meta = offlineMetaByPath[mapped]
+                val metaOk = meta == null || meta.videoId.isBlank() || meta.videoId == vid
+                if (f.exists() && f.length() > 1024L && !f.name.endsWith(".m4a", ignoreCase = true) && metaOk) {
                     return f
                 } else {
                     offlineByVideoId.remove(vid)
                     offlinePrefs?.edit()?.remove(vid)?.apply()
                 }
             }
+            val byMeta = offlineMetaByPath.entries.firstOrNull { (path, meta) ->
+                meta.videoId == vid && !path.endsWith(".m4a", ignoreCase = true) && File(path).let { it.exists() && it.length() > 1024L }
+            }?.key
+            if (byMeta != null) {
+                offlineByVideoId[vid] = byMeta
+                offlinePrefs?.edit()?.putString(vid, byMeta)?.apply()
+                return File(byMeta)
+            }
+            return null
         }
         val clean = sanitizeFileTitle(title.orEmpty())
         if (clean.length >= 6) {
-            val fromSaved = _savedFiles.value.firstOrNull { sf ->
-                !sf.path.endsWith(".m4a", ignoreCase = true) &&
-                    (sf.name.startsWith(clean, ignoreCase = true) || clean.startsWith(sf.name.substringBeforeLast('_'), ignoreCase = true))
+            val exact = _savedFiles.value.firstOrNull { sf ->
+                !sf.path.endsWith(".m4a", ignoreCase = true) && sf.name.substringBeforeLast('_').equals(clean, ignoreCase = true)
             }?.let { File(it.path) }
-            val matched = fromSaved?.takeIf { it.exists() && it.length() > 1024L }
-                ?: appVaultDir?.listFiles()?.firstOrNull { f ->
-                    f.isFile && !f.name.startsWith("tmp_") && !f.name.startsWith("part_") &&
-                        (f.name.endsWith(".mp4", ignoreCase = true) || f.name.endsWith(".ts", ignoreCase = true)) &&
-                        f.nameWithoutExtension.startsWith(clean, ignoreCase = true) &&
-                        f.length() > 1024L
-                }
-            if (matched != null) {
-                if (!vid.isNullOrBlank() && vid.length == 11) {
-                    offlineByVideoId[vid] = matched.absolutePath
-                    offlinePrefs?.edit()?.putString(vid, matched.absolutePath)?.apply()
-                }
-                return matched
-            }
+            if (exact != null && exact.exists() && exact.length() > 1024L) return exact
         }
         return null
     }
@@ -692,7 +694,19 @@ object VideoDownloadManager {
         val src = File(path)
         if (!src.exists()) return@withContext "Файл не найден"
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-            return@withContext "Файл сохранён в: ${src.absolutePath}"
+            return@withContext try {
+                val isAudio = src.name.endsWith(".m4a", ignoreCase = true)
+                @Suppress("DEPRECATION")
+                val pubRoot = Environment.getExternalStoragePublicDirectory(if (isAudio) Environment.DIRECTORY_MUSIC else Environment.DIRECTORY_MOVIES)
+                val destDir = File(pubRoot, "NothingTube")
+                if (!destDir.exists()) destDir.mkdirs()
+                val dest = File(destDir, src.name)
+                src.copyTo(dest, overwrite = true)
+                android.media.MediaScannerConnection.scanFile(context, arrayOf(dest.absolutePath), null, null)
+                if (isAudio) "Сохранено в Music/NothingTube" else "Сохранено в Галерею (Movies/NothingTube)"
+            } catch (_: Throwable) {
+                "На Android 8–9 нет доступа к Галерее; файл сохранён в: ${src.absolutePath}"
+            }
         }
         try {
             val isAudio = src.name.endsWith(".m4a", ignoreCase = true)
@@ -753,6 +767,11 @@ object VideoDownloadManager {
         val startedAtMs = System.currentTimeMillis()
         val isResuming = resumeRecord != null
 
+        if (AppSettings.downloadWifiOnly.value && !AppSettings.isWifiConnected(appCtx)) {
+            updateTask(ActiveDownloadTask(taskId, cleanTitle, quality.label, 0, "Отложено: включено «Только по Wi-Fi»", isError = true))
+            NetworkClient.log("Загрузка остановлена (ограничение Только по Wi-Fi)")
+            return
+        }
         updateTask(ActiveDownloadTask(taskId, cleanTitle, quality.label, 0, if (isResuming) "Докачка с места обрыва..." else "Подготовка..."))
         DownloadForegroundService.start(appCtx)
 
@@ -809,6 +828,7 @@ object VideoDownloadManager {
                 }
                 checkCancelled(taskId)
                 val hasCuts = cutRangesUs.isNotEmpty()
+                var actuallyCutAds = false
                 var usedRuDub = false
                 var usedYandexVot = false
                 var preparedVotM4a: File? = null
@@ -903,6 +923,7 @@ object VideoDownloadManager {
                             updateTask(ActiveDownloadTask(taskId, cleanTitle, effectiveQ.label, 93, muxStatus))
                             try {
                                 muxMp4(taskId, tmpVideo, localVot, outFile, cutRangesUs, normalizePts = true)
+                                if (hasCuts) actuallyCutAds = true
                             } catch (ce: CancellationException) {
                                 throw ce
                             } catch (_: Throwable) {
@@ -935,6 +956,7 @@ object VideoDownloadManager {
                                 updateTask(ActiveDownloadTask(taskId, cleanTitle, effectiveQ.label, 93, "Вырезка рекламы..."))
                                 try {
                                     muxSingleToMp4(taskId, tmpVideo, outFile, cutRangesUs)
+                                    actuallyCutAds = true
                                 } catch (ce: CancellationException) {
                                     throw ce
                                 } catch (_: Throwable) {
@@ -1014,6 +1036,7 @@ object VideoDownloadManager {
                                 updateTask(ActiveDownloadTask(taskId, cleanTitle, effectiveQ.label, 92, muxStatus))
                                 try {
                                     muxMp4(taskId, tmpVideo, tmpAudio, outFile, cutRangesUs)
+                                    if (hasCuts) actuallyCutAds = true
                                 } catch (ce: CancellationException) {
                                     throw ce
                                 } catch (_: Throwable) {
@@ -1138,7 +1161,7 @@ object VideoDownloadManager {
                     add("Готово")
                     if (usedYandexVot) add("RU (Яндекс)")
                     else if (usedRuDub) add("RU (YouTube)")
-                    if (hasCuts && !isAudioOnly) add("Без рекламы")
+                    if (actuallyCutAds && !isAudioOnly) add("Без рекламы")
                 }.joinToString(" • ")
                 if (outFile.exists()) {
                     registerOfflineVideo(
@@ -1150,7 +1173,8 @@ object VideoDownloadManager {
                         avatarUrl = avatarUrl,
                         thumbnailUrl = thumbnailUrl,
                         channelUrl = channelUrl,
-                        durationSec = durationSec
+                        durationSec = durationSec,
+                        adsCut = actuallyCutAds
                     )
                 }
                 finishedCleanly = true
@@ -1168,7 +1192,7 @@ object VideoDownloadManager {
                 } else {
                     val msg = t.message ?: t.javaClass.simpleName
                     NetworkClient.log("Ошибка загрузки: $msg")
-                    CrashBugTracker.recordIssue("Download", "$cleanTitle [${quality.label}]: $msg", "ERROR")
+                    CrashBugTracker.recordIssue("Download", "[${quality.label}]: $msg", "ERROR")
                     updateTask(ActiveDownloadTask(taskId, cleanTitle, quality.label, 0, "Ошибка: $msg", isError = true))
                 }
             } finally {
@@ -1318,7 +1342,7 @@ object VideoDownloadManager {
             } catch (firstErr: Throwable) {
                 checkCancelled(taskId)
                 val low = (firstErr.message ?: "").lowercase(Locale.US)
-                if (!(low.contains("403") || low.contains("reset") || low.contains("internal_error") || low.contains("unexpected end"))) {
+                if (!(low.contains("403") || low.contains("reset") || low.contains("internal_error") || low.contains("unexpected end") || low.contains("range ") || low.contains("неполный файл"))) {
                     throw firstErr
                 }
                 dest.delete()
@@ -1371,8 +1395,18 @@ object VideoDownloadManager {
                     try {
                         call.execute().use { resp ->
                             if (resp.code == 416) {
-                                onProgress(100)
-                                return true
+                                val cr416 = resp.header("Content-Range") ?: ""
+                                val remoteTotal = cr416.substringAfterLast('/', "").trim().toLongOrNull() ?: -1L
+                                val isDone = when {
+                                    remoteTotal > 0L -> downloaded >= remoteTotal
+                                    totalLength > 0L -> downloaded >= totalLength
+                                    else -> false
+                                }
+                                if (isDone) {
+                                    onProgress(100)
+                                    return true
+                                }
+                                return false
                             }
                             if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
                             if (resp.code != 206) return false
@@ -1425,6 +1459,7 @@ object VideoDownloadManager {
                 if (totalLength > 0L && downloaded >= totalLength) break
             }
         }
+        if (totalLength > 0L && dest.length() < totalLength) return false
         return dest.length() > 0L
     }
 
@@ -1635,9 +1670,11 @@ object VideoDownloadManager {
             }
         }
         if (dest.length() == 0L) throw IllegalStateException("Загружен пустой файл")
+        if (totalLength > 0L && dest.length() != totalLength) throw IllegalStateException("Неполный файл (${dest.length()} / $totalLength)")
     }
 
     private fun fetchRangeBytes(taskId: String, url: String, ua: String, start: Long, end: Long): ByteArray {
+        val expectedLen = (end - start + 1L).coerceAtLeast(1L)
         var lastErr: Throwable? = null
         for (attempt in 1..3) {
             checkCancelled(taskId)
@@ -1645,7 +1682,13 @@ object VideoDownloadManager {
             try {
                 call.execute().use { resp ->
                     if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
-                    return resp.body?.bytes() ?: ByteArray(0)
+                    if (resp.code != 206) throw IllegalStateException("Range HTTP ${resp.code}")
+                    val body = resp.body ?: return ByteArray(0)
+                    val cl = body.contentLength()
+                    if (cl > expectedLen + 65_536L) throw IllegalStateException("Range size mismatch ($cl > $expectedLen)")
+                    val bytes = body.bytes()
+                    if (bytes.size.toLong() > expectedLen) throw IllegalStateException("Range overflow (${bytes.size} > $expectedLen)")
+                    return bytes
                 }
             } catch (ce: CancellationException) {
                 throw ce

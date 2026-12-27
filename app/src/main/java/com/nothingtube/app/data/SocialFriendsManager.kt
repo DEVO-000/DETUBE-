@@ -139,6 +139,7 @@ object SocialFriendsManager {
     private const val KEY_FRIENDS_JSON = "friends_list_json"
     private const val KEY_DM_READ_TS = "dm_read_ts_json"
     private const val KEY_LINKED_DEVICE_CODE = "linked_device_code"
+    private const val KEY_HANDOFF_SHARING = "handoff_sharing_enabled"
     private const val CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
 
@@ -186,7 +187,16 @@ object SocialFriendsManager {
     private val _remoteHandoff = MutableStateFlow<DeviceHandoffEntry?>(null)
     val remoteHandoff: StateFlow<DeviceHandoffEntry?> = _remoteHandoff.asStateFlow()
 
+    private val _handoffSharingEnabled = MutableStateFlow(false)
+    val handoffSharingEnabled: StateFlow<Boolean> = _handoffSharingEnabled.asStateFlow()
+
+    fun setHandoffSharingEnabled(enabled: Boolean) {
+        _handoffSharingEnabled.value = enabled
+        prefs?.edit()?.putBoolean(KEY_HANDOFF_SHARING, enabled)?.apply()
+    }
+
     fun pushHandoffState(video: VideoCardItem, positionSec: Float, force: Boolean = false) {
+        if (!force && !_handoffSharingEnabled.value && _linkedDeviceCode.value.length != 6) return
         val myCode = _myFriendCode.value
         if (myCode.length != 6 || video.url.startsWith("file://")) return
         val vid = InnerTubeFallback.extractVideoId(video.url) ?: return
@@ -244,7 +254,8 @@ object SocialFriendsManager {
                     updatedAtMs = o.optLong("updatedAtMs", 0L)
                 )
                 _linkedDeviceCode.value = code
-                prefs?.edit()?.putString(KEY_LINKED_DEVICE_CODE, code)?.apply()
+                _handoffSharingEnabled.value = true
+                prefs?.edit()?.putString(KEY_LINKED_DEVICE_CODE, code)?.putBoolean(KEY_HANDOFF_SHARING, true)?.apply()
                 _remoteHandoff.value = entry
                 Result.success(entry)
             }
@@ -336,7 +347,9 @@ object SocialFriendsManager {
                 sp.edit().putString(KEY_MY_CODE, savedCode).apply()
             }
             _myFriendCode.value = savedCode
-            _linkedDeviceCode.value = sp.getString(KEY_LINKED_DEVICE_CODE, "") ?: ""
+            val savedLinked = sp.getString(KEY_LINKED_DEVICE_CODE, "") ?: ""
+            _linkedDeviceCode.value = savedLinked
+            _handoffSharingEnabled.value = sp.getBoolean(KEY_HANDOFF_SHARING, savedLinked.length == 6)
             _friends.value = decodeFriends(sp.getString(KEY_FRIENDS_JSON, null))
             val rawRead = sp.getString(KEY_DM_READ_TS, null)
             if (!rawRead.isNullOrBlank()) {

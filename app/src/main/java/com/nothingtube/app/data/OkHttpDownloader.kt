@@ -65,12 +65,13 @@ class OkHttpDownloader : Downloader() {
 
         var finalCookie = existingCookie
         if (isYouTubeHost) {
+            val reg = AppSettings.contentRegion.value.ifBlank { "RU" }
             val hasPref = finalCookie?.contains("PREF=", ignoreCase = true) == true
             if (!hasPref) {
                 finalCookie = if (finalCookie.isNullOrBlank()) {
-                    "PREF=hl=ru&gl=RU"
+                    "PREF=hl=ru&gl=$reg"
                 } else {
-                    "$finalCookie; PREF=hl=ru&gl=RU"
+                    "$finalCookie; PREF=hl=ru&gl=$reg"
                 }
             }
         }

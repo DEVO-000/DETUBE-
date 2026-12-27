@@ -221,7 +221,7 @@ object AutoDownloadChannelsManager {
         val appCtx = context.applicationContext
         if (!force && !AppSettings.autoDownloadFavChannels.value) return@withContext 0
         if (!AppSettings.isWifiConnected(appCtx)) return@withContext 0
-        val list = _channels.value.take(6)
+        val list = _channels.value.take(30)
         if (list.isEmpty()) return@withContext 0
         if (syncRunning) return@withContext 0
         syncRunning = true

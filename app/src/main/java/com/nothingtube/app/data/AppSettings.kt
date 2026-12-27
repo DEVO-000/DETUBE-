@@ -1441,6 +1441,21 @@ object AppSettings {
             put(KEY_FEED_LIVE_PREVIEW, _feedLivePreviewEnabled.value)
             put(KEY_AUTO_DL_FAV_CHANNELS, _autoDownloadFavChannels.value)
             put(KEY_TV_MODE_OVERRIDE, _tvModeOverride.value)
+            put(KEY_CUSTOM_TEXT_ENABLED, _customTextColorEnabled.value)
+            put(KEY_CUSTOM_TEXT_ARGB, _customTextArgb.value)
+            put(KEY_FEED_PREVIEW_WIFI_ONLY, _feedPreviewWifiOnly.value)
+            put(KEY_AUTOPLAY_NEXT, _autoplayNextEnabled.value)
+            put(KEY_CAPTIONS_DEFAULT, _captionsDefaultEnabled.value)
+            put(KEY_STATS_NERDS_DEFAULT, _statsForNerdsDefault.value)
+            put(KEY_RESTRICTED_MODE, _restrictedModeEnabled.value)
+            put(KEY_CONTENT_REGION, _contentRegion.value)
+            put(KEY_HIGH_AUDIO_QUALITY, _highAudioQuality.value)
+            put(KEY_A11Y_CONTROLS, _a11yControlsEnabled.value)
+            put(KEY_A11Y_HIDE_SEC, _a11yHideDelaySec.value)
+            put(KEY_BREAK_REMINDER_MIN, _breakReminderMinutes.value)
+            put(KEY_BEDTIME_ENABLED, _bedtimeReminderEnabled.value)
+            put(KEY_BEDTIME_HOUR, _bedtimeHour.value)
+            put(KEY_SHORTS_LIMIT_MIN, _shortsDailyLimitMinutes.value)
         }
         val root = JSONObject().apply {
             put("app", "NothingTube")
@@ -1580,6 +1595,26 @@ object AppSettings {
             if (s.has(KEY_FEED_LIVE_PREVIEW)) { setFeedLivePreviewEnabled(s.optBoolean(KEY_FEED_LIVE_PREVIEW, true)); count++ }
             if (s.has(KEY_AUTO_DL_FAV_CHANNELS)) { setAutoDownloadFavChannels(s.optBoolean(KEY_AUTO_DL_FAV_CHANNELS, true)); count++ }
             if (s.has(KEY_TV_MODE_OVERRIDE)) { setTvModeOverride(s.optString(KEY_TV_MODE_OVERRIDE, "auto")); count++ }
+            if (s.has(KEY_CUSTOM_TEXT_ENABLED)) { setCustomTextColorEnabled(s.optBoolean(KEY_CUSTOM_TEXT_ENABLED, false)); count++ }
+            if (s.has(KEY_CUSTOM_TEXT_ARGB)) {
+                val tc = (s.optLong(KEY_CUSTOM_TEXT_ARGB, 0xFFFFFFFFL) and 0x00FFFFFFL) or 0xFF000000L
+                _customTextArgb.value = tc
+                prefs?.edit()?.putLong(KEY_CUSTOM_TEXT_ARGB, tc)?.apply()
+                count++
+            }
+            if (s.has(KEY_FEED_PREVIEW_WIFI_ONLY)) { setFeedPreviewWifiOnly(s.optBoolean(KEY_FEED_PREVIEW_WIFI_ONLY, false)); count++ }
+            if (s.has(KEY_AUTOPLAY_NEXT)) { setAutoplayNextEnabled(s.optBoolean(KEY_AUTOPLAY_NEXT, true)); count++ }
+            if (s.has(KEY_CAPTIONS_DEFAULT)) { setCaptionsDefaultEnabled(s.optBoolean(KEY_CAPTIONS_DEFAULT, false)); count++ }
+            if (s.has(KEY_STATS_NERDS_DEFAULT)) { setStatsForNerdsDefault(s.optBoolean(KEY_STATS_NERDS_DEFAULT, false)); count++ }
+            if (s.has(KEY_RESTRICTED_MODE)) { setRestrictedModeEnabled(s.optBoolean(KEY_RESTRICTED_MODE, false)); count++ }
+            if (s.has(KEY_CONTENT_REGION)) { setContentRegion(s.optString(KEY_CONTENT_REGION, "RU")); count++ }
+            if (s.has(KEY_HIGH_AUDIO_QUALITY)) { setHighAudioQuality(s.optBoolean(KEY_HIGH_AUDIO_QUALITY, true)); count++ }
+            if (s.has(KEY_A11Y_CONTROLS)) { setA11yControlsEnabled(s.optBoolean(KEY_A11Y_CONTROLS, false)); count++ }
+            if (s.has(KEY_A11Y_HIDE_SEC)) { setA11yHideDelaySec(s.optInt(KEY_A11Y_HIDE_SEC, 0)); count++ }
+            if (s.has(KEY_BREAK_REMINDER_MIN)) { setBreakReminderMinutes(s.optInt(KEY_BREAK_REMINDER_MIN, 0)); count++ }
+            if (s.has(KEY_BEDTIME_ENABLED)) { setBedtimeReminderEnabled(s.optBoolean(KEY_BEDTIME_ENABLED, false)); count++ }
+            if (s.has(KEY_BEDTIME_HOUR)) { setBedtimeHour(s.optInt(KEY_BEDTIME_HOUR, 23)); count++ }
+            if (s.has(KEY_SHORTS_LIMIT_MIN)) { setShortsDailyLimitMinutes(s.optInt(KEY_SHORTS_LIMIT_MIN, 0)); count++ }
 
             if (includeLibrary) {
                 val lib = root.optJSONObject("library")

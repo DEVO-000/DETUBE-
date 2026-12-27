@@ -55,6 +55,7 @@ object InnerTubeFallback {
     private val nativeRuAudioCache = android.util.LruCache<String, RussianAudioTrack>(64)
     private val audioTracksCache = android.util.LruCache<String, List<YouTubeAudioTrackOption>>(64)
     private val videoIdCache = android.util.LruCache<String, String>(256)
+    private val validVideoIdRegex = Regex("^[a-zA-Z0-9_-]{11}$")
     private val videoIdVRegex = Regex("[?&]v=([a-zA-Z0-9_-]{11})")
     private val videoIdPathRegex = Regex("(?:youtu\\.be/|/shorts/|/live/|/embed/)([a-zA-Z0-9_-]{11})")
     private val verifiedMediaHosts = java.util.concurrent.ConcurrentHashMap<String, Long>()
@@ -186,7 +187,7 @@ object InnerTubeFallback {
 
     fun extractVideoId(videoUrl: String): String? {
         val clean = videoUrl.trim()
-        if (clean.length == 11) return clean
+        if (clean.length == 11 && validVideoIdRegex.matches(clean)) return clean
         synchronized(videoIdCache) { videoIdCache.get(clean) }?.let { return it }
         val found = videoIdVRegex.find(clean)?.groupValues?.get(1)
             ?: videoIdPathRegex.find(clean)?.groupValues?.get(1)
@@ -244,7 +245,7 @@ object InnerTubeFallback {
             if (!isHls && !isGv) {
                 b.header("Range", "bytes=0-${targetBytes - 1}")
             }
-            val result = withTimeoutOrNull(2_400L) {
+            val rawResult = withTimeoutOrNull(2_400L) {
                 NetworkClient.executeCancellable(NetworkClient.streamingHttpClient, b.build()).use { resp ->
                     if (resp.code != 200 && resp.code != 206) return@use "Stream HTTP ${resp.code}"
                     if (!isHls) {
@@ -266,9 +267,10 @@ object InnerTubeFallback {
                         }
                         FastStartByteCache.put(url, downloaded)
                     }
-                    null
+                    ""
                 }
             } ?: "Stream Timeout"
+            val result = rawResult.ifEmpty { null }
             if (result == null) {
                 val okAt = System.currentTimeMillis()
                 if (hostKey.isNotBlank()) {
@@ -763,7 +765,7 @@ object InnerTubeFallback {
             put("clientName", profile.name)
             put("clientVersion", profile.version)
             put("hl", "ru")
-            put("gl", "RU")
+            put("gl", AppSettings.contentRegion.value.ifBlank { "RU" })
             if (profile.deviceMake != null) put("deviceMake", profile.deviceMake)
             if (profile.deviceModel != null) put("deviceModel", profile.deviceModel)
             if (profile.osName != null) put("osName", profile.osName)
@@ -779,8 +781,9 @@ object InnerTubeFallback {
         val payload = JSONObject().apply {
             put("videoId", videoId)
             put("context", contextJson)
-            put("contentCheckOk", true)
-            put("racyCheckOk", true)
+            val restricted = AppSettings.restrictedModeEnabled.value
+            put("contentCheckOk", !restricted)
+            put("racyCheckOk", !restricted)
         }
 
         val apiEndpoint = if (!useAuth && !profile.supportsWebAuth) {
@@ -868,7 +871,8 @@ object InnerTubeFallback {
                     val lowName = trackName.lowercase(Locale.US)
                     val isOriginal = lowName.contains("оригинал") || lowName.contains("original")
                     val wantRu = AppSettings.autoYtRuDub.value
-                    var score = bitrate
+                    val highAudio = AppSettings.highAudioQuality.value
+                    var score = if (highAudio) bitrate else (2_000_000L - bitrate).coerceAtLeast(0L)
                     if (mime.contains("mp4") || mime.contains("mp4a")) score += 400_000_000L
                     if (isDefault) score += 500_000_000L
                     if (isOriginal) score += 1_000_000_000L

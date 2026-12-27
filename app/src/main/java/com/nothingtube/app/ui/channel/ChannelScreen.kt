@@ -194,6 +194,13 @@ fun ChannelScreen(
     var errorText by remember(channelUrl, channelName) { mutableStateOf<String?>(null) }
     var reloadNonce by remember(channelUrl, channelName) { mutableStateOf(0) }
     var ruTitles by remember(channelUrl, channelName) { mutableStateOf(emptyMap<String, String>()) }
+    var subSyncNotice by remember(channelUrl, channelName) { mutableStateOf<String?>(null) }
+    LaunchedEffect(subSyncNotice) {
+        if (subSyncNotice != null) {
+            kotlinx.coroutines.delay(3_200L)
+            subSyncNotice = null
+        }
+    }
 
     BackHandler {
         if (searchOpen) {
@@ -631,6 +638,14 @@ fun ChannelScreen(
                         )
                     }
 
+                    if (!subSyncNotice.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = subSyncNotice.orEmpty(),
+                            color = Color(0xFFFFB300),
+                            fontSize = 11.5.sp
+                        )
+                    }
                     Spacer(modifier = Modifier.height(14.dp))
 
                     val subBg by animateColorAsState(
@@ -668,7 +683,12 @@ fun ChannelScreen(
                                         subscribersText = localizeChannelTextRu(details?.subscribersShort.orEmpty())
                                     )
                                     if (YouTubeAuthManager.isLoggedIn()) {
-                                        scope.launch { GoogleSyncApi.sendSubscriptionAction(resolvedUrl, nowSub) }
+                                        scope.launch {
+                                            val synced = GoogleSyncApi.sendSubscriptionAction(resolvedUrl, nowSub)
+                                            if (!synced) {
+                                                subSyncNotice = "Сохранено локально — не удалось синхронизировать с Google"
+                                            }
+                                        }
                                     }
                                 }
                         ) {

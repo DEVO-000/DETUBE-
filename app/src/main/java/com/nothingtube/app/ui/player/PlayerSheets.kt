@@ -570,43 +570,61 @@ internal fun YouTubePlayerSettingsSheet(
                                 }
                             }
                             else -> {
+                                val showQRow by AppSettings.playerShowQuality.collectAsState()
+                                val showSpeedRow by AppSettings.playerShowSpeed.collectAsState()
+                                val showSubsRow by AppSettings.playerShowSubtitles.collectAsState()
+                                val showAiRow by AppSettings.playerShowAi.collectAsState()
+                                val showNightRow by AppSettings.playerShowNightAudio.collectAsState()
+                                val showLockRow by AppSettings.playerShowLock.collectAsState()
                                 if (isYtMode) {
-                                    if (!isLocalFile && qualityOptions.isNotEmpty()) {
+                                    if (!isLocalFile && showQRow && qualityOptions.isNotEmpty()) {
                                         YtMenuRow(Icons.Rounded.Tune, "Качество", null, qualitySummary, true) { onSubPageChange("quality") }
                                     }
-                                    YtMenuRow(Icons.Rounded.Speed, "Скорость воспроизведения", null, rateSummary, true) { onSubPageChange("speed") }
-                                    if (!isLocalFile) {
+                                    if (showSpeedRow) {
+                                        YtMenuRow(Icons.Rounded.Speed, "Скорость воспроизведения", null, rateSummary, true) { onSubPageChange("speed") }
+                                    }
+                                    if (!isLocalFile && showSubsRow) {
                                         YtMenuRow(Icons.Rounded.ClosedCaption, "Субтитры", null, captionsSummary, true) { onSubPageChange("subtitles") }
                                     }
-                                    YtMenuRow(Icons.Rounded.Lock, "Блокировка экрана", null, "", false, onLockScreen)
+                                    if (showLockRow) {
+                                        YtMenuRow(Icons.Rounded.Lock, "Блокировка экрана", null, "", false, onLockScreen)
+                                    }
                                     YtMenuRow(Icons.Rounded.Headphones, "В дороге", "Фоновый звук с выкл. экраном", "", false, onOpenRoadMode)
                                     YtMenuRow(Icons.Rounded.Settings, "Ещё", null, "", true) { onSubPageChange("more") }
                                 } else {
-                                if (!isLocalFile && qualityOptions.isNotEmpty()) {
+                                if (!isLocalFile && showQRow && qualityOptions.isNotEmpty()) {
                                     YtMenuRow(Icons.Rounded.Tune, "Качество", null, qualitySummary, true) { onSubPageChange("quality") }
                                 }
                                 val nightAudioOn = AppSettings.nightAudioEnabled.collectAsState().value
-                                YtMenuRow(
-                                    icon = Icons.Rounded.AutoAwesome,
-                                    title = "Картинка",
-                                    subtitle = if (aiEnhanceMode != "off") "Интенсивность ${(aiEnhanceStrength * 100f).roundToInt()}%" else null,
-                                    value = AppSettings.aiModeLabel(aiEnhanceMode),
-                                    showArrow = true,
-                                    onClick = { onSubPageChange("ai") }
-                                )
-                                YtMenuRow(Icons.Rounded.Speed, "Скорость", null, rateSummary, true) { onSubPageChange("speed") }
+                                if (showAiRow) {
+                                    YtMenuRow(
+                                        icon = Icons.Rounded.AutoAwesome,
+                                        title = "Картинка",
+                                        subtitle = if (aiEnhanceMode != "off") "Интенсивность ${(aiEnhanceStrength * 100f).roundToInt()}%" else null,
+                                        value = AppSettings.aiModeLabel(aiEnhanceMode),
+                                        showArrow = true,
+                                        onClick = { onSubPageChange("ai") }
+                                    )
+                                }
+                                if (showSpeedRow) {
+                                    YtMenuRow(Icons.Rounded.Speed, "Скорость", null, rateSummary, true) { onSubPageChange("speed") }
+                                }
                                 if (!isLocalFile) {
-                                    YtMenuRow(Icons.Rounded.ClosedCaption, "Субтитры", null, captionsSummary, true) { onSubPageChange("subtitles") }
+                                    if (showSubsRow) {
+                                        YtMenuRow(Icons.Rounded.ClosedCaption, "Субтитры", null, captionsSummary, true) { onSubPageChange("subtitles") }
+                                    }
                                     YtMenuRow(Icons.Rounded.Translate, "Звуковая дорожка", null, audioTrackSummary, true, onOpenAudioTracks)
                                 }
-                                YtMenuRow(
-                                    icon = Icons.Rounded.DarkMode,
-                                    title = "Ночной режим звука",
-                                    subtitle = if (nightAudioOn) "Выравнивание речи и пиков" else null,
-                                    value = if (nightAudioOn) "Вкл" else "Выкл",
-                                    showArrow = false,
-                                    onClick = { AppSettings.setNightAudioEnabled(!nightAudioOn) }
-                                )
+                                if (showNightRow) {
+                                    YtMenuRow(
+                                        icon = Icons.Rounded.DarkMode,
+                                        title = "Ночной режим звука",
+                                        subtitle = if (nightAudioOn) "Выравнивание речи и пиков" else null,
+                                        value = if (nightAudioOn) "Вкл" else "Выкл",
+                                        showArrow = false,
+                                        onClick = { AppSettings.setNightAudioEnabled(!nightAudioOn) }
+                                    )
+                                }
                                 val sleepSummary = when {
                                     sleepMinutes == -1 -> "Конец видео"
                                     sleepMinutes > 0 && sleepEndMs > 0L -> {
