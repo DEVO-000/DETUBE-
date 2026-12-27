@@ -358,7 +358,7 @@ internal suspend fun preloadQualityForSeamlessSwap(
                     )
                 }
                 val finalSource = if (sources.size == 1) sources[0] else MergingMediaSource(*sources.toTypedArray())
-                val startPosMs = (getCurrentPosMs() - 1_500L).coerceAtLeast(0L)
+                val startPosMs = (getCurrentPosMs() - 2_500L).coerceAtLeast(0L)
                 if (startPosMs > 500L) {
                     staging.setMediaSource(finalSource, startPosMs)
                 } else {
@@ -368,14 +368,14 @@ internal suspend fun preloadQualityForSeamlessSwap(
             }
         } ?: false
         if (ready) {
-            val extraDeadline = System.currentTimeMillis() + 4_500L
+            val extraDeadline = System.currentTimeMillis() + 3_200L
             while (System.currentTimeMillis() < extraDeadline) {
                 val livePos = getCurrentPosMs().coerceAtLeast(0L)
-                if (staging.bufferedPosition >= livePos + 6_500L) break
-                delay(80L)
+                if (staging.bufferedPosition >= livePos + 4_500L) break
+                delay(60L)
             }
         }
-        ready
+        ready && staging.bufferedPosition >= (getCurrentPosMs() + 1_200L)
     } finally {
         try {
             staging.stop()

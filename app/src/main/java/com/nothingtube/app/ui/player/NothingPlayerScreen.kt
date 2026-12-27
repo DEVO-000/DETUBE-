@@ -1034,6 +1034,7 @@ fun NothingPlayerScreen(
     var awaitingSwapFrame by remember(initialVideo.url) { mutableStateOf(false) }
     var exoRenderedFrameNonce by remember(initialVideo.url) { mutableStateOf(0) }
     var swapFreezeFrame by remember(initialVideo.url) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+    var lastSwapFreezeBmp by remember(initialVideo.url) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
     var qualitySwitchToast by remember(initialVideo.url) { mutableStateOf<String?>(null) }
     var recentBufferingStalls by remember(initialVideo.url) { mutableStateOf(0) }
     var lastAutoSwitchAtMs by remember(initialVideo.url) { mutableStateOf(0L) }
@@ -1357,11 +1358,7 @@ fun NothingPlayerScreen(
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 if (videoSize.height > 0) {
-                    val prevH = exoLiveHeight
                     exoLiveHeight = videoSize.height
-                    if (awaitingSwapFrame && videoSize.height != prevH) {
-                        exoRenderedFrameNonce++
-                    }
                     if (videoSize.width > 0) {
                         val ratio = videoSize.width.toFloat() / videoSize.height.toFloat()
                         if (ratio in 0.45f..2.35f) {
@@ -1447,7 +1444,8 @@ fun NothingPlayerScreen(
 
     LaunchedEffect(initialVideo.url, directLoading, directDetails, useWebFallback, playFromLocal) {
         if (!playFromLocal && directLoading && directDetails == null && !useWebFallback && !videoId.isNullOrBlank()) {
-            delay(2_000L)
+            val fallbackDelayMs = if (com.nothingtube.app.data.NothingDpiProxy.isVpnActive.value) 2_600L else 4_800L
+            delay(fallbackDelayMs)
             if (directDetails == null && !useWebFallback) {
                 NetworkClient.log("Быстрый старт: запуск WebView без ожидания")
                 useWebFallback = true
@@ -1637,11 +1635,11 @@ fun NothingPlayerScreen(
     LaunchedEffect(exoRenderedFrameNonce) {
         if (exoRenderedFrameNonce > 0 && (awaitingSwapFrame || swapFreezeFrame != null || seamlessSwitchInProgress)) {
             var waited = 0L
-            while (exoPlayer.playbackState != Player.STATE_READY && waited < 1_400L) {
-                delay(40L)
-                waited += 40L
+            while (exoPlayer.playbackState != Player.STATE_READY && waited < 2_400L) {
+                delay(35L)
+                waited += 35L
             }
-            delay(95L)
+            delay(65L)
             swapFreezeFrame = null
             awaitingSwapFrame = false
             seamlessSwitchInProgress = false
@@ -1650,7 +1648,7 @@ fun NothingPlayerScreen(
     }
     LaunchedEffect(swapFreezeFrame, awaitingSwapFrame) {
         if (swapFreezeFrame != null || awaitingSwapFrame) {
-            delay(2_800L)
+            delay(4_500L)
             swapFreezeFrame = null
             awaitingSwapFrame = false
             seamlessSwitchInProgress = false
@@ -1680,7 +1678,11 @@ fun NothingPlayerScreen(
             }
         )
         if (pendingDirectQuality == target) {
-            swapFreezeFrame = captureSwapFreezeFrameSync(playerViewRef) ?: captureSwapFreezeFrame(playerViewRef)
+            val captured = captureSwapFreezeFrameSync(playerViewRef) ?: captureSwapFreezeFrame(playerViewRef)
+            if (captured != null) {
+                lastSwapFreezeBmp = captured
+                swapFreezeFrame = captured
+            }
             seamlessSwitchInProgress = true
             awaitingSwapFrame = true
             selectedDirectQuality = target
@@ -1824,7 +1826,11 @@ fun NothingPlayerScreen(
 
         val finalSource = if (sources.size == 1) sources[0] else MergingMediaSource(*sources.toTypedArray())
         if (sameVideo && swapFreezeFrame == null && exoFirstFrame) {
-            swapFreezeFrame = captureSwapFreezeFrameSync(playerViewRef) ?: captureSwapFreezeFrame(playerViewRef)
+            val cap = captureSwapFreezeFrameSync(playerViewRef) ?: captureSwapFreezeFrame(playerViewRef)
+            if (cap != null) {
+                lastSwapFreezeBmp = cap
+                swapFreezeFrame = cap
+            }
         }
         lastPlayedUrl = initialVideo.url
         try {
@@ -2119,6 +2125,9 @@ fun NothingPlayerScreen(
             delay(15_000L)
             if (!isVideoReady && !everRenderedFrame) {
                 loadTimedOut = true
+                if (!com.nothingtube.app.data.NothingDpiProxy.isVpnActive.value && AppSettings.dpiBypassMode.value != "off") {
+                    com.nothingtube.app.data.NothingDpiProxy.reportVideoPlaybackStall()
+                }
             }
         } else {
             loadTimedOut = false
@@ -3487,15 +3496,16 @@ fun NothingPlayerScreen(
                 androidx.compose.animation.AnimatedVisibility(
                     visible = swapFreezeFrame != null,
                     enter = fadeIn(tween(0)),
-                    exit = fadeOut(tween(110)),
+                    exit = fadeOut(tween(150)),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    swapFreezeFrame?.let { bmp ->
+                    val bmpToShow = swapFreezeFrame ?: lastSwapFreezeBmp
+                    if (bmpToShow != null) {
                         androidx.compose.foundation.Image(
-                            bitmap = bmp,
+                            bitmap = bmpToShow,
                             contentDescription = null,
                             contentScale = if (isFullscreen && isZoomFill) ContentScale.Crop else ContentScale.Fit,
-                            modifier = Modifier.fillMaxSize().background(Color.Black)
+                            modifier = Modifier.fillMaxSize()
                         )
                     }
                 }
@@ -3522,11 +3532,13 @@ fun NothingPlayerScreen(
                         val hasSavedStart = effectiveStartSec > 5f && !compactMini && !inPip
                         if (isYtUiMode) {
                             Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.42f)))
-                            CircularProgressIndicator(
-                                color = Color.White,
-                                strokeWidth = 3.dp,
-                                modifier = Modifier.size(38.dp)
-                            )
+                            if (!loadTimedOut) {
+                                CircularProgressIndicator(
+                                    color = Color.White,
+                                    strokeWidth = 3.dp,
+                                    modifier = Modifier.size(38.dp)
+                                )
+                            }
                         } else {
                             Box(
                                 modifier = Modifier
@@ -3534,19 +3546,21 @@ fun NothingPlayerScreen(
                                     .background(Color.Black.copy(alpha = 0.52f))
                                     .nothingDotGrid(spacing = 16.dp, dotRadius = 0.8.dp)
                             )
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                CircularProgressIndicator(
-                                    color = NothingColors.Red,
-                                    strokeWidth = 2.5.dp,
-                                    modifier = Modifier.size(34.dp)
-                                )
-                                Spacer(modifier = Modifier.height(10.dp))
-                                Text(
-                                    text = if (hasSavedStart) "Загрузка с ${YouTubeRepository.formatDuration(effectiveStartSec.toLong())}..." else "Загрузка...",
-                                    color = Color.White,
-                                    fontWeight = FontWeight.Medium,
-                                    fontSize = 12.sp
-                                )
+                            if (!loadTimedOut) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    CircularProgressIndicator(
+                                        color = NothingColors.Red,
+                                        strokeWidth = 2.5.dp,
+                                        modifier = Modifier.size(34.dp)
+                                    )
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    Text(
+                                        text = if (hasSavedStart) "Загрузка с ${YouTubeRepository.formatDuration(effectiveStartSec.toLong())}..." else "Загрузка...",
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Medium,
+                                        fontSize = 12.sp
+                                    )
+                                }
                             }
                         }
                     }
@@ -4757,12 +4771,9 @@ fun NothingPlayerScreen(
                     when {
                         useMasterHls -> {
                             val h = if (id == "auto") 0 else (id.toIntOrNull() ?: 0)
-                            swapFreezeFrame = captureSwapFreezeFrameSync(playerViewRef)
-                            seamlessSwitchInProgress = true
-                            awaitingSwapFrame = true
                             hlsTargetHeight = h
                             isAutoQualityMode = (h == 0)
-                            qualitySwitchToast = if (h == 0) "Режим Авто включён" else "Применяю ${formatHeightLabel(h)}..."
+                            qualitySwitchToast = if (h == 0) "Режим Авто включён" else "Качество: ${formatHeightLabel(h)}"
                         }
                         usingExo -> {
                             if (id == "auto") {

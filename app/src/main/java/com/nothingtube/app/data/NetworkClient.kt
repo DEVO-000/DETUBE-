@@ -141,17 +141,17 @@ object NetworkClient {
         }
         okHttpClient.newBuilder()
             .dispatcher(streamDispatcher)
-            .connectTimeout(5, TimeUnit.SECONDS)
-            .readTimeout(12, TimeUnit.SECONDS)
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(14, TimeUnit.SECONDS)
             .callTimeout(0, TimeUnit.SECONDS)
             .build()
     }
 
     val probeHttpClient: OkHttpClient by lazy {
         okHttpClient.newBuilder()
-            .connectTimeout(3, TimeUnit.SECONDS)
-            .readTimeout(4, TimeUnit.SECONDS)
-            .callTimeout(5, TimeUnit.SECONDS)
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(5, TimeUnit.SECONDS)
+            .callTimeout(6, TimeUnit.SECONDS)
             .build()
     }
 

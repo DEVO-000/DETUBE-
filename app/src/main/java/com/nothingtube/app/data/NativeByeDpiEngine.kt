@@ -790,7 +790,10 @@ object NativeByeDpiEngine {
                             warmUpLivePort()
                             NothingDpiProxy.clearFailedMediaNode()
                             NetworkClient.evictAllConnections(prewarm = false)
-                            YouTubeRepository.resetDirectFailureHint()
+                            YouTubeRepository.clearStreamCache()
+                            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                                com.nothingtube.app.ui.player.ActiveVideoWebHolder.releaseAll()
+                            }
                             val msg = "YouTube ${yt.ms} мс · Видео OK (${nd.ms} мс) · ${ev.preset.title}"
                             NetworkClient.log("Автопилот ($netLabel) 1-SHOT ГОТОВ: $msg")
                             return@withContext AutoPickResult(ev.preset, msg, true)
@@ -818,7 +821,10 @@ object NativeByeDpiEngine {
                 hotSwap(appCtx, bestFallback.preset.id)
                 warmUpLivePort()
                 NetworkClient.evictAllConnections(prewarm = false)
-                YouTubeRepository.resetDirectFailureHint()
+                YouTubeRepository.clearStreamCache()
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    com.nothingtube.app.ui.player.ActiveVideoWebHolder.releaseAll()
+                }
                 val msg = if (bestFallback.node?.ok == true) {
                     "YouTube ${yt.ms} мс · Видео OK · ${bestFallback.preset.title}"
                 } else if (fullyOk) {

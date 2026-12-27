@@ -365,39 +365,17 @@ object NothingDpiProxy {
         _effectiveMode.value = target
 
         var desiredWebViewRule = "off"
-        if (target == "native_byedpi") {
-            val ctx = appContext
-            val desiredPreset = AppSettings.getPresetForNetwork(netType)
-            if (ctx != null) {
-                autoScope.launch {
-                    NativeByeDpiEngine.hotSwap(ctx, desiredPreset)
-                }
-            }
-            val httpPort = ensureServerStarted()
-            if (httpPort > 0) desiredWebViewRule = "http://127.0.0.1:$httpPort"
-
-            if (modeChanged || netTypeChanged || networkChanged) {
-                scheduleBackgroundVerifyAndHeal(netType, reason = when {
-                    netTypeChanged -> "Смена сети на ${networkLabel(netType)}"
-                    modeChanged -> "Старт автопилота (${networkLabel(netType)})"
-                    else -> "Обновление сети (${networkLabel(netType)})"
-                })
-            }
-        } else {
-            verifyJob?.cancel()
-            verifyJob = null
-            consecutiveFailures.set(0)
-            NativeByeDpiEngine.stop()
-            if (serverSocket != null) stopServer()
-            desiredWebViewRule = "off"
-        }
-
-        if (modeChanged || networkChanged || netTypeChanged) {
+        val resetNeeded = modeChanged || networkChanged || netTypeChanged
+        if (resetNeeded) {
             preferDohForTargets = false
             dnsCache.evictAll()
-            NetworkClient.evictAllConnections(prewarm = true)
             YouTubeRepository.clearStreamCache()
             InnerTubeFallback.lastWorkingProfileLabel = null
+            if (modeChanged) {
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    com.nothingtube.app.ui.player.ActiveVideoWebHolder.releaseAll()
+                }
+            }
             if (modeChanged && configuredMode != "off") {
                 NetworkClient.log(
                     if (vpn) "VPN активен -> Автопилот на паузе"
@@ -414,9 +392,52 @@ object NothingDpiProxy {
                 }
             }
         }
-        if (lastAppliedWebViewRule != desiredWebViewRule) {
-            lastAppliedWebViewRule = desiredWebViewRule
-            applyWebViewProxyRule(desiredWebViewRule)
+
+        if (target == "native_byedpi") {
+            val ctx = appContext
+            val desiredPreset = AppSettings.getPresetForNetwork(netType)
+            val httpPort = ensureServerStarted()
+            if (httpPort > 0) desiredWebViewRule = "http://127.0.0.1:$httpPort"
+
+            if (lastAppliedWebViewRule != desiredWebViewRule) {
+                lastAppliedWebViewRule = desiredWebViewRule
+                applyWebViewProxyRule(desiredWebViewRule)
+            }
+
+            if (ctx != null) {
+                val healReason = when {
+                    netTypeChanged -> "Смена сети на ${networkLabel(netType)}"
+                    modeChanged -> "Старт автопилота (${networkLabel(netType)})"
+                    else -> "Обновление сети (${networkLabel(netType)})"
+                }
+                autoScope.launch {
+                    if (modeChanged) delay(280L)
+                    if (_isVpnActive.value || activeMode != "native_byedpi") return@launch
+                    NativeByeDpiEngine.hotSwap(ctx, desiredPreset)
+                    if (resetNeeded) {
+                        dnsCache.evictAll()
+                        NetworkClient.evictAllConnections(prewarm = true)
+                        prewarmDnsAsync()
+                    }
+                    if (resetNeeded) {
+                        scheduleBackgroundVerifyAndHeal(netType, reason = healReason)
+                    }
+                }
+            }
+        } else {
+            verifyJob?.cancel()
+            verifyJob = null
+            consecutiveFailures.set(0)
+            NativeByeDpiEngine.stop()
+            if (serverSocket != null) stopServer()
+            desiredWebViewRule = "off"
+            if (lastAppliedWebViewRule != desiredWebViewRule) {
+                lastAppliedWebViewRule = desiredWebViewRule
+                applyWebViewProxyRule(desiredWebViewRule)
+            }
+            if (resetNeeded) {
+                NetworkClient.evictAllConnections(prewarm = true)
+            }
         }
     }
 
@@ -424,7 +445,7 @@ object NothingDpiProxy {
         val ctx = appContext ?: return
         verifyJob?.cancel()
         verifyJob = autoScope.launch {
-            delay(950L)
+            delay(450L)
             var waitLoops = 0
             while (NativeByeDpiEngine.getRunningPort() <= 0 && waitLoops < 6) {
                 delay(250L)
@@ -466,13 +487,21 @@ object NothingDpiProxy {
         onProxyConnectionFailure(clean, immediate = true)
     }
 
+    fun reportVideoPlaybackStall() {
+        if (activeMode != "native_byedpi" || _isVpnActive.value || loginBypassPaused) return
+        val probeHost = getSmartMediaProbeHost()
+        NetworkClient.log("DPI: видео не загрузилось на $probeHost — подбор рабочей стратегии")
+        onProxyConnectionFailure(probeHost, immediate = true)
+    }
+
     private fun onProxyConnectionFailure(host: String, immediate: Boolean = false) {
         if (activeMode != "native_byedpi" || _isVpnActive.value || loginBypassPaused) return
         val fails = consecutiveFailures.incrementAndGet()
-        if (!immediate && fails < 3) return
+        val threshold = if (host.contains("googlevideo.com", ignoreCase = true)) 2 else 3
+        if (!immediate && fails < threshold) return
         val now = System.currentTimeMillis()
         val prev = lastAutoHealAtMs.get()
-        if (now - prev < 20_000L) return
+        if (now - prev < 12_000L) return
         if (!lastAutoHealAtMs.compareAndSet(prev, now)) return
         consecutiveFailures.set(0)
 
@@ -590,23 +619,25 @@ object NothingDpiProxy {
     }
 
     private fun applyWebViewProxyRule(rule: String) {
-        try {
-            if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) return
-            val controller = ProxyController.getInstance()
-            if (rule == "off" || rule.isBlank()) {
-                controller.clearProxyOverride({ it.run() }, {})
-                return
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            try {
+                if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) return@post
+                val controller = ProxyController.getInstance()
+                if (rule == "off" || rule.isBlank()) {
+                    controller.clearProxyOverride({ it.run() }, {})
+                    return@post
+                }
+                val cfg = ProxyConfig.Builder()
+                    .addProxyRule(rule)
+                    .addBypassRule("127.0.0.1")
+                    .addBypassRule("localhost")
+                    .addBypassRule("<local>")
+                    .addBypassRule("accounts.google.com")
+                    .addBypassRule("myaccount.google.com")
+                    .build()
+                controller.setProxyOverride(cfg, { it.run() }, {})
+            } catch (_: Throwable) {
             }
-            val cfg = ProxyConfig.Builder()
-                .addProxyRule(rule)
-                .addBypassRule("127.0.0.1")
-                .addBypassRule("localhost")
-                .addBypassRule("<local>")
-                .addBypassRule("accounts.google.com")
-                .addBypassRule("myaccount.google.com")
-                .build()
-            controller.setProxyOverride(cfg, { it.run() }, {})
-        } catch (_: Throwable) {
         }
     }
 
@@ -723,7 +754,7 @@ object NothingDpiProxy {
                         if (bytesDown > 0L) {
                             onProxyConnectionSuccess()
                         } else if (bytesUp > 40L) {
-                            onProxyConnectionFailure(host, immediate = false)
+                            onProxyConnectionFailure(host, immediate = isVideoHost && consecutiveFailures.get() >= 1)
                         }
                     }
                 }

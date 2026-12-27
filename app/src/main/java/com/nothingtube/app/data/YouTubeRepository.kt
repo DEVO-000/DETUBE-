@@ -281,6 +281,7 @@ object YouTubeRepository {
     fun getStreamCacheSize(): Int = synchronized(streamCache) { streamCache.size() }
 
     fun shouldStartWebImmediately(): Boolean {
+        if (!NothingDpiProxy.isVpnActive.value) return false
         val ts = lastDirectFailureAt
         return ts > 0L && consecutiveDirectFailures >= 1 && (System.currentTimeMillis() - ts) < 1_500_000L
     }
@@ -711,7 +712,12 @@ object YouTubeRepository {
             }
         }
         ensureInitialized()
-        val raceTimeoutMs = if (forceRefresh) 4_500L else 1_750L
+        val isVpnNow = NothingDpiProxy.isVpnActive.value
+        val raceTimeoutMs = when {
+            forceRefresh -> 5_200L
+            isVpnNow -> 2_400L
+            else -> 4_600L
+        }
         var stage1Err: String? = null
         val innerFailedSignal = kotlinx.coroutines.CompletableDeferred<Unit>()
         val winner = withTimeoutOrNull(raceTimeoutMs) {
@@ -778,8 +784,10 @@ object YouTubeRepository {
             return winner.second
         }
 
-        consecutiveDirectFailures++
-        lastDirectFailureAt = System.currentTimeMillis()
+        if (isVpnNow || InnerTubeFallback.isBotCheckActive()) {
+            consecutiveDirectFailures++
+            lastDirectFailureAt = System.currentTimeMillis()
+        }
         lastStreamSource = "Fallback -> WebView"
         lastStreamLoadMs = System.currentTimeMillis() - startedMs
         val msg = stage1Err ?: "Потоки заблокированы на текущем VPN-сервере"
@@ -799,7 +807,7 @@ object YouTubeRepository {
             val ch = Channel<StreamDetails?>(2)
             val j1 = launch(Dispatchers.IO) {
                 val r = try {
-                    withTimeoutOrNull(6_500L) { InnerTubeFallback.fetchStreamDetailsFast(videoUrl) }
+                    withTimeoutOrNull(6_500L) { InnerTubeFallback.fetchStreamDetailsFast(videoUrl, forDownload = true) }
                 } catch (ce: CancellationException) {
                     throw ce
                 } catch (_: Throwable) {

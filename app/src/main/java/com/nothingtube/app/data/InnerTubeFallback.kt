@@ -208,15 +208,15 @@ object InnerTubeFallback {
         val now = System.currentTimeMillis()
         if (hostKey.isNotBlank()) {
             val verifiedAt = verifiedMediaHosts[hostKey]
-            if (verifiedAt != null && now - verifiedAt < 120_000L) return null
+            if (verifiedAt != null && now - verifiedAt < 300_000L) return null
         }
         val curPreset = NativeByeDpiEngine.activePresetId
-        if (!curPreset.isNullOrBlank() && curPreset == lastDpiPresetVerifiedId && (now - lastDpiPresetVerifiedAtMs) < 45_000L) {
+        if (!curPreset.isNullOrBlank() && curPreset == lastDpiPresetVerifiedId && (now - lastDpiPresetVerifiedAtMs) < 300_000L) {
             return null
         }
         return try {
             val isGv = url.contains("googlevideo.com", ignoreCase = true)
-            val targetBytes = 65_536
+            val targetBytes = 32_768
             val reqUrl = if (!isHls && isGv && !url.contains("range=", ignoreCase = true)) {
                 val sep = if (url.contains("?")) "&" else "?"
                 "${url}${sep}range=0-${targetBytes - 1}"
@@ -231,7 +231,7 @@ object InnerTubeFallback {
             if (!isHls && !isGv) {
                 b.header("Range", "bytes=0-${targetBytes - 1}")
             }
-            val result = withTimeoutOrNull(2_400L) {
+            val result = withTimeoutOrNull(2_800L) {
                 NetworkClient.executeCancellable(NetworkClient.streamingHttpClient, b.build()).use { resp ->
                     if (resp.code != 200 && resp.code != 206) return@use "Stream HTTP ${resp.code}"
                     if (!isHls) {
@@ -574,7 +574,7 @@ object InnerTubeFallback {
         }
     }
 
-    suspend fun fetchStreamDetailsFast(videoUrl: String): StreamDetails = coroutineScope {
+    suspend fun fetchStreamDetailsFast(videoUrl: String, forDownload: Boolean = false): StreamDetails = coroutineScope {
         val videoId = extractVideoId(videoUrl)
             ?: throw IllegalStateException("Не удалось определить ID видео")
 
@@ -599,20 +599,25 @@ object InnerTubeFallback {
         val resultChannel = Channel<Pair<String, StreamDetails>?>(activeProfiles.size)
         val errors = Collections.synchronizedList(ArrayList<String>())
 
+        val profileTimeoutMs = when {
+            forDownload -> 4_800L
+            isVpn -> 2_200L
+            else -> 4_200L
+        }
         val botCheckSignal = kotlinx.coroutines.CompletableDeferred<Unit>()
         val jobs = activeProfiles.mapIndexed { idx, profile ->
             launch(Dispatchers.IO) {
                 var sent = false
                 try {
                     if (idx >= 2) {
-                        delay(if (idx == 2) 140L else 260L)
+                        delay(if (idx == 2) 120L else 240L)
                     }
                     if (!profile.supportsWebAuth && (isBotCheckActive() || botCheckSignal.isCompleted)) {
                         return@launch
                     }
                     val res = coroutineScope {
                         val fetchDef = async {
-                            withTimeoutOrNull(1_500L) {
+                            withTimeoutOrNull(profileTimeoutMs) {
                                 fetchSingleProfile(videoUrl, videoId, profile)
                             }
                         }
@@ -629,7 +634,7 @@ object InnerTubeFallback {
                         } finally {
                             abortJob?.cancel()
                         }
-                    } ?: throw IllegalStateException(if (!profile.supportsWebAuth && botCheckSignal.isCompleted) "Пропуск (бот-проверка)" else "Timeout 1.5s")
+                    } ?: throw IllegalStateException(if (!profile.supportsWebAuth && botCheckSignal.isCompleted) "Пропуск (бот-проверка)" else "Timeout ${profileTimeoutMs}ms")
                     sent = true
                     resultChannel.trySend(profile.label to res)
                 } catch (ce: CancellationException) {
