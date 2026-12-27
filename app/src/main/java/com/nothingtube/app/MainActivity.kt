@@ -181,6 +181,18 @@ class MainActivity : ComponentActivity() {
     fun suppressPipTemporarily(durationMs: Long = 3_500L) {
         suppressPipUntilMs = SystemClock.elapsedRealtime() + durationMs
         isEnteringPipFlow.value = false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !isInPictureInPictureMode) {
+            lastPipParamsKey = ""
+            try {
+                setPictureInPictureParams(buildPipParams(isPipPlayingNow, isPipMutedNow, pipCanGoNext, false))
+            } catch (_: Throwable) {
+            }
+            window?.decorView?.postDelayed({
+                if (!isDestroyed && !isInPictureInPictureMode && SystemClock.elapsedRealtime() >= suppressPipUntilMs) {
+                    syncPipState(isVideoPlayingForPip, isPipPlayingNow, pipSourceRect, isPipMutedNow, pipCanGoNext, pipTitle, pipSubtitle)
+                }
+            }, durationMs + 150L)
+        }
     }
 
     override fun startActivity(intent: Intent, options: Bundle?) {
@@ -332,7 +344,8 @@ class MainActivity : ComponentActivity() {
             pipSourceRect = sourceRect
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val effectiveAuto = canAutoEnter && isPlaying && AppSettings.pipEnabled.value
+            val pipSuppressed = SystemClock.elapsedRealtime() < suppressPipUntilMs
+            val effectiveAuto = !pipSuppressed && canAutoEnter && isPlaying && AppSettings.pipEnabled.value
             val qRect = if (!isInPictureInPictureMode && pipSourceRect != null) {
                 val r = pipSourceRect!!
                 "${r.left / 8},${r.top / 8},${r.right / 8},${r.bottom / 8}"
@@ -642,7 +655,11 @@ class MainActivity : ComponentActivity() {
             }
             if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
                 com.nothingtube.app.ui.components.FeedPreviewPlayerManager.stop()
-                ActiveVideoWebHolder.releaseAll()
+                if (shouldKeepAudioOnStop() && (isVideoPlayingForPip || isPipPlayingNow)) {
+                    ActiveVideoWebHolder.releaseIfParked()
+                } else {
+                    ActiveVideoWebHolder.releaseAll()
+                }
             }
         }
     }
@@ -650,6 +667,17 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         com.nothingtube.app.ui.components.FeedPreviewPlayerManager.release()
         ActiveVideoWebHolder.releaseAll()
+        isVideoPlayingForPip = false
+        isPipPlayingNow = false
+        isPlayerFullscreenNow = false
+        pipSourceRect = null
+        onPipTogglePlayCallback = null
+        onPipSetPlayStateCallback = null
+        onPipSeekByCallback = null
+        onPipToggleMuteCallback = null
+        onPipNextCallback = null
+        onPipDismissedCallback = null
+        onTvPlayerKeyEvent = null
         try {
             unregisterReceiver(pipActionReceiver)
         } catch (_: Throwable) {
@@ -664,57 +692,21 @@ private fun NothingTubeApp() {
     val scope = rememberCoroutineScope()
     val appVersion = remember {
         try {
-            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "2.1.1"
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: BuildConfig.VERSION_NAME
         } catch (_: Throwable) {
-            "2.1.1"
+            BuildConfig.VERSION_NAME
         }
     }
-    val appVersionKey = remember {
-        try {
-            val pi = context.packageManager.getPackageInfo(context.packageName, 0)
-            val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) pi.longVersionCode else @Suppress("DEPRECATION") pi.versionCode.toLong()
-            "${pi.versionName}_$code"
-        } catch (_: Throwable) {
-            "2.1.1_111"
-        }
-    }
-    val autoSkipAds by AppSettings.autoSkipAds.collectAsState()
-    val subtitleSizeSp by AppSettings.subtitleSizeSp.collectAsState()
-    val subtitleAlign by AppSettings.subtitleAlign.collectAsState()
-    val themeMode by AppSettings.themeMode.collectAsState()
     val miniPlayerEnabled by AppSettings.miniPlayerEnabled.collectAsState()
-    val pipEnabled by AppSettings.pipEnabled.collectAsState()
-    val swipeGesturesEnabled by AppSettings.swipeGesturesEnabled.collectAsState()
-    val brightnessOnLeft by AppSettings.brightnessOnLeft.collectAsState()
-    val brightnessZonePercent by AppSettings.brightnessZonePercent.collectAsState()
-    val volumeZonePercent by AppSettings.volumeZonePercent.collectAsState()
-    val gestureHudScale by AppSettings.gestureHudScale.collectAsState()
-    val aiEnhanceMode by AppSettings.aiEnhanceMode.collectAsState()
-    val wifiQualityHeight by AppSettings.wifiQualityHeight.collectAsState()
-    val mobileQualityHeight by AppSettings.mobileQualityHeight.collectAsState()
-    val sbEnabled by AppSettings.sbEnabled.collectAsState()
-    val sbCategories by AppSettings.sbCategories.collectAsState()
     val showQuickNotifs by AppSettings.showQuickNotifs.collectAsState()
-    val showQuickQuality by AppSettings.showQuickQuality.collectAsState()
     val showCategoriesRow by AppSettings.showCategoriesRow.collectAsState()
-    val categoriesAboveQuickBar by AppSettings.categoriesAboveQuickBar.collectAsState()
     val navTabOrder by AppSettings.navTabOrder.collectAsState()
     val hiddenNavTabs by AppSettings.hiddenNavTabs.collectAsState()
     val navBarPosition by AppSettings.navBarPosition.collectAsState()
     val navBarStyle by AppSettings.navBarStyle.collectAsState()
     val miniPlayerCorner by AppSettings.miniPlayerCorner.collectAsState()
-    val dpiBypassMode by AppSettings.dpiBypassMode.collectAsState()
-    val dpiAutoVpn by AppSettings.dpiAutoVpn.collectAsState()
-    val vpnActive by NothingDpiProxy.isVpnActive.collectAsState()
     val startupAnimationEnabled by AppSettings.startupAnimationEnabled.collectAsState()
     val tabTransitionsEnabled by AppSettings.tabTransitionsEnabled.collectAsState()
-    val hapticProfile by AppSettings.hapticProfile.collectAsState()
-    val antiClickbaitEnabled by AppSettings.antiClickbaitEnabled.collectAsState()
-    val antiClickbaitTitles by AppSettings.antiClickbaitTitles.collectAsState()
-    val antiClickbaitThumbs by AppSettings.antiClickbaitThumbs.collectAsState()
-    val antiClickbaitApi by AppSettings.antiClickbaitDeArrowApi.collectAsState()
-    val nightAudioEnabled by AppSettings.nightAudioEnabled.collectAsState()
-    val showWhatsNewDialog = false
     val topGlowEnabled by AppSettings.topGlowEnabled.collectAsState()
     val uiPreset by com.nothingtube.app.data.UiStyleManager.uiPreset.collectAsState()
     val customFeedStyle by com.nothingtube.app.data.UiStyleManager.customFeedStyle.collectAsState()
@@ -767,30 +759,8 @@ private fun NothingTubeApp() {
     val shortsLimitMin by AppSettings.shortsDailyLimitMinutes.collectAsState()
     var wellnessAlertTitle by remember { mutableStateOf<String?>(null) }
     var wellnessAlertBody by remember { mutableStateOf<String?>(null) }
+    val activityLifecycle = remember(context) { (context as? androidx.lifecycle.LifecycleOwner)?.lifecycle }
     var activePreviewUrl by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(breakReminderMin) {
-        if (breakReminderMin <= 0) return@LaunchedEffect
-        while (true) {
-            delay(breakReminderMin * 60_000L)
-            wellnessAlertTitle = "Пора сделать перерыв"
-            wellnessAlertBody = "Вы смотрите видео уже $breakReminderMin мин. Отдохните пару минут."
-        }
-    }
-    LaunchedEffect(bedtimeEnabled, bedtimeHour) {
-        if (!bedtimeEnabled) return@LaunchedEffect
-        var shownToday = -1
-        while (true) {
-            val cal = java.util.Calendar.getInstance()
-            val h = cal.get(java.util.Calendar.HOUR_OF_DAY)
-            val day = cal.get(java.util.Calendar.DAY_OF_YEAR)
-            if (h == bedtimeHour && shownToday != day) {
-                shownToday = day
-                wellnessAlertTitle = "Пора спать"
-                wellnessAlertBody = "Уже $bedtimeHour:00 — напоминание о времени сна из Тайм-менеджмента."
-            }
-            delay(60_000L)
-        }
-    }
     val antiSpoilerEnabled by com.nothingtube.app.data.ContentFilterManager.enabled.collectAsState()
     val antiSpoilerWords by com.nothingtube.app.data.ContentFilterManager.blockedWords.collectAsState()
     val antiSpoilerChannels by com.nothingtube.app.data.ContentFilterManager.blockedChannels.collectAsState()
@@ -828,15 +798,7 @@ private fun NothingTubeApp() {
     val progressMap = remember(watchHistory) { WatchHistoryManager.buildProgressMap(watchHistory) }
     val videoReactions by WatchHistoryManager.videoReactions.collectAsState()
     val likedVideosCount = remember(videoReactions) { videoReactions.values.count { it == 1 } }
-    val tabs = remember {
-        listOf(
-            NothingNavTab("feed", "ЛЕНТА", Icons.Rounded.Home),
-            NothingNavTab("shorts", "SHORTS", Icons.Rounded.PlayArrow),
-            NothingNavTab("downloads", "ФАЙЛЫ", Icons.Rounded.Download),
-            NothingNavTab("profile", "ПРОФИЛЬ", Icons.Rounded.Person),
-            NothingNavTab("system", "СИСТЕМА", Icons.Rounded.Tune)
-        )
-    }
+
     val categories = remember { listOf("РЕКОМЕНДАЦИИ", "ТЕХНО", "МУЗЫКА", "ИГРЫ", "ДИЗАЙН") }
 
     var selectedTab by remember { mutableStateOf(AppSessionCache.selectedTab) }
@@ -867,7 +829,10 @@ private fun NothingTubeApp() {
                 break
             }
             delay(5_000L)
-            sp.edit().putString("day", todayKey).putInt("sec", usedSec + 5).apply()
+            val resumedNow = activityLifecycle == null || activityLifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+            if (resumedNow) {
+                sp.edit().putString("day", todayKey).putInt("sec", usedSec + 5).apply()
+            }
         }
     }
     val restoredSession = remember(isTvDeviceOnLaunch) {
@@ -875,6 +840,50 @@ private fun NothingTubeApp() {
         if (isTvDeviceOnLaunch) null else raw
     }
     var activeVideo by remember { mutableStateOf<VideoCardItem?>(restoredSession?.video) }
+    val curWatchingForBreak by androidx.compose.runtime.rememberUpdatedState(
+        activeVideo != null || selectedTab == "shorts" || activeShortsItems.isNotEmpty()
+    )
+    LaunchedEffect(breakReminderMin) {
+        if (breakReminderMin <= 0) return@LaunchedEffect
+        val targetSec = breakReminderMin * 60
+        var activeWatchSec = 0
+        while (true) {
+            delay(5_000L)
+            val resumedNow = activityLifecycle == null || activityLifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+            if (resumedNow && curWatchingForBreak) {
+                activeWatchSec += 5
+                if (activeWatchSec >= targetSec) {
+                    activeWatchSec = 0
+                    wellnessAlertTitle = "Пора сделать перерыв"
+                    wellnessAlertBody = "Вы смотрите видео уже $breakReminderMin мин. Отдохните пару минут."
+                }
+            }
+        }
+    }
+    LaunchedEffect(bedtimeEnabled, bedtimeHour) {
+        if (!bedtimeEnabled) return@LaunchedEffect
+        val sp = context.getSharedPreferences("nothingtube_wellness_v1", android.content.Context.MODE_PRIVATE)
+        while (true) {
+            val resumedNow = activityLifecycle == null || activityLifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+            if (resumedNow) {
+                val cal = java.util.Calendar.getInstance()
+                val h = cal.get(java.util.Calendar.HOUR_OF_DAY)
+                val todayKey = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US).format(cal.time)
+                val inBedtimeWindow = if (bedtimeHour >= 18) {
+                    h >= bedtimeHour || h < 4
+                } else {
+                    h in bedtimeHour..(bedtimeHour + 3).coerceAtMost(23)
+                }
+                val lastShownDay = sp.getString("bedtime_shown_day", "")
+                if (inBedtimeWindow && lastShownDay != todayKey) {
+                    sp.edit().putString("bedtime_shown_day", todayKey).apply()
+                    wellnessAlertTitle = "Пора спать"
+                    wellnessAlertBody = "Уже ${String.format(java.util.Locale.US, "%02d:00", bedtimeHour)} — напоминание о времени сна из Тайм-менеджмента."
+                }
+            }
+            delay(60_000L)
+        }
+    }
     var isPlayerMinimized by remember { mutableStateOf(restoredSession?.minimized ?: false) }
     var activeVideoStartSec by remember { mutableStateOf(restoredSession?.positionSec ?: 0f) }
     var prevActiveUrl by remember { mutableStateOf(restoredSession?.video?.url) }
@@ -990,9 +999,6 @@ private fun NothingTubeApp() {
     val downloadWifiOnly by AppSettings.downloadWifiOnly.collectAsState()
     var downloadsFilter by remember { mutableStateOf("all") }
     var galleryToast by remember { mutableStateOf<String?>(null) }
-    var diagResults by remember { mutableStateOf<List<String>>(emptyList()) }
-    var diagRunning by remember { mutableStateOf(false) }
-    var logLines by remember { mutableStateOf<List<String>>(emptyList()) }
 
     val feedListState = rememberLazyListState(
         initialFirstVisibleItemIndex = AppSessionCache.feedScrollIndex,
@@ -1048,7 +1054,7 @@ private fun NothingTubeApp() {
         feedItems.size,
         extraFeedItems.size
     ) {
-        if (selectedTab != "feed" || isSearchOpen || activeVideo != null || !feedLivePreviewEnabled || (feedPreviewWifiOnly && !AppSettings.isWifiConnected(context)) || liteModeEnabled || turboScrollEnabled || feedListState.isScrollInProgress) {
+        if (selectedTab != "feed" || isSearchOpen || activeVideo != null || activeShortsItems.isNotEmpty() || !feedLivePreviewEnabled || (feedPreviewWifiOnly && !AppSettings.isWifiConnected(context)) || liteModeEnabled || turboScrollEnabled || feedListState.isScrollInProgress) {
             activePreviewUrl = null
             com.nothingtube.app.ui.components.FeedPreviewPlayerManager.stop()
             return@LaunchedEffect
@@ -1180,7 +1186,6 @@ private fun NothingTubeApp() {
                 AppSessionCache.feedContinuation = feedContinuation
                 AppSessionCache.feedQuery = feedQuery
             }
-            logLines = NetworkClient.getLogs()
         }
     }
 
@@ -1221,7 +1226,6 @@ private fun NothingTubeApp() {
                 feedContinuation = null
             } finally {
                 feedLoadingMore = false
-                logLines = NetworkClient.getLogs()
             }
         } else if (next != null) {
             feedLoadingMore = true
@@ -1243,7 +1247,6 @@ private fun NothingTubeApp() {
                 feedNextPage = null
             } finally {
                 feedLoadingMore = false
-                logLines = NetworkClient.getLogs()
             }
         } else if (selectedCategory != "ИСТОРИЯ" && consecutiveEmptyFeedSteps < 3 && (feedItems.isNotEmpty() || extraFeedItems.isNotEmpty())) {
             extraFeedLoading = true
@@ -1319,7 +1322,6 @@ private fun NothingTubeApp() {
             } finally {
                 if (reqId == searchRequestSeq) {
                     searchLoading = false
-                    logLines = NetworkClient.getLogs()
                 }
             }
         }
@@ -1348,7 +1350,6 @@ private fun NothingTubeApp() {
                 searchNextPage = null
             } finally {
                 searchLoadingMore = false
-                logLines = NetworkClient.getLogs()
             }
         }
     }
@@ -1451,9 +1452,7 @@ private fun NothingTubeApp() {
     }
 
     LaunchedEffect(selectedTab, globalShortsSeed) {
-        if (selectedTab == "system") {
-            logLines = NetworkClient.getLogs()
-        } else if (selectedTab == "downloads") {
+        if (selectedTab == "downloads") {
             VideoDownloadManager.refreshSavedFiles(context)
         } else if (selectedTab == "shorts" && globalShortsItems.isEmpty()) {
             if (globalShortsLoading) return@LaunchedEffect
@@ -1521,53 +1520,7 @@ private fun NothingTubeApp() {
 
     // Плеер теперь рендерится в единой точке главного Box ниже — без пересоздания SurfaceView при сворачивании
 
-    if (activeShortsItems.isNotEmpty()) {
-        ShortsPlayerScreen(
-            items = activeShortsItems,
-            initialIndex = activeShortsIndex,
-            showBackButton = true,
-            hasBottomNavBar = false,
-            onBack = {
-                activeShortsSessionNonce++
-                activeShortsItems = emptyList()
-            },
-            onNeedMore = {
-                if (!activeShortsLoadingMore) {
-                    val reqSession = activeShortsSessionNonce
-                    scope.launch {
-                        activeShortsLoadingMore = true
-                        try {
-                            val seen = activeShortsItems.map { WatchHistoryManager.canonicalKey(it.url) }.toHashSet()
-                            val (more, _) = GoogleSyncApi.fetchInfiniteShorts(
-                                seenKeys = seen,
-                                step = activeShortsStep,
-                                googleContinuation = null
-                            )
-                            if (reqSession == activeShortsSessionNonce && activeShortsItems.isNotEmpty() && more.isNotEmpty()) {
-                                activeShortsItems = activeShortsItems + more
-                            }
-                            activeShortsStep++
-                        } catch (ce: CancellationException) {
-                            throw ce
-                        } catch (_: Throwable) {
-                            activeShortsStep++
-                        } finally {
-                            activeShortsLoadingMore = false
-                        }
-                    }
-                }
-            },
-            onOpenChannel = { chUrl, chName, chAvatar, srcVideoUrl ->
-                activeShortsSessionNonce++
-                activeShortsItems = emptyList()
-                activeChannelUrl = chUrl
-                activeChannelName = chName
-                activeChannelAvatar = chAvatar
-                activeChannelSourceVideo = srcVideoUrl
-            }
-        )
-        return
-    }
+    // Экран открытых по ссылке Shorts рендерится внутри главного Box, чтобы не сбрасывать глобальные баннеры и диалоги
 
     val adaptive = com.nothingtube.app.ui.theme.rememberAdaptiveLayout()
     val showSideRail = adaptive.useSideNavRail && !isSearchOpen && selectedTab != "shorts"
@@ -1840,6 +1793,54 @@ private fun NothingTubeApp() {
             }
         }
 
+        if (activeShortsItems.isNotEmpty()) {
+            Box(modifier = Modifier.fillMaxSize().background(Color.Black).zIndex(105f)) {
+                ShortsPlayerScreen(
+                    items = activeShortsItems,
+                    initialIndex = activeShortsIndex,
+                    showBackButton = true,
+                    hasBottomNavBar = false,
+                    onBack = {
+                        activeShortsSessionNonce++
+                        activeShortsItems = emptyList()
+                    },
+                    onNeedMore = {
+                        if (!activeShortsLoadingMore) {
+                            val reqSession = activeShortsSessionNonce
+                            scope.launch {
+                                activeShortsLoadingMore = true
+                                try {
+                                    val seen = activeShortsItems.map { WatchHistoryManager.canonicalKey(it.url) }.toHashSet()
+                                    val (more, _) = GoogleSyncApi.fetchInfiniteShorts(
+                                        seenKeys = seen,
+                                        step = activeShortsStep,
+                                        googleContinuation = null
+                                    )
+                                    if (reqSession == activeShortsSessionNonce && activeShortsItems.isNotEmpty() && more.isNotEmpty()) {
+                                        activeShortsItems = activeShortsItems + more
+                                    }
+                                    activeShortsStep++
+                                } catch (ce: CancellationException) {
+                                    throw ce
+                                } catch (_: Throwable) {
+                                    activeShortsStep++
+                                } finally {
+                                    activeShortsLoadingMore = false
+                                }
+                            }
+                        }
+                    },
+                    onOpenChannel = { chUrl, chName, chAvatar, srcVideoUrl ->
+                        activeShortsSessionNonce++
+                        activeShortsItems = emptyList()
+                        activeChannelUrl = chUrl
+                        activeChannelName = chName
+                        activeChannelAvatar = chAvatar
+                        activeChannelSourceVideo = srcVideoUrl
+                    }
+                )
+            }
+        }
         if (showGestureZonesDialog) {
             GestureZoneSettingsDialog(onDismiss = { showGestureZonesDialog = false })
         }
@@ -1942,7 +1943,7 @@ private fun NothingTubeApp() {
                 onDismiss = { pendingLinkChoice = null }
             )
         }
-        if (false && showWhatsNewDialog) { AppSessionCache.markWhatsNewSeen(context, appVersionKey) }
+
         if (showDevModeDialog) {
             com.nothingtube.app.ui.components.DevConsoleDialog(
                 appVersion = appVersion,
@@ -2497,10 +2498,10 @@ private fun NothingTubeApp() {
                                     com.nothingtube.app.ui.components.SantaHatBadge(
                                         modifier = Modifier
                                             .align(Alignment.TopStart)
-                                            .padding(start = 31.dp)
+                                            .padding(start = 27.dp)
                                             .graphicsLayer {
-                                                translationX = 1.dp.toPx()
-                                                translationY = (-2.5f).dp.toPx()
+                                                translationX = (-1.5f).dp.toPx()
+                                                translationY = (-5.5f).dp.toPx()
                                             }
                                     )
                                 }
@@ -2643,7 +2644,7 @@ private fun NothingTubeApp() {
                     }
                 }
                 }
-                if (navBarPosition == "top" && !isSearchOpen) {
+                if (navBarPosition == "top" && !isSearchOpen && !showSideRail) {
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
@@ -2695,116 +2696,7 @@ private fun NothingTubeApp() {
                 when (currentTab) {
                     "feed" -> {
                         Column(modifier = Modifier.fillMaxSize()) {
-                        val renderFeedQuickBar: @Composable () -> Unit = {
-                            if (false) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(start = 16.dp, end = 16.dp, bottom = 10.dp)
-                                        .staggeredEntrance(startupAnimationEnabled, 1, 30f, 500, 0, startWhen = splashContentRevealed)
-                                ) {
-                                    val glassQuickBg = if (NothingColors.isLightTheme) NothingColors.Surface else Color(0xCC14141B)
-                                    val glassQuickRim = androidx.compose.ui.graphics.Brush.verticalGradient(
-                                        listOf(
-                                            if (NothingColors.isLightTheme) NothingColors.Border else Color(0x32FFFFFF),
-                                            NothingColors.Border
-                                        )
-                                    )
-                                    if (showQuickNotifs) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier
-                                                .clip(CircleShape)
-                                                .background(glassQuickBg)
-                                                .border(1.dp, glassQuickRim, CircleShape)
-                                                .clickable {
-                                                    NothingHaptics.tick()
-                                                    showNotificationsScreen = true
-                                                    if (notificationsList.isEmpty()) notifRefreshNonce++
-                                                }
-                                                .padding(horizontal = 12.dp, vertical = 7.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.NotificationsNone,
-                                                contentDescription = "Уведомления",
-                                                tint = NothingColors.White,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text(
-                                                text = "Уведомления",
-                                                color = NothingColors.White,
-                                                fontWeight = FontWeight.Medium,
-                                                fontSize = 11.5.sp,
-                                                maxLines = 1,
-                                                softWrap = false
-                                            )
-                                            if (unreadNotifCount > 0) {
-                                                Spacer(modifier = Modifier.width(6.dp))
-                                                Box(
-                                                    contentAlignment = Alignment.Center,
-                                                    modifier = Modifier
-                                                        .clip(CircleShape)
-                                                        .background(NothingColors.Red)
-                                                        .padding(horizontal = 6.dp, vertical = 1.dp)
-                                                ) {
-                                                    Text(
-                                                        text = if (unreadNotifCount > 9) "9+" else unreadNotifCount.toString(),
-                                                        color = Color.White,
-                                                        fontWeight = FontWeight.Bold,
-                                                        fontSize = 9.5.sp
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    } else {
-                                        Spacer(modifier = Modifier.width(1.dp))
-                                    }
-                                    if (showQuickQuality) {
-                                        val aiOn = aiEnhanceMode != "off"
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier
-                                                .clip(CircleShape)
-                                                .background(if (aiOn) NothingColors.Red.copy(alpha = if (NothingColors.isLightTheme) 0.14f else 0.22f) else glassQuickBg)
-                                                .border(
-                                                    1.dp,
-                                                    if (aiOn) androidx.compose.ui.graphics.Brush.verticalGradient(listOf(NothingColors.Red.copy(alpha = 0.85f), NothingColors.Red.copy(alpha = 0.35f))) else glassQuickRim,
-                                                    CircleShape
-                                                )
-                                                .clickable {
-                                                    NothingHaptics.tick()
-                                                    val order = listOf("off", "auto", "sharp", "vivid")
-                                                    val next = order[(order.indexOf(aiEnhanceMode) + 1) % order.size]
-                                                    AppSettings.setAiEnhanceMode(next)
-                                                }
-                                                .padding(horizontal = 12.dp, vertical = 7.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.AutoAwesome,
-                                                contentDescription = "Качество",
-                                                tint = if (aiOn) NothingColors.Red else NothingColors.White,
-                                                modifier = Modifier.size(14.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(5.dp))
-                                            Text(
-                                                text = if (!aiOn) "Авто качество" else AppSettings.aiModeLabel(aiEnhanceMode),
-                                                color = NothingColors.White,
-                                                fontWeight = FontWeight.SemiBold,
-                                                fontSize = 11.sp,
-                                                maxLines = 1,
-                                                softWrap = false
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        if (!categoriesAboveQuickBar) {
-                            renderFeedQuickBar()
-                        }
+
                         if (showCategoriesRow) {
                             LazyRow(
                                 contentPadding = PaddingValues(horizontal = 16.dp),
@@ -2865,9 +2757,7 @@ private fun NothingTubeApp() {
                                 }
                             }
                         }
-                        if (categoriesAboveQuickBar) {
-                            renderFeedQuickBar()
-                        }
+
 
                         val localHistoryKeys = remember(selectedCategory, watchHistory) {
                             if (selectedCategory == "ИСТОРИЯ") {
@@ -3171,7 +3061,7 @@ private fun NothingTubeApp() {
                                                     text = when {
                                                         waitingForWifiDl -> "Пауза: ожидание Wi-Fi (в очереди: $queuedDownloadsCount)"
                                                         queuedDownloadsCount > 0 -> "В очереди: $queuedDownloadsCount рол."
-                                                        else -> "Очередь плейлистов ждёт Wi-Fi, если включено"
+                                                        else -> "Очередь плейлистов ждёт Wi-Fi"
                                                     },
                                                     color = if (waitingForWifiDl) Color(0xFFFFB300) else NothingColors.TextSecondary,
                                                     fontSize = 11.sp
@@ -3451,8 +3341,10 @@ private fun NothingTubeApp() {
                                     } else {
                                         ModulePlaceholder(
                                             code = "ФАЙЛЫ",
-                                            title = if (savedFiles.isEmpty()) "ПОКА ПУСТО" else "НЕТ ФАЙЛОВ В ФИЛЬТРЕ",
-                                            desc = if (savedFiles.isEmpty()) "Открой любое видео и нажми СКАЧАТЬ — ролик сохранится в MP4 (с русской озвучкой и без спонсоров) для просмотра офлайн." else "Переключи фильтр на «ВСЕ», чтобы увидеть остальные загрузки."
+                                            title = if (savedFiles.isEmpty()) "Пока пусто" else "Нет файлов в фильтре",
+                                            desc = if (savedFiles.isEmpty()) "Открой любое видео и нажми «Скачать» — ролик сохранится в MP4 для просмотра офлайн." else "Переключи фильтр на «Все», чтобы увидеть остальные загрузки.",
+                                            actionLabel = if (savedFiles.isEmpty()) "Открыть ленту" else "Показать все",
+                                            onAction = { if (savedFiles.isEmpty()) selectedTab = "feed" else downloadsFilter = "all" }
                                         )
                                     }
                                 }
@@ -3661,7 +3553,6 @@ private fun NothingTubeApp() {
                                     YouTubeAuthManager.logout()
                                     isLoggedIn = false
                                     feedRefreshNonce++
-                                    logLines = NetworkClient.getLogs()
                                 },
                                 onClearHistory = { WatchHistoryManager.clearHistory() },
                                 onOpenDownloads = { selectedTab = "downloads" },
@@ -3749,7 +3640,6 @@ private fun NothingTubeApp() {
                                 YouTubeAuthManager.logout()
                                 isLoggedIn = false
                                 feedRefreshNonce++
-                                logLines = NetworkClient.getLogs()
                             },
                             onAddAccount = {
                                 isAddingExtraAccount = true
@@ -3787,805 +3677,11 @@ private fun NothingTubeApp() {
                                 }
                             }
                         )
-                        if (false) LazyColumn(
-                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 104.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp),
-                            modifier = Modifier.fillMaxSize()
-                        ) {
-                            item {
-                                Surface(
-                                    shape = RoundedCornerShape(22.dp),
-                                    color = NothingColors.Surface,
-                                    border = BorderStroke(1.dp, NothingColors.Border),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(modifier = Modifier.padding(18.dp)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(8.dp)
-                                                    .clip(CircleShape)
-                                                    .background(Color(0xFF30D158))
-                                            )
-                                            Spacer(modifier = Modifier.width(8.dp))
-                                            Text(
-                                                text = "SPONSORBLOCK // РЕКЛАМА",
-                                                color = NothingColors.TextSecondary,
-                                                fontFamily = FontFamily.Monospace,
-                                                fontSize = 11.sp,
-                                                letterSpacing = 1.5.sp
-                                            )
-                                        }
-                                        Spacer(modifier = Modifier.height(10.dp))
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                                                Text(
-                                                    text = "АВТОПРОПУСК РЕКЛАМЫ",
-                                                    color = NothingColors.White,
-                                                    fontFamily = FontFamily.Monospace,
-                                                    fontWeight = FontWeight.Bold,
-                                                    fontSize = 14.sp,
-                                                    letterSpacing = 1.2.sp
-                                                )
-                                                Spacer(modifier = Modifier.height(4.dp))
-                                                Text(
-                                                    text = "Автоматически пропускает зелёные спонсорские блоки (SponsorBlock) и встроенную рекламу. При выключении метки останутся на шкале.",
-                                                    color = NothingColors.TextSecondary,
-                                                    fontSize = 12.sp,
-                                                    lineHeight = 17.sp
-                                                )
-                                            }
-                                            Switch(
-                                                checked = autoSkipAds,
-                                                onCheckedChange = {
-                                                    AppSettings.setAutoSkipAds(it)
-                                                    logLines = NetworkClient.getLogs()
-                                                },
-                                                colors = SwitchDefaults.colors(
-                                                    checkedThumbColor = NothingColors.White,
-                                                    checkedTrackColor = NothingColors.Red,
-                                                    uncheckedThumbColor = NothingColors.TextSecondary,
-                                                    uncheckedTrackColor = NothingColors.SurfaceElevated,
-                                                    uncheckedBorderColor = NothingColors.Border
-                                                )
-                                            )
-                                        }
-                                        Spacer(modifier = Modifier.height(14.dp))
-                                        Text(
-                                            text = "РАЗМЕР СУБТИТРОВ",
-                                            color = NothingColors.TextSecondary,
-                                            fontFamily = FontFamily.Monospace,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 10.sp,
-                                            letterSpacing = 1.4.sp
-                                        )
-                                        Spacer(modifier = Modifier.height(8.dp))
-                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            items(listOf(12, 16, 20, 24, 28)) { sz ->
-                                                NothingPillTag(
-                                                    text = "${sz}SP",
-                                                    accent = subtitleSizeSp == sz,
-                                                    onClick = { AppSettings.setSubtitleSizeSp(sz) }
-                                                )
-                                            }
-                                        }
-                                        Spacer(modifier = Modifier.height(12.dp))
-                                        Text(
-                                            text = "ПОЗИЦИЯ СУБТИТРОВ",
-                                            color = NothingColors.TextSecondary,
-                                            fontFamily = FontFamily.Monospace,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 10.sp,
-                                            letterSpacing = 1.4.sp
-                                        )
-                                        Spacer(modifier = Modifier.height(8.dp))
-                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            items(listOf("left" to "СЛЕВА", "center" to "ПО ЦЕНТРУ", "right" to "СПРАВА")) { (id, label) ->
-                                                NothingPillTag(
-                                                    text = label,
-                                                    accent = subtitleAlign == id,
-                                                    onClick = { AppSettings.setSubtitleAlign(id) }
-                                                )
-                                            }
-                                        }
-                                        Spacer(modifier = Modifier.height(12.dp))
-                                        Text(
-                                            text = "ТЕМА ОФОРМЛЕНИЯ",
-                                            color = NothingColors.TextSecondary,
-                                            fontFamily = FontFamily.Monospace,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 10.sp,
-                                            letterSpacing = 1.4.sp
-                                        )
-                                        Spacer(modifier = Modifier.height(8.dp))
-                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            items(listOf("system" to "СИСТЕМНАЯ", "dark" to "ТЁМНАЯ", "light" to "СВЕТЛАЯ")) { (id, label) ->
-                                                NothingPillTag(
-                                                    text = label,
-                                                    accent = themeMode == id,
-                                                    onClick = { AppSettings.setThemeMode(id) }
-                                                )
-                                            }
-                                        }
-                                        Spacer(modifier = Modifier.height(12.dp))
-                                        SettingsCategoryBanner(
-                                            title = "ВИДЕО И РАЗРЕШЕНИЕ",
-                                            subtitle = "Качество видеопотока для Wi-Fi и 4G/LTE"
-                                        )
-                                        Text(
-                                            text = "УЛУЧШЕНИЕ КАЧЕСТВА ВИДЕО",
-                                            color = NothingColors.TextSecondary,
-                                            fontFamily = FontFamily.Monospace,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 10.sp,
-                                            letterSpacing = 1.4.sp
-                                        )
-                                        Spacer(modifier = Modifier.height(8.dp))
-                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            items(listOf("off" to "СТАНДАРТ", "auto" to "МАКС. HD/4K", "sharp" to "МАКС. + ЗВУК", "vivid" to "МАКС. + HDR")) { (id, label) ->
-                                                NothingPillTag(
-                                                    text = label,
-                                                    accent = aiEnhanceMode == id,
-                                                    onClick = { AppSettings.setAiEnhanceMode(id) }
-                                                )
-                                            }
-                                        }
-                                        Spacer(modifier = Modifier.height(14.dp))
-                                        Text(
-                                            text = "КАЧЕСТВО ПО WI-FI",
-                                            color = NothingColors.TextSecondary,
-                                            fontFamily = FontFamily.Monospace,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 10.sp,
-                                            letterSpacing = 1.4.sp
-                                        )
-                                        Spacer(modifier = Modifier.height(6.dp))
-                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            items(listOf(0 to "АВТО", 2160 to "4K", 1440 to "2K", 1080 to "1080P", 720 to "720P", 480 to "480P")) { (h, lbl) ->
-                                                NothingPillTag(
-                                                    text = lbl,
-                                                    accent = wifiQualityHeight == h,
-                                                    onClick = { AppSettings.setWifiQualityHeight(h) }
-                                                )
-                                            }
-                                        }
-                                        Spacer(modifier = Modifier.height(10.dp))
-                                        Text(
-                                            text = "КАЧЕСТВО ПО МОБИЛЬНОЙ СЕТИ (4G/LTE)",
-                                            color = NothingColors.TextSecondary,
-                                            fontFamily = FontFamily.Monospace,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 10.sp,
-                                            letterSpacing = 1.4.sp
-                                        )
-                                        Spacer(modifier = Modifier.height(6.dp))
-                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            items(listOf(0 to "АВТО", 1080 to "1080P", 720 to "720P", 480 to "480P", 360 to "360P", 240 to "240P")) { (h, lbl) ->
-                                                NothingPillTag(
-                                                    text = lbl,
-                                                    accent = mobileQualityHeight == h,
-                                                    onClick = { AppSettings.setMobileQualityHeight(h) }
-                                                )
-                                            }
-                                        }
-                                        SettingsCategoryBanner(
-                                            title = "РЕКЛАМА И SPONSORBLOCK",
-                                            subtitle = "Гибкий выбор категорий автопропуска",
-                                            accentColor = Color(0xFF00D400)
-                                        )
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clip(RoundedCornerShape(14.dp))
-                                                .background(NothingColors.SurfaceElevated)
-                                                .border(1.dp, NothingColors.Border, RoundedCornerShape(14.dp))
-                                                .clickable { showSponsorBlockDialog = true }
-                                                .padding(horizontal = 12.dp, vertical = 10.dp)
-                                        ) {
-                                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                                                Text(
-                                                    text = "ГИБКИЙ SPONSORBLOCK",
-                                                    color = NothingColors.White,
-                                                    fontFamily = FontFamily.Monospace,
-                                                    fontWeight = FontWeight.Bold,
-                                                    fontSize = 10.sp,
-                                                    letterSpacing = 0.9.sp
-                                                )
-                                                Text(
-                                                    text = if (sbEnabled) "Включено • категорий: ${sbCategories.size}" else "Отключено",
-                                                    color = NothingColors.TextSecondary,
-                                                    fontSize = 11.sp
-                                                )
-                                            }
-                                            NothingPillTag(
-                                                text = "НАСТРОИТЬ",
-                                                accent = sbEnabled,
-                                                onClick = { showSponsorBlockDialog = true }
-                                            )
-                                        }
-                                        SettingsCategoryBanner(
-                                            title = "СЕТЬ И ОБХОД DPI",
-                                            subtitle = if (dpiAutoVpn) {
-                                                if (vpnActive) "Авто-VPN: обнаружен VPN, DPI на паузе" else "Авто-VPN: без VPN, DPI активен"
-                                            } else {
-                                                "Ручной режим обхода без VPN"
-                                            },
-                                            accentColor = Color(0xFF30D158)
-                                        )
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clip(RoundedCornerShape(14.dp))
-                                                .background(NothingColors.SurfaceElevated)
-                                                .border(1.dp, if (vpnActive || dpiBypassMode != "off") Color(0xFF30D158).copy(alpha = 0.6f) else NothingColors.Border, RoundedCornerShape(14.dp))
-                                                .clickable { showDpiDialog = true }
-                                                .padding(horizontal = 12.dp, vertical = 10.dp)
-                                        ) {
-                                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                                                Text(
-                                                    text = "ОБХОД DPI И АВТО-VPN",
-                                                    color = NothingColors.White,
-                                                    fontFamily = FontFamily.Monospace,
-                                                    fontWeight = FontWeight.Bold,
-                                                    fontSize = 10.sp,
-                                                    letterSpacing = 0.9.sp
-                                                )
-                                                Text(
-                                                    text = NothingDpiProxy.statusSummary(dpiBypassMode),
-                                                    color = NothingColors.TextSecondary,
-                                                    fontSize = 11.sp
-                                                )
-                                            }
-                                            NothingPillTag(
-                                                text = if (dpiAutoVpn && vpnActive) "VPN" else AppSettings.dpiModeLabel(dpiBypassMode).uppercase(),
-                                                accent = vpnActive || dpiBypassMode != "off",
-                                                onClick = { showDpiDialog = true }
-                                            )
-                                        }
-                                        SettingsCategoryBanner(
-                                            title = "ДИСПЛЕЙ И ГРАФИКА",
-                                            subtitle = "Макет экрана, навигация и плавные анимации",
-                                            accentColor = Color(0xFF3EA6FF)
-                                        )
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clip(RoundedCornerShape(14.dp))
-                                                .background(NothingColors.SurfaceElevated)
-                                                .border(1.dp, NothingColors.Red.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
-                                                .clickable { showUiCustomizerDialog = true }
-                                                .padding(horizontal = 12.dp, vertical = 11.dp)
-                                        ) {
-                                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                                                Text(
-                                                    text = "КОНСТРУКТОР ИНТЕРФЕЙСА",
-                                                    color = NothingColors.White,
-                                                    fontFamily = FontFamily.Monospace,
-                                                    fontWeight = FontWeight.Bold,
-                                                    fontSize = 10.sp,
-                                                    letterSpacing = 0.9.sp
-                                                )
-                                                Text(
-                                                    text = "Скрывать, переносить блоки и настраивать панели на живом макете",
-                                                    color = NothingColors.TextSecondary,
-                                                    fontSize = 11.sp
-                                                )
-                                            }
-                                            NothingPillTag(
-                                                text = "ОТКРЫТЬ",
-                                                accent = true,
-                                                onClick = { showUiCustomizerDialog = true }
-                                            )
-                                        }
-                                        SettingsCategoryBanner(
-                                            title = "АНТИ-КЛИКБЕЙТ (DEARROW)",
-                                            subtitle = "Очистка CAPS LOCK, эмодзи и подмена кликбейтных обложек",
-                                            accentColor = Color(0xFFFFB300)
-                                        )
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                                                Text(
-                                                    text = "ВКЛЮЧИТЬ АНТИ-КЛИКБЕЙТ",
-                                                    color = NothingColors.White,
-                                                    fontFamily = FontFamily.Monospace,
-                                                    fontWeight = FontWeight.Bold,
-                                                    fontSize = 11.sp,
-                                                    letterSpacing = 1.sp
-                                                )
-                                                Text(
-                                                    text = "Спокойные заголовки и реальные кадры из видео в ленте",
-                                                    color = NothingColors.TextSecondary,
-                                                    fontSize = 11.sp
-                                                )
-                                            }
-                                            Switch(
-                                                checked = antiClickbaitEnabled,
-                                                onCheckedChange = {
-                                                    NothingHaptics.tap()
-                                                    AppSettings.setAntiClickbaitEnabled(it)
-                                                },
-                                                colors = SwitchDefaults.colors(
-                                                    checkedThumbColor = Color.White,
-                                                    checkedTrackColor = NothingColors.Red,
-                                                    uncheckedThumbColor = NothingColors.TextSecondary,
-                                                    uncheckedTrackColor = NothingColors.SurfaceElevated,
-                                                    uncheckedBorderColor = NothingColors.Border
-                                                )
-                                            )
-                                        }
-                                        if (antiClickbaitEnabled) {
-                                            Spacer(modifier = Modifier.height(8.dp))
-                                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                item {
-                                                    NothingPillTag(
-                                                        text = "ЗАГОЛОВКИ",
-                                                        accent = antiClickbaitTitles,
-                                                        onClick = {
-                                                            NothingHaptics.tick()
-                                                            AppSettings.setAntiClickbaitTitles(!antiClickbaitTitles)
-                                                        }
-                                                    )
-                                                }
-                                                item {
-                                                    NothingPillTag(
-                                                        text = "КАДР ВМЕСТО ОБЛОЖКИ",
-                                                        accent = antiClickbaitThumbs,
-                                                        onClick = {
-                                                            NothingHaptics.tick()
-                                                            AppSettings.setAntiClickbaitThumbs(!antiClickbaitThumbs)
-                                                        }
-                                                    )
-                                                }
-                                                item {
-                                                    NothingPillTag(
-                                                        text = "DEARROW API",
-                                                        accent = antiClickbaitApi,
-                                                        onClick = {
-                                                            NothingHaptics.tick()
-                                                            AppSettings.setAntiClickbaitDeArrowApi(!antiClickbaitApi)
-                                                        }
-                                                    )
-                                                }
-                                            }
-                                        }
-                                        SettingsCategoryBanner(
-                                            title = "ТАКТИЛЬНАЯ СХЕМА (HAPTICS)",
-                                            subtitle = "Виброотклик при переключении вкладок, чипов и карточек"
-                                        )
-                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            items(listOf("off" to "ВЫКЛ", "soft" to "МЯГКАЯ", "standard" to "СТАНДАРТ", "crisp" to "NOTHING")) { (id, label) ->
-                                                NothingPillTag(
-                                                    text = label,
-                                                    accent = hapticProfile == id,
-                                                    onClick = {
-                                                        AppSettings.setHapticProfile(id)
-                                                        NothingHaptics.preview(id)
-                                                    }
-                                                )
-                                            }
-                                        }
-                                        SettingsCategoryBanner(
-                                            title = "БЭКАП И ПЕРЕНОС НАСТРОЕК",
-                                            subtitle = "Экспорт и импорт полного конфига в JSON",
-                                            accentColor = Color(0xFF3EA6FF)
-                                        )
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clip(RoundedCornerShape(14.dp))
-                                                .background(NothingColors.SurfaceElevated)
-                                                .border(1.dp, NothingColors.Border, RoundedCornerShape(14.dp))
-                                                .clickable {
-                                                    NothingHaptics.tap()
-                                                    showBackupDialog = true
-                                                }
-                                                .padding(horizontal = 12.dp, vertical = 10.dp)
-                                        ) {
-                                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                                                Text(
-                                                    text = "ЭКСПОРТ / ИМПОРТ JSON",
-                                                    color = NothingColors.White,
-                                                    fontFamily = FontFamily.Monospace,
-                                                    fontWeight = FontWeight.Bold,
-                                                    fontSize = 10.sp,
-                                                    letterSpacing = 0.9.sp
-                                                )
-                                                Text(
-                                                    text = "Сохранить настройки в файл или восстановить из бэкапа",
-                                                    color = NothingColors.TextSecondary,
-                                                    fontSize = 11.sp
-                                                )
-                                            }
-                                            NothingPillTag(
-                                                text = "ОТКРЫТЬ",
-                                                accent = true,
-                                                onClick = {
-                                                    NothingHaptics.tap()
-                                                    showBackupDialog = true
-                                                }
-                                            )
-                                        }
-                                        SettingsCategoryBanner(
-                                            title = "ПЛЕЕР И УПРАВЛЕНИЕ",
-                                            subtitle = "Ночной звук, мини-окно, PiP и жесты яркости/звука"
-                                        )
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(bottom = 12.dp)
-                                        ) {
-                                            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                                                Text(
-                                                    text = "НОЧНОЙ РЕЖИМ ЗВУКА",
-                                                    color = NothingColors.White,
-                                                    fontFamily = FontFamily.Monospace,
-                                                    fontWeight = FontWeight.Bold,
-                                                    fontSize = 11.sp,
-                                                    letterSpacing = 1.sp
-                                                )
-                                                Text(
-                                                    text = "Усиливает тихую речь и сглаживает резкие крики и пики громкости",
-                                                    color = NothingColors.TextSecondary,
-                                                    fontSize = 11.sp
-                                                )
-                                            }
-                                            Switch(
-                                                checked = nightAudioEnabled,
-                                                onCheckedChange = { AppSettings.setNightAudioEnabled(it) },
-                                                colors = SwitchDefaults.colors(
-                                                    checkedThumbColor = Color.White,
-                                                    checkedTrackColor = NothingColors.Red,
-                                                    uncheckedThumbColor = NothingColors.TextSecondary,
-                                                    uncheckedTrackColor = NothingColors.SurfaceElevated,
-                                                    uncheckedBorderColor = NothingColors.Border
-                                                )
-                                            )
-                                        }
-                                        Spacer(modifier = Modifier.height(14.dp))
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                                                Text(
-                                                    text = "МИНИ-ПЛЕЕР",
-                                                    color = NothingColors.White,
-                                                    fontFamily = FontFamily.Monospace,
-                                                    fontWeight = FontWeight.Bold,
-                                                    fontSize = 11.sp,
-                                                    letterSpacing = 1.sp
-                                                )
-                                                Text(
-                                                    text = "Сворачивать видео в полоску снизу",
-                                                    color = NothingColors.TextSecondary,
-                                                    fontSize = 11.sp
-                                                )
-                                            }
-                                            Switch(
-                                                checked = miniPlayerEnabled,
-                                                onCheckedChange = {
-                                                    AppSettings.setMiniPlayerEnabled(it)
-                                                    if (!it && isPlayerMinimized) {
-                                                        activeVideo = null
-                                                        isPlayerMinimized = false
-                                                    }
-                                                },
-                                                colors = SwitchDefaults.colors(
-                                                    checkedThumbColor = Color.White,
-                                                    checkedTrackColor = NothingColors.Red,
-                                                    uncheckedThumbColor = NothingColors.TextSecondary,
-                                                    uncheckedTrackColor = NothingColors.SurfaceElevated,
-                                                    uncheckedBorderColor = NothingColors.Border
-                                                )
-                                            )
-                                        }
-                                        Spacer(modifier = Modifier.height(8.dp))
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                                                Text(
-                                                    text = "КАРТИНКА В КАРТИНКЕ (PiP)",
-                                                    color = NothingColors.White,
-                                                    fontFamily = FontFamily.Monospace,
-                                                    fontWeight = FontWeight.Bold,
-                                                    fontSize = 11.sp,
-                                                    letterSpacing = 1.sp
-                                                )
-                                                Text(
-                                                    text = "Плавающее окно при сворачивании приложения",
-                                                    color = NothingColors.TextSecondary,
-                                                    fontSize = 11.sp
-                                                )
-                                            }
-                                            Switch(
-                                                checked = pipEnabled,
-                                                onCheckedChange = { AppSettings.setPipEnabled(it) },
-                                                colors = SwitchDefaults.colors(
-                                                    checkedThumbColor = Color.White,
-                                                    checkedTrackColor = NothingColors.Red,
-                                                    uncheckedThumbColor = NothingColors.TextSecondary,
-                                                    uncheckedTrackColor = NothingColors.SurfaceElevated,
-                                                    uncheckedBorderColor = NothingColors.Border
-                                                )
-                                            )
-                                        }
-                                        Spacer(modifier = Modifier.height(8.dp))
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                                                Text(
-                                                    text = "ЖЕСТЫ ЯРКОСТИ И ГРОМКОСТИ",
-                                                    color = NothingColors.White,
-                                                    fontFamily = FontFamily.Monospace,
-                                                    fontWeight = FontWeight.Bold,
-                                                    fontSize = 11.sp,
-                                                    letterSpacing = 1.sp
-                                                )
-                                                Text(
-                                                    text = "Только в полном экране: яркость и звук",
-                                                    color = NothingColors.TextSecondary,
-                                                    fontSize = 11.sp
-                                                )
-                                            }
-                                            Switch(
-                                                checked = swipeGesturesEnabled,
-                                                onCheckedChange = { AppSettings.setSwipeGesturesEnabled(it) },
-                                                colors = SwitchDefaults.colors(
-                                                    checkedThumbColor = Color.White,
-                                                    checkedTrackColor = NothingColors.Red,
-                                                    uncheckedThumbColor = NothingColors.TextSecondary,
-                                                    uncheckedTrackColor = NothingColors.SurfaceElevated,
-                                                    uncheckedBorderColor = NothingColors.Border
-                                                )
-                                            )
-                                        }
-                                        if (swipeGesturesEnabled) {
-                                            Spacer(modifier = Modifier.height(8.dp))
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .clip(RoundedCornerShape(14.dp))
-                                                    .background(NothingColors.SurfaceElevated)
-                                                    .border(1.dp, NothingColors.Border, RoundedCornerShape(14.dp))
-                                                    .clickable { showGestureZonesDialog = true }
-                                                    .padding(horizontal = 12.dp, vertical = 10.dp)
-                                            ) {
-                                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                                                    Text(
-                                                        text = "НАСТРОИТЬ ЗОНЫ И РАЗМЕР МЕНЮ",
-                                                        color = NothingColors.White,
-                                                        fontFamily = FontFamily.Monospace,
-                                                        fontWeight = FontWeight.Bold,
-                                                        fontSize = 10.sp,
-                                                        letterSpacing = 0.9.sp
-                                                    )
-                                                    val zoneDesc = if (brightnessOnLeft) {
-                                                        "Яркость слева $brightnessZonePercent% • Звук справа $volumeZonePercent% • Меню ${(gestureHudScale * 100).toInt()}%"
-                                                    } else {
-                                                        "Звук слева $volumeZonePercent% • Яркость справа $brightnessZonePercent% • Меню ${(gestureHudScale * 100).toInt()}%"
-                                                    }
-                                                    Text(
-                                                        text = zoneDesc,
-                                                        color = NothingColors.TextSecondary,
-                                                        fontSize = 11.sp
-                                                    )
-                                                }
-                                                NothingPillTag(
-                                                    text = "ИЗМЕНИТЬ",
-                                                    accent = true,
-                                                    onClick = { showGestureZonesDialog = true }
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
 
-                            item {
-                                Surface(
-                                    shape = RoundedCornerShape(22.dp),
-                                    color = NothingColors.Surface,
-                                    border = BorderStroke(
-                                        1.dp,
-                                        if (isLoggedIn) Color(0xFF30D158) else NothingColors.Border
-                                    ),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(modifier = Modifier.padding(18.dp)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(8.dp)
-                                                    .clip(CircleShape)
-                                                    .background(if (isLoggedIn) Color(0xFF30D158) else NothingColors.Red)
-                                            )
-                                            Spacer(modifier = Modifier.width(8.dp))
-                                            Text(
-                                                text = if (isLoggedIn) "АККАУНТ ПОДКЛЮЧЁН" else "АВТОРИЗАЦИЯ",
-                                                color = NothingColors.TextSecondary,
-                                                fontFamily = FontFamily.Monospace,
-                                                fontSize = 11.sp,
-                                                letterSpacing = 1.5.sp
-                                            )
-                                        }
-                                        Spacer(modifier = Modifier.height(8.dp))
-                                        Text(
-                                            text = "GOOGLE АККАУНТ",
-                                            color = NothingColors.White,
-                                            fontFamily = FontFamily.Monospace,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 16.sp,
-                                            letterSpacing = 1.5.sp
-                                        )
-                                        Spacer(modifier = Modifier.height(6.dp))
-                                        Text(
-                                            text = if (isLoggedIn) {
-                                                "Активны личные рекомендации YouTube, история просмотров и авторизованное воспроизведение."
-                                            } else {
-                                                "Войди в Google, чтобы видеть свою ленту, историю и смотреть через резервный веб-плеер."
-                                            },
-                                            color = NothingColors.TextSecondary,
-                                            fontSize = 12.sp
-                                        )
-                                        Spacer(modifier = Modifier.height(12.dp))
-                                        if (isLoggedIn) {
-                                            NothingPillTag(
-                                                text = "ВЫЙТИ",
-                                                accent = false,
-                                                onClick = {
-                                                    YouTubeAuthManager.logout()
-                                                    isLoggedIn = false
-                                                    feedRefreshNonce++
-                                                    logLines = NetworkClient.getLogs()
-                                                }
-                                            )
-                                        } else {
-                                            NothingPillTag(
-                                                text = "ВОЙТИ В GOOGLE",
-                                                accent = true,
-                                                onClick = { showLoginScreen = true }
-                                            )
-                                        }
-                                    }
-                                }
-                            }
 
-                            item {
-                                Surface(
-                                    shape = RoundedCornerShape(22.dp),
-                                    color = NothingColors.Surface,
-                                    border = BorderStroke(1.dp, NothingColors.Border),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(modifier = Modifier.padding(18.dp)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(8.dp)
-                                                    .clip(CircleShape)
-                                                    .background(NothingColors.Red)
-                                            )
-                                            Spacer(modifier = Modifier.width(8.dp))
-                                            Text(
-                                                text = "СИСТЕМА // v$appVersion",
-                                                color = NothingColors.TextSecondary,
-                                                fontFamily = FontFamily.Monospace,
-                                                fontSize = 11.sp,
-                                                letterSpacing = 1.5.sp
-                                            )
-                                        }
-                                        Spacer(modifier = Modifier.height(10.dp))
-                                        Text(
-                                            text = "ДИАГНОСТИКА СЕТИ",
-                                            color = NothingColors.White,
-                                            fontFamily = FontFamily.Monospace,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 16.sp,
-                                            letterSpacing = 1.5.sp
-                                        )
-                                        Spacer(modifier = Modifier.height(6.dp))
-                                        Text(
-                                            text = "SponsorBlock • Media3 • Invidious • MediaMuxer MP4",
-                                            color = NothingColors.TextSecondary,
-                                            fontSize = 12.sp
-                                        )
-                                        Spacer(modifier = Modifier.height(12.dp))
-                                        NothingPillTag(
-                                            text = if (diagRunning) "ПРОВЕРКА..." else "ПРОВЕРИТЬ СЕТЬ",
-                                            accent = true,
-                                            onClick = {
-                                                if (!diagRunning) {
-                                                    scope.launch {
-                                                        diagRunning = true
-                                                        diagResults = NetworkClient.runDiagnostics()
-                                                        logLines = NetworkClient.getLogs()
-                                                        diagRunning = false
-                                                    }
-                                                }
-                                            }
-                                        )
-                                        if (diagResults.isNotEmpty()) {
-                                            Spacer(modifier = Modifier.height(12.dp))
-                                            diagResults.forEach { line ->
-                                                Text(
-                                                    text = line,
-                                                    color = if (line.contains("ОШИБКА")) NothingColors.Red else NothingColors.White,
-                                                    fontFamily = FontFamily.Monospace,
-                                                    fontSize = 11.sp,
-                                                    modifier = Modifier.padding(vertical = 2.dp)
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
 
-                            item {
-                                Surface(
-                                    shape = RoundedCornerShape(22.dp),
-                                    color = NothingColors.Surface,
-                                    border = BorderStroke(1.dp, NothingColors.Border),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(modifier = Modifier.padding(18.dp)) {
-                                        Text(
-                                            text = "ЖУРНАЛ ЗАПРОСОВ",
-                                            color = NothingColors.TextSecondary,
-                                            fontFamily = FontFamily.Monospace,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 11.sp,
-                                            letterSpacing = 1.5.sp
-                                        )
-                                        Spacer(modifier = Modifier.height(8.dp))
-                                        if (logLines.isEmpty()) {
-                                            Text(
-                                                text = "Записей пока нет",
-                                                color = NothingColors.TextMuted,
-                                                fontFamily = FontFamily.Monospace,
-                                                fontSize = 11.sp
-                                            )
-                                        } else {
-                                            logLines.forEach { line ->
-                                                Text(
-                                                    text = line,
-                                                    color = if (line.contains("ERR") || line.contains("ОШИБКА") || line.contains("сбой")) NothingColors.Red else NothingColors.TextSecondary,
-                                                    fontFamily = FontFamily.Monospace,
-                                                    fontSize = 10.sp,
-                                                    modifier = Modifier.padding(vertical = 2.dp)
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+
+
                     }
                 }
                 }
@@ -4747,97 +3843,7 @@ private fun AdaptiveFoldNavRail(
     }
 }
 
-@Composable
-private fun WhatsNewDialog(
-    appVersion: String,
-    onDismiss: () -> Unit
-) {
-    val items = remember {
-        listOf(
-            "Исправлен баг с чёрным экраном при нажатии «Поделиться» (больше не включает ложный PiP)",
-            "Ускорена загрузка и перемотка видео: встроенный чанковый загрузчик ExoPlayer обходит ограничение скорости CDN YouTube",
-            "Меню выбора при открытии ссылок YouTube (NothingTube / Обычный YouTube), как в AyuGram",
-            "Пружинные плавные анимации для переключения вкладок, меню плеера и уведомлений"
-        )
-    }
-    androidx.compose.ui.window.Dialog(
-        onDismissRequest = onDismiss,
-        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = if (NothingColors.isLightTheme) NothingColors.Surface else Color(0xF5101016),
-            border = BorderStroke(
-                1.dp,
-                androidx.compose.ui.graphics.Brush.verticalGradient(listOf(NothingColors.Red.copy(alpha = 0.7f), NothingColors.Border))
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 18.dp)
-        ) {
-            Column(modifier = Modifier.padding(20.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(NothingColors.Red))
-                    Text(
-                        text = "ОБНОВЛЕНО ДО v$appVersion",
-                        color = NothingColors.Red,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 11.sp,
-                        letterSpacing = 1.4.sp
-                    )
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = "Что нового в NothingTube",
-                    color = NothingColors.White,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 18.sp
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                    items.forEach { line ->
-                        Row(verticalAlignment = Alignment.Top) {
-                            Box(
-                                modifier = Modifier
-                                    .padding(top = 6.dp)
-                                    .size(5.dp)
-                                    .clip(CircleShape)
-                                    .background(NothingColors.Red)
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Text(
-                                text = line,
-                                color = NothingColors.TextSecondary,
-                                fontSize = 12.5.sp,
-                                lineHeight = 17.5.sp
-                            )
-                        }
-                    }
-                }
-                Spacer(modifier = Modifier.height(18.dp))
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(CircleShape)
-                        .background(NothingColors.Red)
-                        .clickable(onClick = onDismiss)
-                        .padding(vertical = 11.dp)
-                ) {
-                    Text(
-                        text = "ОТЛИЧНО",
-                        color = Color.White,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 12.sp,
-                        letterSpacing = 1.2.sp
-                    )
-                }
-            }
-        }
-    }
-}
+
 
 @Composable
 private fun YouTubeLinkChooserDialog(
@@ -5054,7 +4060,7 @@ private fun ErrorCard(
 }
 
 @Composable
-private fun ModulePlaceholder(code: String, title: String, desc: String) {
+private fun ModulePlaceholder(code: String, title: String, desc: String, actionLabel: String? = null, onAction: (() -> Unit)? = null) {
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
@@ -5101,6 +4107,10 @@ private fun ModulePlaceholder(code: String, title: String, desc: String) {
                     lineHeight = 20.sp,
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center
                 )
+                if (!actionLabel.isNullOrBlank() && onAction != null) {
+                    Spacer(modifier = Modifier.height(16.dp))
+                    NothingPillTag(text = actionLabel, accent = true, onClick = onAction)
+                }
             }
         }
     }

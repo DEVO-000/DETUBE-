@@ -73,7 +73,7 @@ jobs:
             ./gradlew -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g" assembleMobileRelease --no-daemon
             ./gradlew -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g" assembleTvRelease --no-daemon
             cp app/build/outputs/apk/mobile/release/app-mobile-release.apk "NothingTube-${{ steps.meta.outputs.tag }}.apk"
-            cp app/build/outputs/apk/tv/release/app-tv-release.apk "NothingTube-TV-${{ steps.meta.outputs.tag }}.apk"
+            cp app/build/outputs/apk/tv/release/app-tv-release.apk "TV-NothingTube-${{ steps.meta.outputs.tag }}.apk"
           else
             if [ "${{ steps.meta.outputs.is_prerelease }}" != "true" ]; then
               echo "::error::KEYSTORE_BASE64 не настроен — публикация публичного релиза с debug-ключом запрещена"
@@ -82,7 +82,7 @@ jobs:
             ./gradlew -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g" assembleMobileDebug --no-daemon
             ./gradlew -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g" assembleTvDebug --no-daemon
             cp app/build/outputs/apk/mobile/debug/app-mobile-debug.apk "NothingTube-${{ steps.meta.outputs.tag }}.apk"
-            cp app/build/outputs/apk/tv/debug/app-tv-debug.apk "NothingTube-TV-${{ steps.meta.outputs.tag }}.apk"
+            cp app/build/outputs/apk/tv/debug/app-tv-debug.apk "TV-NothingTube-${{ steps.meta.outputs.tag }}.apk"
           fi
 
       - name: Extract changelog for tag
@@ -110,7 +110,7 @@ jobs:
                   notes = '### Изменения\n' + log
               except Exception:
                   notes = f'Обновление NothingTube {tag}'
-          notes += '\n\n### Файлы релиза\n- `NothingTube-' + tag + '.apk` — версия для смартфонов, складных экранов и планшетов\n- `NothingTube-TV-' + tag + '.apk` — отдельная версия для Android TV / Google TV'
+          notes += '\n\n### Файлы релиза\n- `NothingTube-' + tag + '.apk` — версия для смартфонов, складных экранов и планшетов\n- `TV-NothingTube-' + tag + '.apk` — отдельная версия для Android TV / Google TV'
           if os.environ.get('IS_SIGNED') != 'true':
               notes += '\n\n> ⚠️ Сборка подписана временным debug-ключом. Добавьте KEYSTORE_BASE64 в Secrets репозитория для постоянной подписи.'
           open('release_notes.md', 'w', encoding='utf-8').write(notes + '\n')
@@ -124,7 +124,7 @@ jobs:
           body_path: release_notes.md
           files: |
             NothingTube-${{ steps.meta.outputs.tag }}.apk
-            NothingTube-TV-${{ steps.meta.outputs.tag }}.apk
+            TV-NothingTube-${{ steps.meta.outputs.tag }}.apk
           draft: false
           prerelease: ${{ steps.meta.outputs.is_prerelease == 'true' }}
           make_latest: ${{ steps.meta.outputs.make_latest }}

@@ -1857,7 +1857,7 @@ private fun MainSettingsHub(
         val bottomPad = when {
             adaptive.useSideNavRail -> if (hasMini) 124.dp else 36.dp
             isYtMode -> if (hasMini) 156.dp else 44.dp
-            else -> if (hasMini) 248.dp else 148.dp
+            else -> if (hasMini) 264.dp else 168.dp
         }
         LazyColumn(
             state = mainListState,
@@ -1890,7 +1890,7 @@ private fun MainSettingsHub(
                             icon = Icons.Rounded.Palette,
                             tint = monoIconTint,
                             title = "Внешний вид",
-                            subtitle = "${UiStyleManager.presetLabel(uiPreset)} · тема, цвета, значок, шрифт, аватарки",
+                            subtitle = "${UiStyleManager.presetLabel(uiPreset)} · тема, цвета, значок, обои",
                             isYtMode = isYtMode,
                             primaryFg = primaryFg,
                             secondaryFg = secondaryFg,
@@ -1901,7 +1901,7 @@ private fun MainSettingsHub(
                             icon = Icons.Rounded.PlayArrow,
                             tint = monoIconTint,
                             title = "Плеер и жесты",
-                            subtitle = "Яркость/звук свайпами, кнопки HUD, PiP, фон, субтитры",
+                            subtitle = "Свайпы, кнопки HUD, PiP, фон, субтитры",
                             isYtMode = isYtMode,
                             primaryFg = primaryFg,
                             secondaryFg = secondaryFg,
@@ -1912,7 +1912,7 @@ private fun MainSettingsHub(
                             icon = Icons.Rounded.Speed,
                             tint = monoIconTint,
                             title = "Качество и скорость",
-                            subtitle = "${formatQualityShort(wifiQ)} / ${formatQualityShort(mobileQ)} · трафик, Гц, GPU, Lite",
+                            subtitle = "${formatQualityShort(wifiQ)} / ${formatQualityShort(mobileQ)} · трафик, Гц, Lite",
                             isYtMode = isYtMode,
                             primaryFg = primaryFg,
                             secondaryFg = secondaryFg,
@@ -1923,7 +1923,7 @@ private fun MainSettingsHub(
                             icon = Icons.Rounded.Block,
                             tint = monoIconTint,
                             title = "Лента и реклама",
-                            subtitle = "${if (sbEnabled) "Реклама вырезается" else "Стандарт"} · фильтры, спойлеры, DeArrow",
+                            subtitle = "${if (sbEnabled) "SponsorBlock вкл." else "Стандарт"} · фильтры, спойлеры",
                             isYtMode = isYtMode,
                             primaryFg = primaryFg,
                             secondaryFg = secondaryFg,
@@ -1934,7 +1934,7 @@ private fun MainSettingsHub(
                             icon = Icons.Rounded.Public,
                             tint = monoIconTint,
                             title = "Сеть и озвучка",
-                            subtitle = "Обход: $dpiShort · регион, русская озвучка и VOT",
+                            subtitle = "Обход: $dpiShort · регион и озвучка",
                             isYtMode = isYtMode,
                             primaryFg = primaryFg,
                             secondaryFg = secondaryFg,
@@ -1946,7 +1946,7 @@ private fun MainSettingsHub(
                             icon = Icons.Rounded.Person,
                             tint = monoIconTint,
                             title = "Аккаунт и данные",
-                            subtitle = "$accName · история, кэш, автозагрузка, бэкап",
+                            subtitle = "$accName · история, кэш, бэкап",
                             isYtMode = isYtMode,
                             primaryFg = primaryFg,
                             secondaryFg = secondaryFg,
@@ -2258,7 +2258,7 @@ private fun AdaptiveNavRow(
             Text(title, color = primaryFg, fontWeight = FontWeight.Medium, fontSize = 15.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (!subtitle.isNullOrBlank()) {
                 Spacer(modifier = Modifier.height(2.dp))
-                Text(subtitle, color = secondaryFg, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(subtitle, color = secondaryFg, fontSize = 12.5.sp, lineHeight = 16.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
         if (!value.isNullOrBlank()) {
@@ -2419,7 +2419,7 @@ private fun SettingsSubPage(
         val subBottomPad = when {
             adaptiveSub.useSideNavRail -> if (hasMiniSub) 124.dp else 36.dp
             isYtMode -> if (hasMiniSub) 156.dp else 44.dp
-            else -> if (hasMiniSub) 248.dp else 152.dp
+            else -> if (hasMiniSub) 264.dp else 168.dp
         }
         LazyColumn(
             state = subListState,

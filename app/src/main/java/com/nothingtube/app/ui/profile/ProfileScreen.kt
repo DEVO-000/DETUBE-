@@ -346,7 +346,7 @@ fun ProfileScreen(
             } else {
                 LazyColumn(
                     state = historyListState,
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 104.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 140.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
@@ -429,7 +429,7 @@ fun ProfileScreen(
     } else {
     // Основной экран Профиля: Шапка -> История (горизонтально) -> Плейлисты -> Подписки -> Загрузки
     LazyColumn(
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 112.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 144.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp),
         modifier = Modifier.fillMaxSize()
     ) {
@@ -504,7 +504,7 @@ fun ProfileScreen(
                             Spacer(modifier = Modifier.height(3.dp))
                             Text(
                                 text = if (isLoggedIn) {
-                                    if (subsSyncing || cloudLoading) "Синхронизация с Google..." else "Google подключён"
+                                    if (subsSyncing || cloudLoading) "Синхронизация…" else "Google подключён"
                                 } else {
                                     "Локальный режим • без аккаунта"
                                 },
@@ -622,15 +622,20 @@ fun ProfileScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f).padding(end = 10.dp)
+                        ) {
                             Icon(Icons.Rounded.Devices, contentDescription = null, tint = NothingColors.Red, modifier = Modifier.size(18.dp))
                             Text(
-                                text = "ПРОДОЛЖИТЬ С ДРУГОГО УСТРОЙСТВА",
+                                text = "Продолжить с другого устройства",
                                 color = NothingColors.White,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 10.5.sp,
-                                letterSpacing = 1.sp
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 14.sp,
+                                lineHeight = 18.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         Box(
@@ -639,14 +644,15 @@ fun ProfileScreen(
                                 .background(if (handoffShareOn) Color(0x2830D158) else NothingColors.SurfaceElevated)
                                 .border(1.dp, if (handoffShareOn) Color(0xFF30D158) else NothingColors.Border, CircleShape)
                                 .clickable { com.nothingtube.app.data.SocialFriendsManager.setHandoffSharingEnabled(!handoffShareOn) }
-                                .padding(horizontal = 9.dp, vertical = 4.dp)
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
                         ) {
                             Text(
-                                text = if (handoffShareOn) "Раздача: $myHandoffCode" else "Передача: Выкл",
+                                text = if (handoffShareOn) "Код: $myHandoffCode" else "Выкл",
                                 color = if (handoffShareOn) Color(0xFF30D158) else NothingColors.TextSecondary,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 9.sp
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
@@ -654,7 +660,7 @@ fun ProfileScreen(
                         OutlinedTextField(
                             value = handoffInput,
                             onValueChange = { handoffInput = it.uppercase(java.util.Locale.US).take(6); handoffErr = null },
-                            placeholder = { Text("Код 2-го устройства (6 симв.)", color = NothingColors.TextMuted, fontSize = 12.sp) },
+                            placeholder = { Text("Код устройства (6 символов)", color = NothingColors.TextMuted, fontSize = 13.sp) },
                             singleLine = true,
                             shape = RoundedCornerShape(13.dp),
                             colors = OutlinedTextFieldDefaults.colors(
@@ -684,7 +690,7 @@ fun ProfileScreen(
                                 }
                                 .padding(horizontal = 14.dp, vertical = 14.dp)
                         ) {
-                            Text(if (handoffBusy) "..." else "НАЙТИ", color = Color.White, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                            Text(if (handoffBusy) "..." else "Найти", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1, softWrap = false)
                         }
                     }
                     if (!handoffErr.isNullOrBlank()) {

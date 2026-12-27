@@ -469,6 +469,14 @@ object AppUpdater {
                 }
             } catch (_: Throwable) { null }
             if (pkgInfo != null && curInfo != null) {
+                if (pkgInfo.packageName != context.packageName) {
+                    apkFile.delete()
+                    _state.value = _state.value.copy(
+                        downloadedApkPath = null,
+                        errorMessage = "Скачан APK другой версии (${pkgInfo.packageName}), установка отменена"
+                    )
+                    return
+                }
                 val apkCode = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) pkgInfo.longVersionCode else @Suppress("DEPRECATION") pkgInfo.versionCode.toLong()
                 val curCode = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) curInfo.longVersionCode else @Suppress("DEPRECATION") curInfo.versionCode.toLong()
                 if (apkCode < curCode) {
@@ -525,6 +533,16 @@ object AppUpdater {
         return if (f.exists() && f.length() > 100_000L) f else null
     }
 
+    private fun isTvApkName(fileName: String): Boolean {
+        val low = fileName.trim().lowercase(Locale.US)
+        return low.startsWith("tv-") ||
+            low.startsWith("tv_") ||
+            low.contains("-tv-") ||
+            low.contains("_tv_") ||
+            low.endsWith("-tv.apk") ||
+            low.endsWith("_tv.apk")
+    }
+
     private fun parseReleaseJson(json: JSONObject): UpdateReleaseInfo? {
         if (json.optBoolean("draft", false)) return null
         val tag = json.optString("tag_name", "").trim()
@@ -539,9 +557,6 @@ object AppUpdater {
         var apkUrl: String? = null
         var apkName: String? = null
         var apkSize = 0L
-        var fallbackUrl: String? = null
-        var fallbackName: String? = null
-        var fallbackSize = 0L
         val assets = json.optJSONArray("assets")
         if (assets != null) {
             for (i in 0 until assets.length()) {
@@ -549,13 +564,7 @@ object AppUpdater {
                 val aName = a.optString("name", "").trim()
                 val dlUrl = a.optString("browser_download_url", "").trim()
                 if (aName.endsWith(".apk", ignoreCase = true) && dlUrl.startsWith("http")) {
-                    val isTvAsset = aName.contains("-tv-", ignoreCase = true) || aName.contains("_tv_", ignoreCase = true) || aName.contains("tv-", ignoreCase = true)
-                    if (fallbackUrl == null) {
-                        fallbackUrl = dlUrl
-                        fallbackName = aName
-                        fallbackSize = a.optLong("size", 0L)
-                    }
-                    if (isTvBuild == isTvAsset) {
+                    if (isTvBuild == isTvApkName(aName)) {
                         apkUrl = dlUrl
                         apkName = aName
                         apkSize = a.optLong("size", 0L)
@@ -563,11 +572,6 @@ object AppUpdater {
                     }
                 }
             }
-        }
-        if (apkUrl == null && !isTvBuild) {
-            apkUrl = fallbackUrl
-            apkName = fallbackName
-            apkSize = fallbackSize
         }
         return UpdateReleaseInfo(
             tagName = tag,
@@ -585,8 +589,7 @@ object AppUpdater {
     private fun pickBestRelease(list: List<UpdateReleaseInfo>): UpdateReleaseInfo? {
         if (list.isEmpty()) return null
         val withApk = list.filter { !it.apkUrl.isNullOrBlank() }
-        val pool = if (withApk.isNotEmpty()) withApk else list
-        return pool.maxWithOrNull { a, b -> compareVersions(a.tagName, b.tagName) }
+        return withApk.maxWithOrNull { a, b -> compareVersions(a.tagName, b.tagName) }
     }
 
     private fun fetchLatestRelease(includeBeta: Boolean): UpdateReleaseInfo? {
@@ -772,12 +775,10 @@ object AppUpdater {
         fun pickFlavorApk(htmlStr: String): String? {
             val all = apkRegex.findAll(htmlStr).map { it.groupValues[1] }.toList()
             if (all.isEmpty()) return null
-            val matched = all.firstOrNull { p ->
+            return all.firstOrNull { p ->
                 val nm = p.substringAfterLast('/')
-                val isTvAsset = nm.contains("-tv-", ignoreCase = true) || nm.contains("_tv_", ignoreCase = true) || nm.contains("tv-", ignoreCase = true)
-                isTvAsset == isTvBuild
+                isTvApkName(nm) == isTvBuild
             }
-            return matched ?: if (!isTvBuild) all.firstOrNull() else null
         }
         var apkPath = pickFlavorApk(pageHtml)
 
