@@ -10,7 +10,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.zIndex
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -193,8 +196,13 @@ fun NothingWatchedVideoCard(
     var showQuickMenu by remember(resolvedQuickUrl) { mutableStateOf(false) }
     val cardInteraction = remember { MutableInteractionSource() }
     val isPressed by cardInteraction.collectIsPressedAsState()
+    val isFocused by cardInteraction.collectIsFocusedAsState()
     val cardScale by animateFloatAsState(
-        targetValue = if (isPressed && !fastMode) 0.982f else 1f,
+        targetValue = when {
+            isFocused -> 1.035f
+            isPressed && !fastMode -> 0.982f
+            else -> 1f
+        },
         animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.74f, stiffness = 480f),
         label = "cardScale"
     )
@@ -206,20 +214,23 @@ fun NothingWatchedVideoCard(
         if (cleanMeta.isNotBlank()) "$channel · $cleanMeta" else channel
     }
 
+    val effectiveCardShape = if (isFocused && isYtEdgeCard) CompactCardShape else cardShape
+    val effectiveCardBorder = if (isFocused) BorderStroke(2.2.dp, NothingColors.Red) else cardBorder
     Surface(
-        shape = cardShape,
+        shape = effectiveCardShape,
         color = cardFill,
-        border = cardBorder,
+        border = effectiveCardBorder,
         modifier = modifier
             .fillMaxWidth()
+            .zIndex(if (isFocused) 4f else 0f)
             .then(
-                if (fastMode) Modifier
+                if (fastMode && !isFocused) Modifier
                 else Modifier.graphicsLayer {
                     scaleX = cardScale
                     scaleY = cardScale
                 }
             )
-            .clip(cardShape)
+            .clip(effectiveCardShape)
             .combinedClickable(
                 interactionSource = cardInteraction,
                 indication = LocalIndication.current,
@@ -358,6 +369,7 @@ fun NothingWatchedVideoCard(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .size(30.dp)
+                            .focusProperties { canFocus = !adaptive.isTvMode }
                             .clip(CircleShape)
                             .clickable {
                                 NothingHaptics.tick()
@@ -504,6 +516,7 @@ fun NothingWatchedVideoCard(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
                                 .size(32.dp)
+                                .focusProperties { canFocus = !adaptive.isTvMode }
                                 .clip(CircleShape)
                                 .clickable {
                                     NothingHaptics.tick()

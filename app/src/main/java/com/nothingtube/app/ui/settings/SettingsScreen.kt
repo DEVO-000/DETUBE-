@@ -141,6 +141,8 @@ import com.nothingtube.app.ui.components.saveDownscaledWallpaper
 import com.nothingtube.app.ui.player.AntiSpoilerSettingsDialog
 import com.nothingtube.app.ui.player.DeviceCodecTestDialog
 import com.nothingtube.app.ui.theme.NothingColors
+import com.nothingtube.app.ui.theme.tvClickable
+import com.nothingtube.app.ui.theme.tvFocusOutline
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -497,6 +499,7 @@ fun SettingsScreen(
                 val customDots by UiStyleManager.customDotGrid.collectAsState()
                 val customGlow by UiStyleManager.customTopGlow.collectAsState()
                 val themeMode by AppSettings.themeMode.collectAsState()
+                val tvModeOverride by AppSettings.tvModeOverride.collectAsState()
                 val accentId by AppSettings.accentColor.collectAsState()
                 val customArgb by AppSettings.customAccentArgb.collectAsState()
                 val wallpaperPath by AppSettings.wallpaperPath.collectAsState()
@@ -533,6 +536,12 @@ fun SettingsScreen(
                                     options = listOf("system" to "Авто", "dark" to "Тёмная", "light" to "Светлая"),
                                     selectedId = themeMode,
                                     onSelect = { AppSettings.setThemeMode(it) }
+                                )
+                                Text("Режим ТВ (пульт D-Pad)", color = secondaryFg, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                                SmoothSegmentedControl(
+                                    options = listOf("auto" to "Авто", "on" to "Вкл", "off" to "Выкл"),
+                                    selectedId = tvModeOverride,
+                                    onSelect = { AppSettings.setTvModeOverride(it) }
                                 )
                             }
                             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
@@ -1588,6 +1597,7 @@ private fun MainSettingsHub(
             SettingsSearchEntry("Зоны и размер меню жестов", "Ширина зон и масштаб индикатора яркости/звука", "жесты яркость громкость зоны размер", Icons.Rounded.Tune, "act:gestures"),
             SettingsSearchEntry("Кнопки плеера (HUD)", "Скрыть кнопки, шаг двойного тапа, удержание 2x", "кнопки плеер hud двойной тап удержание щипок", Icons.Rounded.VideoLibrary, "act:player"),
             SettingsSearchEntry("Внешний вид", "Тема, цвета, Material You, шрифт, значок, аватарки, обои, снег", "тема цвет значок иконка шрифт аватар обои снег ambilight стиль youtube nothingtube", Icons.Rounded.Palette, "appearance"),
+            SettingsSearchEntry("Режим ТВ (пульт D-Pad)", "Автоматически на Android TV или вручную для приставок", "тв tv телевизор пульт dpad android tv leanback", Icons.Rounded.Tune, "appearance"),
             SettingsSearchEntry("Панели и вкладки", "Порядок вкладок и расположение нижней панели", "панель вкладки навигация порядок", Icons.Rounded.Tune, "act:ui"),
             SettingsSearchEntry("Плеер и жесты", "Жесты, PiP, мини-плеер, фоновый звук, субтитры", "плеер pip фон экран миниплеер пауза звук ночной субтитры", Icons.Rounded.PlayArrow, "player"),
             SettingsSearchEntry("Качество и скорость", "Wi-Fi, 4G, аудио, GPU, трафик, Гц, Lite, кодеки", "качество 4k 1080p wifi 4g трафик экономия гц fps lite кодеки", Icons.Rounded.Speed, "quality"),
@@ -2036,7 +2046,7 @@ private fun YouTubeChoiceDialog(
                 options.forEach { (id, label) ->
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth().clickable {
+                        modifier = Modifier.fillMaxWidth().tvClickable(shape = RoundedCornerShape(12.dp), scaleOnFocus = 1.015f, borderWidth = 1.8.dp) {
                             NothingHaptics.tick()
                             onSelect(id)
                         }.padding(horizontal = 12.dp, vertical = 4.dp)
@@ -2062,7 +2072,7 @@ private fun YtValueRow(title: String, value: String, primaryFg: Color, secondary
         horizontalArrangement = Arrangement.SpaceBetween,
         modifier = Modifier
             .fillMaxWidth()
-            .clickable {
+            .tvClickable(shape = RoundedCornerShape(14.dp), scaleOnFocus = 1.015f, borderWidth = 1.8.dp) {
                 NothingHaptics.tick()
                 onClick()
             }
@@ -2137,7 +2147,7 @@ private fun AdaptiveNavRow(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { NothingHaptics.tick(); onClick() }
+            .tvClickable(shape = RoundedCornerShape(14.dp), scaleOnFocus = 1.015f, borderWidth = 1.8.dp) { NothingHaptics.tick(); onClick() }
             .padding(horizontal = 16.dp, vertical = 14.dp)
     ) {
         Icon(
@@ -2176,7 +2186,7 @@ private fun AdaptiveSwitchRow(
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
-        modifier = Modifier.fillMaxWidth().clickable { NothingHaptics.tick(); onCheckedChange(!checked) }.padding(horizontal = 16.dp, vertical = 11.dp)
+        modifier = Modifier.fillMaxWidth().tvClickable(shape = RoundedCornerShape(14.dp), scaleOnFocus = 1.015f, borderWidth = 1.8.dp) { NothingHaptics.tick(); onCheckedChange(!checked) }.padding(horizontal = 16.dp, vertical = 11.dp)
     ) {
         Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
             Text(title, color = primaryFg, fontWeight = FontWeight.Medium, fontSize = 15.sp)
@@ -2214,6 +2224,7 @@ private fun AdaptiveActionRow(title: String, subtitle: String, actionLabel: Stri
         }
         Box(
             modifier = Modifier
+                .tvFocusOutline(shape = RoundedCornerShape(10.dp), scaleOnFocus = 1.05f, borderWidth = 1.8.dp)
                 .clip(RoundedCornerShape(10.dp))
                 .background(if (isLight) Color(0xFFECECF2) else Color(0xFF242733))
                 .bounceClickable(scaleDown = 0.95f, onClick = onAction)
@@ -2243,9 +2254,11 @@ private fun AdaptiveChip(label: String, selected: Boolean, accent: Color, isLigh
         isLight -> Color(0xFF111116)
         else -> Color(0xFFEAEAF0)
     }
+    val chipShape = RoundedCornerShape(if (isYtMode) 8.dp else 10.dp)
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(if (isYtMode) 8.dp else 10.dp))
+            .tvFocusOutline(shape = chipShape, scaleOnFocus = 1.05f, borderWidth = 1.8.dp)
+            .clip(chipShape)
             .background(bg)
             .bounceClickable(scaleDown = 0.95f, onClick = onClick)
             .padding(horizontal = 13.dp, vertical = 7.dp)
@@ -2291,6 +2304,7 @@ private fun SettingsSubPage(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .size(if (isYtMode) 40.dp else 38.dp)
+                    .tvFocusOutline(shape = CircleShape, scaleOnFocus = 1.08f, borderWidth = 2.dp)
                     .clip(CircleShape)
                     .then(if (isYtMode) Modifier else Modifier.background(if (isLight) Color(0xFFECEEF3) else Color(0xDC1B1E28)))
                     .bounceClickable(scaleDown = 0.94f, onClick = onBack)

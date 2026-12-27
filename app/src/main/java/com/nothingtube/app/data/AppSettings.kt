@@ -120,6 +120,7 @@ object AppSettings {
     private const val KEY_BEDTIME_ENABLED = "tm_bedtime_enabled"
     private const val KEY_BEDTIME_HOUR = "tm_bedtime_hour"
     private const val KEY_SHORTS_LIMIT_MIN = "tm_shorts_limit_min"
+    private const val KEY_TV_MODE_OVERRIDE = "ui_tv_mode_override"
 
     val defaultNavTabOrder = listOf("feed", "chats", "shorts", "downloads", "profile", "system")
     val defaultSbCategories = setOf("sponsor", "selfpromo")
@@ -452,6 +453,9 @@ object AppSettings {
     private val _shortsDailyLimitMinutes = MutableStateFlow(0)
     val shortsDailyLimitMinutes: StateFlow<Int> = _shortsDailyLimitMinutes.asStateFlow()
 
+    private val _tvModeOverride = MutableStateFlow("auto")
+    val tvModeOverride: StateFlow<String> = _tvModeOverride.asStateFlow()
+
     fun init(context: Context) {
         if (prefs == null) {
             val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -615,6 +619,8 @@ object AppSettings {
             _bedtimeReminderEnabled.value = sp.getBoolean(KEY_BEDTIME_ENABLED, false)
             _bedtimeHour.value = sp.getInt(KEY_BEDTIME_HOUR, 23).coerceIn(0, 23)
             _shortsDailyLimitMinutes.value = sp.getInt(KEY_SHORTS_LIMIT_MIN, 0).coerceIn(0, 240)
+            val savedTv = sp.getString(KEY_TV_MODE_OVERRIDE, "auto") ?: "auto"
+            _tvModeOverride.value = if (savedTv in listOf("auto", "on", "off")) savedTv else "auto"
         }
     }
 
@@ -705,6 +711,19 @@ object AppSettings {
         val safe = mins.coerceIn(0, 240)
         _shortsDailyLimitMinutes.value = safe
         prefs?.edit()?.putInt(KEY_SHORTS_LIMIT_MIN, safe)?.apply()
+    }
+
+    fun setTvModeOverride(mode: String) {
+        val safe = if (mode in listOf("auto", "on", "off")) mode else "auto"
+        _tvModeOverride.value = safe
+        prefs?.edit()?.putString(KEY_TV_MODE_OVERRIDE, safe)?.apply()
+        NetworkClient.log("Режим ТВ: ${tvModeLabel(safe)}")
+    }
+
+    fun tvModeLabel(mode: String): String = when (mode) {
+        "on" -> "Вкл"
+        "off" -> "Выкл"
+        else -> "Авто"
     }
 
     fun setAskBeforeOpeningLinks(enabled: Boolean) {
@@ -1421,6 +1440,7 @@ object AppSettings {
             put(KEY_ASK_LINK_OPEN, _askBeforeOpeningLinks.value)
             put(KEY_FEED_LIVE_PREVIEW, _feedLivePreviewEnabled.value)
             put(KEY_AUTO_DL_FAV_CHANNELS, _autoDownloadFavChannels.value)
+            put(KEY_TV_MODE_OVERRIDE, _tvModeOverride.value)
         }
         val root = JSONObject().apply {
             put("app", "NothingTube")
@@ -1559,6 +1579,7 @@ object AppSettings {
             if (s.has(KEY_ASK_LINK_OPEN)) { setAskBeforeOpeningLinks(s.optBoolean(KEY_ASK_LINK_OPEN, true)); count++ }
             if (s.has(KEY_FEED_LIVE_PREVIEW)) { setFeedLivePreviewEnabled(s.optBoolean(KEY_FEED_LIVE_PREVIEW, true)); count++ }
             if (s.has(KEY_AUTO_DL_FAV_CHANNELS)) { setAutoDownloadFavChannels(s.optBoolean(KEY_AUTO_DL_FAV_CHANNELS, true)); count++ }
+            if (s.has(KEY_TV_MODE_OVERRIDE)) { setTvModeOverride(s.optString(KEY_TV_MODE_OVERRIDE, "auto")); count++ }
 
             if (includeLibrary) {
                 val lib = root.optJSONObject("library")

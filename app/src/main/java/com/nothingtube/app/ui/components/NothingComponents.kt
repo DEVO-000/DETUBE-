@@ -55,6 +55,8 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.nothingtube.app.data.AppSettings
 import com.nothingtube.app.ui.theme.NothingColors
+import com.nothingtube.app.ui.theme.tvClickable
+import com.nothingtube.app.ui.theme.tvFocusOutline
 
 private val CalmEaseOut = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 
@@ -128,7 +130,7 @@ fun NothingPillTag(
         shape = CircleShape,
         color = bg,
         border = borderStroke,
-        modifier = if (onClick != null) Modifier.clip(CircleShape).bounceClickable(scaleDown = 0.96f, haptic = false, onClick = onClick) else Modifier
+        modifier = if (onClick != null) Modifier.tvFocusOutline(shape = CircleShape, scaleOnFocus = 1.05f, borderWidth = 2.dp, accentColor = if (accent) Color.White else NothingColors.Red).clip(CircleShape).bounceClickable(scaleDown = 0.96f, haptic = false, onClick = onClick) else Modifier
     ) {
         Text(
             text = text,
@@ -174,8 +176,7 @@ fun NothingVideoCard(
         border = if (isLight) BorderStroke(0.7.dp, NothingColors.BorderSubtle) else null,
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .clickable(onClick = onClick)
+            .tvClickable(shape = RoundedCornerShape(20.dp), scaleOnFocus = 1.035f, onClick = onClick)
     ) {
         Column {
             Box(

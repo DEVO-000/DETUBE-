@@ -162,6 +162,8 @@ import com.nothingtube.app.ui.player.ActiveVideoWebHolder
 import com.nothingtube.app.ui.player.NothingPlayerScreen
 import com.nothingtube.app.ui.theme.NothingColors
 import com.nothingtube.app.ui.theme.NothingTubeTheme
+import com.nothingtube.app.ui.theme.tvClickable
+import com.nothingtube.app.ui.theme.tvFocusOutline
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -1390,7 +1392,7 @@ private fun NothingTubeApp() {
         }
     }
 
-    val forceMandatoryLogin = !isLoggedIn && hasCompletedOnboarding
+    val forceMandatoryLogin = !isLoggedIn && hasCompletedOnboarding && !com.nothingtube.app.ui.theme.isTvModeActive(context)
     if (showLoginScreen || forceMandatoryLogin) {
         Box(modifier = Modifier.fillMaxSize().background(NothingColors.Black)) {
             GoogleLoginScreen(
@@ -1917,6 +1919,7 @@ private fun NothingTubeApp() {
                 tabOrder = navTabOrder,
                 hiddenTabs = hiddenNavTabs,
                 isYoutubePreset = isYoutubePreset,
+                isTvMode = adaptive.isTvMode,
                 chatsBadgeCount = chatsBadgeCount,
                 onSelectTab = { selectedTab = it }
             )
@@ -2142,8 +2145,7 @@ private fun NothingTubeApp() {
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable { runSearch(q) }
+                                    .tvClickable(shape = RoundedCornerShape(12.dp), scaleOnFocus = 1.015f) { runSearch(q) }
                                     .padding(horizontal = 8.dp, vertical = 11.dp)
                             ) {
                                 Icon(
@@ -2188,8 +2190,7 @@ private fun NothingTubeApp() {
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable { runSearch(sug) }
+                                    .tvClickable(shape = RoundedCornerShape(12.dp), scaleOnFocus = 1.015f) { runSearch(sug) }
                                     .padding(horizontal = 8.dp, vertical = 11.dp)
                             ) {
                                 Icon(
@@ -2410,14 +2411,20 @@ private fun NothingTubeApp() {
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
-                                    .size(36.dp)
+                                    .size(adaptive.headerIconDp)
+                                    .tvFocusOutline(shape = CircleShape, scaleOnFocus = 1.08f, borderWidth = 2.dp)
                                     .clip(CircleShape)
                                     .background(hdrBtnFill)
                                     .border(0.8.dp, hdrBtnRim, CircleShape)
-                                    .bounceClickable(scaleDown = 0.90f) {
-                                        showNotificationsScreen = true
-                                        if (notificationsList.isEmpty()) notifRefreshNonce++
-                                    }
+                                    .then(
+                                        if (adaptive.isTvMode) Modifier.clickable {
+                                            showNotificationsScreen = true
+                                            if (notificationsList.isEmpty()) notifRefreshNonce++
+                                        } else Modifier.bounceClickable(scaleDown = 0.90f) {
+                                            showNotificationsScreen = true
+                                            if (notificationsList.isEmpty()) notifRefreshNonce++
+                                        }
+                                    )
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.NotificationsNone,
@@ -2441,7 +2448,8 @@ private fun NothingTubeApp() {
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
-                                    .size(36.dp)
+                                    .size(adaptive.headerIconDp)
+                                    .tvFocusOutline(shape = CircleShape, scaleOnFocus = 1.08f, borderWidth = 2.dp)
                                     .clip(CircleShape)
                                     .background(hdrBtnFill)
                                     .border(
@@ -2449,7 +2457,10 @@ private fun NothingTubeApp() {
                                         if (watchPartyState.isActive) androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFF30D158), Color(0x6630D158))) else hdrBtnRim,
                                         CircleShape
                                     )
-                                    .bounceClickable(scaleDown = 0.90f) { showWatchPartyDialog = true }
+                                    .then(
+                                        if (adaptive.isTvMode) Modifier.clickable { showWatchPartyDialog = true }
+                                        else Modifier.bounceClickable(scaleDown = 0.90f) { showWatchPartyDialog = true }
+                                    )
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Groups,
@@ -2472,14 +2483,20 @@ private fun NothingTubeApp() {
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .size(36.dp)
+                                .size(adaptive.headerIconDp)
+                                .tvFocusOutline(shape = CircleShape, scaleOnFocus = 1.08f, borderWidth = 2.dp)
                                 .clip(CircleShape)
                                 .background(hdrBtnFill)
                                 .border(0.8.dp, hdrBtnRim, CircleShape)
-                                .bounceClickable(scaleDown = 0.90f) {
-                                    isSearchOpen = true
-                                    showSearchSuggestions = true
-                                }
+                                .then(
+                                    if (adaptive.isTvMode) Modifier.clickable {
+                                        isSearchOpen = true
+                                        showSearchSuggestions = true
+                                    } else Modifier.bounceClickable(scaleDown = 0.90f) {
+                                        isSearchOpen = true
+                                        showSearchSuggestions = true
+                                    }
+                                )
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Search,
@@ -2700,15 +2717,15 @@ private fun NothingTubeApp() {
                                         val isLightT = NothingColors.isLightTheme
                                         Box(
                                             modifier = Modifier
-                                                .clip(CircleShape)
                                                 .background(
                                                     when {
                                                         sel && isLightT -> Color(0xFFE8E8E8)
                                                         sel -> Color(0xFF282828)
                                                         else -> Color.Transparent
-                                                    }
+                                                    },
+                                                    CircleShape
                                                 )
-                                                .clickable {
+                                                .tvClickable(shape = CircleShape, scaleOnFocus = 1.05f, borderWidth = 2.dp) {
                                                     if (selectedCategory != cat) {
                                                         NothingHaptics.tick()
                                                         selectedCategory = cat
@@ -4528,6 +4545,7 @@ private fun AdaptiveFoldNavRail(
     tabOrder: List<String>,
     hiddenTabs: Set<String>,
     isYoutubePreset: Boolean,
+    isTvMode: Boolean = false,
     chatsBadgeCount: Int,
     onSelectTab: (String) -> Unit
 ) {
@@ -4559,12 +4577,12 @@ private fun AdaptiveFoldNavRail(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier
-                .width(78.dp)
+                .width(if (isTvMode) 92.dp else 78.dp)
                 .fillMaxHeight()
                 .background(railBg)
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(vertical = 14.dp, horizontal = 6.dp)
+                .padding(vertical = if (isTvMode) 18.dp else 14.dp, horizontal = if (isTvMode) 8.dp else 6.dp)
         ) {
             items.forEach { tab ->
                 val selected = tab.id == activeTab
@@ -4578,20 +4596,19 @@ private fun AdaptiveFoldNavRail(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(pillBg)
-                        .clickable {
+                        .background(pillBg, RoundedCornerShape(14.dp))
+                        .tvClickable(shape = RoundedCornerShape(14.dp), scaleOnFocus = 1.06f, borderWidth = 2.dp) {
                             NothingHaptics.tick()
                             onSelectTab(tab.id)
                         }
-                        .padding(vertical = 10.dp, horizontal = 4.dp)
+                        .padding(vertical = if (isTvMode) 12.dp else 10.dp, horizontal = 4.dp)
                 ) {
                     Box {
                         Icon(
                             imageVector = tab.icon,
                             contentDescription = tab.label,
                             tint = fg,
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier.size(if (isTvMode) 24.dp else 22.dp)
                         )
                         if (tab.id == "chats" && chatsBadgeCount > 0) {
                             Box(
@@ -4608,7 +4625,7 @@ private fun AdaptiveFoldNavRail(
                         text = tab.label,
                         color = fg,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                        fontSize = 10.sp,
+                        fontSize = if (isTvMode) 11.sp else 10.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
