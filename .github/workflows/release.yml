@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Версия релиза (например, v1.56)'
+        description: 'Версия релиза (например, v2.4.4)'
         required: true
         type: string
 
@@ -59,7 +59,7 @@ jobs:
             echo "signed=false" >> $GITHUB_OUTPUT
           fi
 
-      - name: Build APK
+      - name: Build Mobile & TV APKs
         env:
           NOTHINGTUBE_KEYSTORE_PATH: ${{ steps.sign.outputs.signed == 'true' && 'release.jks' || '' }}
           NOTHINGTUBE_STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -69,11 +69,13 @@ jobs:
           sed -i '/android.aapt2FromMavenOverride/d' gradle.properties
           chmod +x gradlew
           if [ "${{ steps.sign.outputs.signed }}" = "true" ]; then
-            ./gradlew assembleRelease --no-daemon
-            cp app/build/outputs/apk/release/app-release.apk "NothingTube-${{ steps.meta.outputs.tag }}.apk"
+            ./gradlew assembleMobileRelease assembleTvRelease --no-daemon
+            cp app/build/outputs/apk/mobile/release/app-mobile-release.apk "NothingTube-${{ steps.meta.outputs.tag }}.apk"
+            cp app/build/outputs/apk/tv/release/app-tv-release.apk "NothingTube-TV-${{ steps.meta.outputs.tag }}.apk"
           else
-            ./gradlew assembleDebug --no-daemon
-            cp app/build/outputs/apk/debug/app-debug.apk "NothingTube-${{ steps.meta.outputs.tag }}.apk"
+            ./gradlew assembleMobileDebug assembleTvDebug --no-daemon
+            cp app/build/outputs/apk/mobile/debug/app-mobile-debug.apk "NothingTube-${{ steps.meta.outputs.tag }}.apk"
+            cp app/build/outputs/apk/tv/debug/app-tv-debug.apk "NothingTube-TV-${{ steps.meta.outputs.tag }}.apk"
           fi
 
       - name: Extract changelog for tag
@@ -101,6 +103,7 @@ jobs:
                   notes = '### Изменения\n' + log
               except Exception:
                   notes = f'Обновление NothingTube {tag}'
+          notes += '\n\n### Файлы релиза\n- `NothingTube-' + tag + '.apk` — версия для смартфонов, складных экранов и планшетов\n- `NothingTube-TV-' + tag + '.apk` — отдельная версия для Android TV / Google TV'
           if os.environ.get('IS_SIGNED') != 'true':
               notes += '\n\n> ⚠️ Сборка подписана временным debug-ключом. Добавьте KEYSTORE_BASE64 в Secrets репозитория для постоянной подписи.'
           open('release_notes.md', 'w', encoding='utf-8').write(notes + '\n')
@@ -112,7 +115,9 @@ jobs:
           tag_name: ${{ steps.meta.outputs.tag }}
           name: NothingTube ${{ steps.meta.outputs.tag }}
           body_path: release_notes.md
-          files: NothingTube-${{ steps.meta.outputs.tag }}.apk
+          files: |
+            NothingTube-${{ steps.meta.outputs.tag }}.apk
+            NothingTube-TV-${{ steps.meta.outputs.tag }}.apk
           draft: false
           prerelease: ${{ steps.meta.outputs.is_prerelease == 'true' }}
           make_latest: ${{ steps.meta.outputs.make_latest }}

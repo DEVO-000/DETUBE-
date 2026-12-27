@@ -13,6 +13,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.nothingtube.app.BuildConfig
 import com.nothingtube.app.data.AppSettings
 
 enum class ScreenSizeTier {
@@ -57,6 +58,7 @@ fun isAndroidTvDevice(context: Context): Boolean {
 }
 
 fun isTvModeActive(context: Context): Boolean {
+    if (BuildConfig.IS_TV_BUILD) return true
     return when (AppSettings.tvModeOverride.value) {
         "on" -> true
         "off" -> false
@@ -80,7 +82,8 @@ fun rememberAdaptiveLayout(): AdaptiveLayoutSpec {
     val h = cfg.screenHeightDp
     val minSide = minOf(w, h)
     val isTv = remember(tvOverride, context) {
-        when (tvOverride) {
+        if (BuildConfig.IS_TV_BUILD) true
+        else when (tvOverride) {
             "on" -> true
             "off" -> false
             else -> isAndroidTvDevice(context)

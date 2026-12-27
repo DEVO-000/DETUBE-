@@ -24,7 +24,7 @@
         android:hardwareAccelerated="true"
         android:resizeableActivity="true"
         android:icon="@mipmap/ic_launcher"
-        android:label="@string/app_name"
+        android:label="${appLabel}"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.NothingTube">
@@ -65,7 +65,7 @@
             android:enabled="true"
             android:exported="true"
             android:icon="@mipmap/ic_launcher"
-            android:label="@string/app_name"
+            android:label="${appLabel}"
             android:roundIcon="@mipmap/ic_launcher_round"
             android:targetActivity=".MainActivity">
             <intent-filter>
@@ -79,7 +79,7 @@
             android:enabled="false"
             android:exported="true"
             android:icon="@mipmap/ic_launcher_newyear"
-            android:label="@string/app_name"
+            android:label="${appLabel}"
             android:roundIcon="@mipmap/ic_launcher_newyear"
             android:targetActivity=".MainActivity">
             <intent-filter>
@@ -93,7 +93,7 @@
             android:enabled="false"
             android:exported="true"
             android:icon="@mipmap/ic_launcher_youtube"
-            android:label="@string/app_name"
+            android:label="${appLabel}"
             android:roundIcon="@mipmap/ic_launcher_youtube"
             android:targetActivity=".MainActivity">
             <intent-filter>
@@ -107,7 +107,7 @@
             android:enabled="false"
             android:exported="true"
             android:icon="@mipmap/ic_launcher_mono"
-            android:label="@string/app_name"
+            android:label="${appLabel}"
             android:roundIcon="@mipmap/ic_launcher_mono"
             android:targetActivity=".MainActivity">
             <intent-filter>
@@ -121,7 +121,7 @@
             android:enabled="false"
             android:exported="true"
             android:icon="@mipmap/ic_launcher_neon"
-            android:label="@string/app_name"
+            android:label="${appLabel}"
             android:roundIcon="@mipmap/ic_launcher_neon"
             android:targetActivity=".MainActivity">
             <intent-filter>

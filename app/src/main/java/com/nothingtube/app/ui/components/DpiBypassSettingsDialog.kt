@@ -60,7 +60,10 @@ import androidx.compose.ui.window.DialogProperties
 import com.nothingtube.app.data.AppSettings
 import com.nothingtube.app.data.NativeByeDpiEngine
 import com.nothingtube.app.data.NothingDpiProxy
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import com.nothingtube.app.ui.theme.NothingColors
+import com.nothingtube.app.ui.theme.tvClickable
 import kotlinx.coroutines.launch
 
 @Composable
@@ -1393,12 +1396,13 @@ fun DevConsoleDialog(
         }
     }
 
+    val isTvDev = remember { com.nothingtube.app.ui.theme.isTvModeActive(context) }
     val devMaxH = (LocalConfiguration.current.screenHeightDp * 0.82f).coerceIn(380f, 760f).dp
     val devAccent = readableDevAccent(NothingColors.Red, NothingColors.isLightTheme)
     val devBtnText = if (NothingColors.Red.luminance() > 0.62f) Color.Black else Color.White
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = isTvDev)
     ) {
         Box(
             contentAlignment = Alignment.Center,
@@ -1480,6 +1484,42 @@ fun DevConsoleDialog(
                 Spacer(modifier = Modifier.height(12.dp))
 
                 if (!unlocked) {
+                    val passFocusRequester = remember { androidx.compose.ui.focus.FocusRequester() }
+                    val kbController = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+                    val localView = androidx.compose.ui.platform.LocalView.current
+                    fun showSoftKeyboardNow() {
+                        try { passFocusRequester.requestFocus() } catch (_: Throwable) {}
+                        kbController?.show()
+                        try {
+                            val imm = context.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager
+                            imm?.showSoftInput(localView, android.view.inputmethod.InputMethodManager.SHOW_FORCED)
+                        } catch (_: Throwable) {}
+                    }
+                    fun attemptUnlock() {
+                        if (lockSeconds > 0) return
+                        if (com.nothingtube.app.data.DevModeManager.verifyPassword(passInput)) {
+                            com.nothingtube.app.data.NothingHaptics.confirm()
+                            kbController?.hide()
+                            passInput = ""
+                            authError = null
+                            failCount = 0
+                        } else {
+                            com.nothingtube.app.data.NothingHaptics.tap()
+                            failCount += 1
+                            passInput = ""
+                            if (failCount >= 5) {
+                                failCount = 0
+                                lockSeconds = 15
+                                authError = null
+                            } else {
+                                authError = "Неверный пароль (попытка $failCount/5)"
+                            }
+                        }
+                    }
+                    LaunchedEffect(Unit) {
+                        kotlinx.coroutines.delay(180L)
+                        showSoftKeyboardNow()
+                    }
                     androidx.compose.material3.OutlinedTextField(
                         value = passInput,
                         onValueChange = {
@@ -1497,7 +1537,11 @@ fun DevConsoleDialog(
                         enabled = lockSeconds == 0,
                         visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                            keyboardType = androidx.compose.ui.text.input.KeyboardType.Password
+                            keyboardType = androidx.compose.ui.text.input.KeyboardType.Password,
+                            imeAction = androidx.compose.ui.text.input.ImeAction.Done
+                        ),
+                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                            onDone = { attemptUnlock() }
                         ),
                         shape = RoundedCornerShape(14.dp),
                         colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
@@ -1509,7 +1553,18 @@ fun DevConsoleDialog(
                             unfocusedTextColor = NothingColors.White,
                             cursorColor = NothingColors.Red
                         ),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(passFocusRequester)
+                            .onPreviewKeyEvent { ev ->
+                                if (ev.nativeKeyEvent.action == android.view.KeyEvent.ACTION_DOWN &&
+                                    (ev.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER ||
+                                        ev.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_ENTER)
+                                ) {
+                                    showSoftKeyboardNow()
+                                }
+                                false
+                            }
                     )
                     if (lockSeconds > 0) {
                         Spacer(modifier = Modifier.height(8.dp))
@@ -1528,31 +1583,34 @@ fun DevConsoleDialog(
                             fontSize = 11.sp
                         )
                     }
-                    Spacer(modifier = Modifier.height(14.dp))
+                    if (isTvDev) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(NothingColors.SurfaceElevated, CircleShape)
+                                .border(1.dp, NothingColors.Border, CircleShape)
+                                .tvClickable(shape = CircleShape, scaleOnFocus = 1.03f) { showSoftKeyboardNow() }
+                                .padding(vertical = 10.dp)
+                        ) {
+                            Text(
+                                text = "ОТКРЫТЬ КЛАВИАТУРУ",
+                                color = NothingColors.White,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 10.5.sp
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(CircleShape)
-                            .background(if (lockSeconds == 0) NothingColors.Red else NothingColors.SurfaceElevated)
-                            .clickable(enabled = lockSeconds == 0) {
-                                if (com.nothingtube.app.data.DevModeManager.verifyPassword(passInput)) {
-                                    com.nothingtube.app.data.NothingHaptics.confirm()
-                                    passInput = ""
-                                    authError = null
-                                    failCount = 0
-                                } else {
-                                    com.nothingtube.app.data.NothingHaptics.tap()
-                                    failCount += 1
-                                    passInput = ""
-                                    if (failCount >= 5) {
-                                        failCount = 0
-                                        lockSeconds = 15
-                                        authError = null
-                                    } else {
-                                        authError = "Неверный пароль (попытка $failCount/5)"
-                                    }
-                                }
+                            .background(if (lockSeconds == 0) NothingColors.Red else NothingColors.SurfaceElevated, CircleShape)
+                            .tvClickable(shape = CircleShape, scaleOnFocus = 1.03f, accentColor = Color.White, enabled = lockSeconds == 0) {
+                                attemptUnlock()
                             }
                             .padding(vertical = 11.dp)
                     ) {

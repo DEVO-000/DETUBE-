@@ -11,6 +11,7 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,13 +27,18 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -46,18 +52,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.nothingtube.app.data.AppSettings
 import com.nothingtube.app.data.NothingDpiProxy
+import com.nothingtube.app.data.TvAccountPairingManager
 import com.nothingtube.app.data.UiStyleManager
 import com.nothingtube.app.data.YouTubeAuthManager
 import com.nothingtube.app.ui.theme.NothingColors
+import com.nothingtube.app.ui.theme.isTvModeActive
+import com.nothingtube.app.ui.theme.tvClickable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -74,9 +86,185 @@ fun GoogleLoginScreen(
 ) {
     val loginContext = androidx.compose.ui.platform.LocalContext.current
     val loginScope = androidx.compose.runtime.rememberCoroutineScope()
+    val isTvMode = remember { isTvModeActive(loginContext) }
+    var useWebViewOnTv by remember { mutableStateOf(false) }
     var sendingLoginErr by remember { mutableStateOf(false) }
     var loginErrStatus by remember { mutableStateOf<String?>(null) }
     val isYtMode = UiStyleManager.uiPreset.collectAsState().value == "youtube"
+    val screenBg = if (isYtMode) (if (NothingColors.isLightTheme) Color.White else Color(0xFF0F0F0F)) else NothingColors.Black
+    val accentCol = if (isYtMode) Color(0xFFFF0033) else NothingColors.Red
+
+    if (isTvMode && !useWebViewOnTv) {
+        var pairCode by remember { mutableStateOf(TvAccountPairingManager.generateCode()) }
+        var pairStatus by remember { mutableStateOf("Подготовка кода...") }
+        var pairReady by remember { mutableStateOf(false) }
+        var pairNonce by remember { mutableIntStateOf(0) }
+        val refreshFocus = remember { FocusRequester() }
+
+        LaunchedEffect(pairCode, pairNonce) {
+            pairReady = false
+            pairStatus = "Регистрация кода..."
+            val reg = TvAccountPairingManager.registerTvWaitingCode(loginContext, pairCode)
+            if (reg.isFailure) {
+                pairStatus = "Нет связи с облаком (${reg.exceptionOrNull()?.message ?: "сбой"}) — попробуй обновить код или войти через браузер"
+                return@LaunchedEffect
+            }
+            pairReady = true
+            pairStatus = "Ожидание подтверждения со смартфона..."
+            while (true) {
+                delay(2_200L)
+                val received = TvAccountPairingManager.pollPairedAccount(loginContext, pairCode)
+                if (received != null) {
+                    val ok = YouTubeAuthManager.importPairedAccount(
+                        cookie = received.cookie,
+                        name = received.name,
+                        handle = received.handle,
+                        avatarUrl = received.avatarUrl
+                    )
+                    if (ok) {
+                        pairStatus = "Вход выполнен!"
+                        onSuccess()
+                        break
+                    }
+                }
+            }
+        }
+
+        LaunchedEffect(Unit) {
+            delay(180L)
+            try { refreshFocus.requestFocus() } catch (_: Throwable) {}
+        }
+
+        BackHandler {
+            if (!mandatory) onClose()
+        }
+
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .fillMaxSize()
+                .background(screenBg)
+                .padding(28.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(26.dp),
+                color = NothingColors.Surface,
+                border = BorderStroke(1.dp, NothingColors.Border),
+                modifier = Modifier.fillMaxWidth().widthIn(max = 680.dp)
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier.fillMaxWidth().padding(28.dp)
+                ) {
+                    Text(
+                        text = if (addAdditionalAccount) "ДОБАВИТЬ АККАУНТ НА ТВ" else "ВХОД В NOTHINGTUBE TV",
+                        color = accentCol,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        letterSpacing = 1.6.sp
+                    )
+                    Text(
+                        text = "Войдите в аккаунт Google со смартфона",
+                        color = NothingColors.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 22.sp,
+                        textAlign = TextAlign.Center
+                    )
+                    val prettyCode = "${pairCode.take(3)} ${pairCode.drop(3)}"
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(NothingColors.SurfaceElevated)
+                            .border(1.5.dp, accentCol.copy(alpha = 0.75f), RoundedCornerShape(18.dp))
+                            .padding(horizontal = 36.dp, vertical = 16.dp)
+                    ) {
+                        Text(
+                            text = prettyCode,
+                            color = NothingColors.White,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 38.sp,
+                            letterSpacing = 6.sp
+                        )
+                    }
+                    Text(
+                        text = "1. Откройте NothingTube на телефоне\n2. Перейдите в Настройки → Аккаунт и данные → Войти на телевизоре\n3. Введите этот 6-значный код — вход выполнится сам",
+                        color = NothingColors.TextSecondary,
+                        fontSize = 14.sp,
+                        lineHeight = 21.sp,
+                        textAlign = TextAlign.Center
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (pairReady) {
+                            CircularProgressIndicator(
+                                color = accentCol,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        Text(
+                            text = pairStatus,
+                            color = if (pairReady) Color(0xFF30D158) else Color(0xFFFFB300),
+                            fontSize = 13.sp,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .focusRequester(refreshFocus)
+                                .background(accentCol, CircleShape)
+                                .tvClickable(shape = CircleShape, scaleOnFocus = 1.06f, accentColor = Color.White) {
+                                    pairCode = TvAccountPairingManager.generateCode()
+                                    pairNonce++
+                                }
+                                .padding(horizontal = 20.dp, vertical = 12.dp)
+                        ) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Новый код", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .background(NothingColors.SurfaceElevated, CircleShape)
+                                .border(1.dp, NothingColors.Border, CircleShape)
+                                .tvClickable(shape = CircleShape, scaleOnFocus = 1.06f) {
+                                    useWebViewOnTv = true
+                                }
+                                .padding(horizontal = 20.dp, vertical = 12.dp)
+                        ) {
+                            Icon(Icons.Rounded.Public, contentDescription = null, tint = NothingColors.White, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Войти через браузер", color = NothingColors.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                        }
+                        if (!mandatory) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .background(NothingColors.SurfaceElevated, CircleShape)
+                                    .border(1.dp, NothingColors.Border, CircleShape)
+                                    .tvClickable(shape = CircleShape, scaleOnFocus = 1.06f, onClick = onClose)
+                                    .padding(horizontal = 18.dp, vertical = 12.dp)
+                            ) {
+                                Text("Отмена", color = NothingColors.TextSecondary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
+
     var statusHint by remember { mutableStateOf(if (addAdditionalAccount) "Войди в новый аккаунт Google" else "Войди в Google — окно закроется само") }
     var errorText by remember { mutableStateOf<String?>(null) }
     var failedUrl by remember { mutableStateOf<String?>(null) }
@@ -140,6 +328,8 @@ fun GoogleLoginScreen(
         val wv = webViewRef
         if (errorText == null && wv != null && wv.canGoBack()) {
             wv.goBack()
+        } else if (isTvMode && useWebViewOnTv) {
+            useWebViewOnTv = false
         } else if (!mandatory) {
             onClose()
         } else {
@@ -161,9 +351,6 @@ fun GoogleLoginScreen(
             webViewRef = null
         }
     }
-
-    val screenBg = if (isYtMode) (if (NothingColors.isLightTheme) Color.White else Color(0xFF0F0F0F)) else NothingColors.Black
-    val accentCol = if (isYtMode) Color(0xFFFF0033) else NothingColors.Red
 
     Column(
         modifier = Modifier
@@ -200,16 +387,28 @@ fun GoogleLoginScreen(
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (isTvMode) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .background(accentCol, CircleShape)
+                            .tvClickable(shape = CircleShape, scaleOnFocus = 1.05f, accentColor = Color.White) {
+                                useWebViewOnTv = false
+                            }
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Text("Вход по коду", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
+                }
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .size(36.dp)
-                        .clip(CircleShape)
-                        .background(if (isYtMode) Color.Transparent else NothingColors.SurfaceElevated)
-                        .clickable {
+                        .background(if (isYtMode) Color.Transparent else NothingColors.SurfaceElevated, CircleShape)
+                        .tvClickable(shape = CircleShape, scaleOnFocus = 1.08f) {
                             errorText = null
                             failedUrl = null
-                            if (checkAndFinish()) return@clickable
+                            if (checkAndFinish()) return@tvClickable
                             webViewRef?.reload()
                         }
                 ) {
@@ -225,9 +424,8 @@ fun GoogleLoginScreen(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .size(36.dp)
-                            .clip(CircleShape)
-                            .background(if (isYtMode) Color.Transparent else NothingColors.SurfaceElevated)
-                            .clickable(onClick = onClose)
+                            .background(if (isYtMode) Color.Transparent else NothingColors.SurfaceElevated, CircleShape)
+                            .tvClickable(shape = CircleShape, scaleOnFocus = 1.08f, onClick = onClose)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
@@ -270,10 +468,9 @@ fun GoogleLoginScreen(
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Box(
                     modifier = Modifier
-                        .clip(CircleShape)
-                        .background(NothingColors.SurfaceElevated)
+                        .background(NothingColors.SurfaceElevated, CircleShape)
                         .border(1.dp, if (compatUaMode) accentCol else NothingColors.Border, CircleShape)
-                        .clickable {
+                        .tvClickable(shape = CircleShape, scaleOnFocus = 1.05f) {
                             compatUaMode = !compatUaMode
                             errorText = null
                             failedUrl = null
@@ -294,10 +491,9 @@ fun GoogleLoginScreen(
                 if (!vpnActive && (effDpiMode != "off" || loginDpiPaused)) {
                     Box(
                         modifier = Modifier
-                            .clip(CircleShape)
-                            .background(NothingColors.SurfaceElevated)
+                            .background(NothingColors.SurfaceElevated, CircleShape)
                             .border(1.dp, NothingColors.Border, CircleShape)
-                            .clickable {
+                            .tvClickable(shape = CircleShape, scaleOnFocus = 1.05f) {
                                 NothingDpiProxy.setLoginBypassPaused(!loginDpiPaused)
                                 errorText = null
                                 failedUrl = null
@@ -327,6 +523,8 @@ fun GoogleLoginScreen(
             AndroidView(
                 factory = { ctx ->
                     WebView(ctx).apply {
+                        isFocusable = true
+                        isFocusableInTouchMode = true
                         setBackgroundColor(android.graphics.Color.BLACK)
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
@@ -397,6 +595,7 @@ fun GoogleLoginScreen(
                         } else {
                             loadUrl(LOGIN_URL)
                         }
+                        post { requestFocus() }
                         webViewRef = this
                     }
                 },
@@ -441,10 +640,9 @@ fun GoogleLoginScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(accentCol)
-                                .clickable {
-                                    if (checkAndFinish()) return@clickable
+                                .background(accentCol, RoundedCornerShape(12.dp))
+                                .tvClickable(shape = RoundedCornerShape(12.dp), scaleOnFocus = 1.05f, accentColor = Color.White) {
+                                    if (checkAndFinish()) return@tvClickable
                                     errorText = null
                                     webViewRef?.loadUrl("https://m.youtube.com/")
                                 }
@@ -454,10 +652,9 @@ fun GoogleLoginScreen(
                         }
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(NothingColors.SurfaceElevated)
+                                .background(NothingColors.SurfaceElevated, RoundedCornerShape(12.dp))
                                 .border(1.dp, NothingColors.Border, RoundedCornerShape(12.dp))
-                                .clickable { resetSessionAndReload() }
+                                .tvClickable(shape = RoundedCornerShape(12.dp), scaleOnFocus = 1.05f) { resetSessionAndReload() }
                                 .padding(horizontal = 16.dp, vertical = 11.dp)
                         ) {
                             Text("Сбросить сессию", color = NothingColors.White, fontSize = 12.5.sp)
@@ -466,10 +663,9 @@ fun GoogleLoginScreen(
                     Spacer(modifier = Modifier.height(10.dp))
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(NothingColors.SurfaceElevated)
+                            .background(NothingColors.SurfaceElevated, RoundedCornerShape(12.dp))
                             .border(1.dp, NothingColors.Border, RoundedCornerShape(12.dp))
-                            .clickable {
+                            .tvClickable(shape = RoundedCornerShape(12.dp), scaleOnFocus = 1.05f) {
                                 compatUaMode = !compatUaMode
                                 errorText = null
                                 failedUrl = null
@@ -490,10 +686,9 @@ fun GoogleLoginScreen(
                     Spacer(modifier = Modifier.height(10.dp))
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(NothingColors.SurfaceElevated)
+                            .background(NothingColors.SurfaceElevated, RoundedCornerShape(12.dp))
                             .border(1.dp, accentCol.copy(alpha = 0.7f), RoundedCornerShape(12.dp))
-                            .clickable(enabled = !sendingLoginErr) {
+                            .tvClickable(shape = RoundedCornerShape(12.dp), scaleOnFocus = 1.05f, enabled = !sendingLoginErr) {
                                 sendingLoginErr = true
                                 loginErrStatus = "Отправка ошибки..."
                                 loginScope.launch {
@@ -524,10 +719,9 @@ fun GoogleLoginScreen(
                         Spacer(modifier = Modifier.height(10.dp))
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(NothingColors.SurfaceElevated)
+                                .background(NothingColors.SurfaceElevated, RoundedCornerShape(12.dp))
                                 .border(1.dp, Color(0xFFFFB300), RoundedCornerShape(12.dp))
-                                .clickable {
+                                .tvClickable(shape = RoundedCornerShape(12.dp), scaleOnFocus = 1.05f) {
                                     NothingDpiProxy.setLoginBypassPaused(!loginDpiPaused)
                                     errorText = null
                                     failedUrl = null

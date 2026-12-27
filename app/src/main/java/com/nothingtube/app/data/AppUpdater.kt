@@ -136,7 +136,7 @@ object AppUpdater {
                     if (f.name.endsWith(".part") && !_state.value.isDownloading) {
                         f.delete()
                     } else if (f.name.startsWith("NothingTube_") && f.name.endsWith(".apk")) {
-                        val tag = f.name.removePrefix("NothingTube_").removeSuffix(".apk")
+                        val tag = f.name.removePrefix("NothingTube_TV_").removePrefix("NothingTube_").removeSuffix(".apk")
                         if (compareVersions(tag, currentVer) <= 0) {
                             f.delete()
                         }
@@ -307,8 +307,9 @@ object AppUpdater {
                 if (old.isFile) old.delete()
             }
             val safeTag = release.tagName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
-            val partFile = File(dir, "NothingTube_$safeTag.apk.part")
-            val finalFile = File(dir, "NothingTube_$safeTag.apk")
+            val prefix = if (com.nothingtube.app.BuildConfig.IS_TV_BUILD) "NothingTube_TV_" else "NothingTube_"
+            val partFile = File(dir, "${prefix}$safeTag.apk.part")
+            val finalFile = File(dir, "${prefix}$safeTag.apk")
 
             try {
                 var lastErr: Throwable? = null
@@ -495,7 +496,8 @@ object AppUpdater {
 
     private fun findCachedApk(context: Context, tagName: String): File? {
         val safeTag = tagName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
-        val f = File(File(context.cacheDir, "updates"), "NothingTube_$safeTag.apk")
+        val prefix = if (com.nothingtube.app.BuildConfig.IS_TV_BUILD) "NothingTube_TV_" else "NothingTube_"
+        val f = File(File(context.cacheDir, "updates"), "${prefix}$safeTag.apk")
         return if (f.exists() && f.length() > 100_000L) f else null
     }
 
@@ -509,9 +511,13 @@ object AppUpdater {
         val publishedAt = json.optString("published_at", "").take(10)
         val isPre = json.optBoolean("prerelease", false) || isBetaTag(tag)
 
+        val isTvBuild = com.nothingtube.app.BuildConfig.IS_TV_BUILD
         var apkUrl: String? = null
         var apkName: String? = null
         var apkSize = 0L
+        var fallbackUrl: String? = null
+        var fallbackName: String? = null
+        var fallbackSize = 0L
         val assets = json.optJSONArray("assets")
         if (assets != null) {
             for (i in 0 until assets.length()) {
@@ -519,12 +525,25 @@ object AppUpdater {
                 val aName = a.optString("name", "").trim()
                 val dlUrl = a.optString("browser_download_url", "").trim()
                 if (aName.endsWith(".apk", ignoreCase = true) && dlUrl.startsWith("http")) {
-                    apkUrl = dlUrl
-                    apkName = aName
-                    apkSize = a.optLong("size", 0L)
-                    break
+                    val isTvAsset = aName.contains("-tv-", ignoreCase = true) || aName.contains("_tv_", ignoreCase = true) || aName.contains("tv-", ignoreCase = true)
+                    if (fallbackUrl == null) {
+                        fallbackUrl = dlUrl
+                        fallbackName = aName
+                        fallbackSize = a.optLong("size", 0L)
+                    }
+                    if (isTvBuild == isTvAsset) {
+                        apkUrl = dlUrl
+                        apkName = aName
+                        apkSize = a.optLong("size", 0L)
+                        break
+                    }
                 }
             }
+        }
+        if (apkUrl == null && !isTvBuild) {
+            apkUrl = fallbackUrl
+            apkName = fallbackName
+            apkSize = fallbackSize
         }
         return UpdateReleaseInfo(
             tagName = tag,
@@ -724,8 +743,19 @@ object AppUpdater {
             .replace(Regex("\\n{3,}"), "\n\n")
             .trim()
 
+        val isTvBuild = com.nothingtube.app.BuildConfig.IS_TV_BUILD
         val apkRegex = Regex("href=\\x22(/[^\\x22]+/releases/download/[^\\x22]+\\.apk)\\x22", RegexOption.IGNORE_CASE)
-        var apkPath = apkRegex.find(pageHtml)?.groupValues?.get(1)
+        fun pickFlavorApk(htmlStr: String): String? {
+            val all = apkRegex.findAll(htmlStr).map { it.groupValues[1] }.toList()
+            if (all.isEmpty()) return null
+            val matched = all.firstOrNull { p ->
+                val nm = p.substringAfterLast('/')
+                val isTvAsset = nm.contains("-tv-", ignoreCase = true) || nm.contains("_tv_", ignoreCase = true) || nm.contains("tv-", ignoreCase = true)
+                isTvAsset == isTvBuild
+            }
+            return matched ?: if (!isTvBuild) all.firstOrNull() else null
+        }
+        var apkPath = pickFlavorApk(pageHtml)
 
         if (apkPath.isNullOrBlank()) {
             val encTag = try {
@@ -746,7 +776,7 @@ object AppUpdater {
                 updaterApiClient.newCall(aReq).execute().use { aResp ->
                     if (aResp.isSuccessful) {
                         val aHtml = aResp.body?.string().orEmpty()
-                        apkPath = apkRegex.find(aHtml)?.groupValues?.get(1)
+                        apkPath = pickFlavorApk(aHtml)
                     }
                 }
             } catch (_: Throwable) {

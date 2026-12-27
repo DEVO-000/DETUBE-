@@ -11,12 +11,28 @@ android {
         applicationId = "com.nothingtube.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 189
-        versionName = "2.4.3"
+        versionCode = 190
+        versionName = "2.4.4"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
             useSupportLibrary = true
+        }
+    }
+
+    flavorDimensions += "platform"
+    productFlavors {
+        create("mobile") {
+            dimension = "platform"
+            applicationId = "com.nothingtube.app"
+            buildConfigField("boolean", "IS_TV_BUILD", "false")
+            manifestPlaceholders["appLabel"] = "NothingTube"
+        }
+        create("tv") {
+            dimension = "platform"
+            applicationId = "com.nothingtube.tv"
+            buildConfigField("boolean", "IS_TV_BUILD", "true")
+            manifestPlaceholders["appLabel"] = "NothingTube TV"
         }
     }
 
@@ -57,6 +73,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     composeOptions {

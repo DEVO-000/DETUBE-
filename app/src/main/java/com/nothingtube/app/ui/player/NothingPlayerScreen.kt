@@ -1036,9 +1036,17 @@ fun NothingPlayerScreen(
     var gestureLabel by remember(initialVideo.url) { mutableStateOf<String?>(null) }
     var gestureFraction by remember(initialVideo.url) { mutableStateOf(0f) }
     var gestureIsBrightness by remember(initialVideo.url) { mutableStateOf(true) }
+    val isTvNow = remember { com.nothingtube.app.ui.theme.isTvModeActive(context) }
+    var tvSeekBadge by remember(initialVideo.url) { mutableStateOf<String?>(null) }
+    LaunchedEffect(tvSeekBadge) {
+        if (tvSeekBadge != null) {
+            delay(900L)
+            tvSeekBadge = null
+        }
+    }
     val handleCollapse: () -> Unit = {
         NothingHaptics.tick()
-        if (appCfg.miniPlayerEnabled) {
+        if (!isTvNow && appCfg.miniPlayerEnabled) {
             onMinimize()
         } else {
             onClose()
@@ -1094,7 +1102,7 @@ fun NothingPlayerScreen(
     var selectedWebQuality by remember(initialVideo.url) { mutableStateOf("auto") }
     var controlsVisible by remember(initialVideo.url) { mutableStateOf(false) }
     var hudTouchNonce by remember(initialVideo.url) { mutableStateOf(0) }
-    var isFullscreen by remember { mutableStateOf(false) }
+    var isFullscreen by remember { mutableStateOf(isTvNow) }
     var isZoomFill by remember { mutableStateOf(false) }
     var isScreenLocked by remember(initialVideo.url) { mutableStateOf(false) }
     var showSettingsSheet by remember(initialVideo.url) { mutableStateOf(false) }
@@ -1472,6 +1480,8 @@ fun NothingPlayerScreen(
             showSettingsSheet -> showSettingsSheet = false
             showDownloadDialog -> showDownloadDialog = false
             isScreenLocked -> isScreenLocked = false
+            isTvNow && controlsVisible -> controlsVisible = false
+            isTvNow -> onClose()
             isFullscreen -> exitFullscreen()
             else -> handleCollapse()
         }
@@ -2601,7 +2611,7 @@ fun NothingPlayerScreen(
     val pipMutedNow = if (usingExo) exoMuted else webState.isMuted
 
     LaunchedEffect(currentlyPlaying, isBufferingNow, isRoadMode, isMinimized, inPip, appCfg.pipEnabled, pipBoundsRect, pipMutedNow, canGoNext, resolvedTitle, resolvedChannel) {
-        val canPip = appCfg.pipEnabled && !isRoadMode && !isMinimized && currentlyPlaying
+        val canPip = !isTvNow && appCfg.pipEnabled && !isRoadMode && !isMinimized && currentlyPlaying
         (activity as? MainActivity)?.syncPipState(
             canAutoEnter = canPip,
             isPlaying = currentlyPlaying,
@@ -3886,7 +3896,154 @@ fun NothingPlayerScreen(
                 val storyboardLevel = remember(metaState.ruMeta?.storyboardSpec, durSec) {
                     parseStoryboardSpec(metaState.ruMeta?.storyboardSpec.orEmpty(), durSec)
                 }
-                if (!compactMini && !inPip && isYtUiMode) {
+                val curControlsVisTv by rememberUpdatedState(controlsVisible)
+                val curAnyModalTv by rememberUpdatedState(showSettingsSheet || showMoreVideosDrawer || showCommentsSheet || showDownloadDialog || showWatchPartySheet || showChaptersSheet || loadTimedOut)
+                val curUsingExoTv by rememberUpdatedState(usingExo)
+                val curDurTv by rememberUpdatedState(durSec)
+                val curWebSecTv by rememberUpdatedState(webState.currentSec)
+                DisposableEffect(isTvNow, initialVideo.url) {
+                    var openedByKeyAtMs = 0L
+                    if (isTvNow) {
+                        MainActivity.onTvPlayerKeyEvent = { ev ->
+                            val kc = ev.keyCode
+                            val isDpadCenter = kc == android.view.KeyEvent.KEYCODE_DPAD_CENTER || kc == android.view.KeyEvent.KEYCODE_ENTER || kc == android.view.KeyEvent.KEYCODE_SPACE
+                            val isDpadNav = kc == android.view.KeyEvent.KEYCODE_DPAD_UP || kc == android.view.KeyEvent.KEYCODE_DPAD_DOWN || kc == android.view.KeyEvent.KEYCODE_DPAD_LEFT || kc == android.view.KeyEvent.KEYCODE_DPAD_RIGHT
+                            if (ev.action == android.view.KeyEvent.ACTION_UP && isDpadCenter && (android.os.SystemClock.elapsedRealtime() - openedByKeyAtMs) < 380L) {
+                                true
+                            } else if (ev.action != android.view.KeyEvent.ACTION_DOWN) {
+                                false
+                            } else if (curAnyModalTv) {
+                                false
+                            } else if (!curControlsVisTv) {
+                                when {
+                                    isDpadCenter -> {
+                                        openedByKeyAtMs = android.os.SystemClock.elapsedRealtime()
+                                        controlsVisible = true
+                                        hudTouchNonce++
+                                        if (curUsingExoTv) {
+                                            if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                                        } else {
+                                            webController.togglePlayPause()
+                                        }
+                                        true
+                                    }
+                                    kc == android.view.KeyEvent.KEYCODE_DPAD_LEFT || kc == android.view.KeyEvent.KEYCODE_MEDIA_REWIND -> {
+                                        val delta = -10f
+                                        tvSeekBadge = "-10 сек"
+                                        controlsVisible = true
+                                        hudTouchNonce++
+                                        if (curUsingExoTv) {
+                                            val nextMs = (exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)
+                                            exoPositionSec = nextMs / 1000f
+                                            seekHoldUntilMs = android.os.SystemClock.elapsedRealtime() + 1_100L
+                                            exoPlayer.seekTo(nextMs)
+                                        } else {
+                                            val safeT = (curWebSecTv + delta).coerceIn(0f, curDurTv.coerceAtLeast(1f))
+                                            seekHoldUntilMs = android.os.SystemClock.elapsedRealtime() + 1_800L
+                                            webController.seekTo(safeT)
+                                        }
+                                        true
+                                    }
+                                    kc == android.view.KeyEvent.KEYCODE_DPAD_RIGHT || kc == android.view.KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+                                        val delta = 10f
+                                        tvSeekBadge = "+10 сек"
+                                        controlsVisible = true
+                                        hudTouchNonce++
+                                        if (curUsingExoTv) {
+                                            val maxMs = exoPlayer.duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: Long.MAX_VALUE
+                                            val nextMs = (exoPlayer.currentPosition + 10_000L).coerceIn(0L, maxMs)
+                                            exoPositionSec = nextMs / 1000f
+                                            seekHoldUntilMs = android.os.SystemClock.elapsedRealtime() + 1_100L
+                                            exoPlayer.seekTo(nextMs)
+                                        } else {
+                                            val safeT = (curWebSecTv + delta).coerceIn(0f, curDurTv.coerceAtLeast(1f))
+                                            seekHoldUntilMs = android.os.SystemClock.elapsedRealtime() + 1_800L
+                                            webController.seekTo(safeT)
+                                        }
+                                        true
+                                    }
+                                    kc == android.view.KeyEvent.KEYCODE_DPAD_UP || kc == android.view.KeyEvent.KEYCODE_DPAD_DOWN || kc == android.view.KeyEvent.KEYCODE_MENU -> {
+                                        controlsVisible = true
+                                        hudTouchNonce++
+                                        true
+                                    }
+                                    else -> false
+                                }
+                            } else {
+                                if (isDpadNav || isDpadCenter) {
+                                    hudTouchNonce++
+                                }
+                                false
+                            }
+                        }
+                    }
+                    onDispose {
+                        if (isTvNow) MainActivity.onTvPlayerKeyEvent = null
+                    }
+                }
+                if (!compactMini && !inPip && isTvNow) {
+                    TvPlayerHudOverlay(
+                        visible = controlsVisible && isVideoReady && !showSettingsSheet && !showMoreVideosDrawer,
+                        title = resolvedTitle,
+                        channel = resolvedChannel,
+                        qualityBadge = topQualityBadge,
+                        rateLabel = rateSummary,
+                        captionsLabel = captionsSummary,
+                        audioLabel = if (com.nothingtube.app.data.YandexVotManager.isActiveFor(videoId)) "RU озвучка" else "Оригинал",
+                        isPlaying = currentlyPlaying,
+                        isBuffering = isBufferingNow && isVideoReady,
+                        isMuted = isMutedNow,
+                        canGoPrevious = canGoPrevious,
+                        canGoNext = canGoNext,
+                        currentSec = curSec,
+                        durationSec = durSec,
+                        bufferedSec = if (usingExo) (exoPlayer.bufferedPosition.coerceAtLeast(0L) / 1000f) else webState.bufferedSec,
+                        sponsorSegments = sponsorSegments,
+                        seekBadgeText = tvSeekBadge,
+                        onPlayPause = {
+                            hudTouchNonce++
+                            if (usingExo) {
+                                if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                            } else {
+                                webController.togglePlayPause()
+                            }
+                        },
+                        onSeekBy = { delta ->
+                            hudTouchNonce++
+                            tvSeekBadge = if (delta < 0f) "${delta.toInt()} сек" else "+${delta.toInt()} сек"
+                            if (usingExo) {
+                                val maxMs = exoPlayer.duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: Long.MAX_VALUE
+                                val nextMs = (exoPlayer.currentPosition + (delta * 1000f).toLong()).coerceIn(0L, maxMs)
+                                exoPositionSec = nextMs / 1000f
+                                seekHoldUntilMs = android.os.SystemClock.elapsedRealtime() + 1_100L
+                                exoPlayer.seekTo(nextMs)
+                            } else {
+                                val safeT = (webState.currentSec + delta).coerceIn(0f, durSec.coerceAtLeast(1f))
+                                seekHoldUntilMs = android.os.SystemClock.elapsedRealtime() + 1_800L
+                                webState = webState.copy(currentSec = safeT, isBuffering = true, isPlaying = false)
+                                webController.seekTo(safeT)
+                            }
+                        },
+                        onPrevious = { if (canGoPrevious) { hudTouchNonce++; onPreviousVideo(curSec) } },
+                        onNext = {
+                            if (canGoNext) {
+                                hudTouchNonce++
+                                val fromQ = if (!hasForwardHistory) com.nothingtube.app.data.PlaybackQueueManager.popNext() else null
+                                onNextVideo(curSec, fromQ ?: nextCandidate)
+                            }
+                        },
+                        onOpenQuality = { hudTouchNonce++; settingsSubPage = "quality"; showSettingsSheet = true },
+                        onOpenSpeed = { hudTouchNonce++; settingsSubPage = "speed"; showSettingsSheet = true },
+                        onOpenSubtitles = { hudTouchNonce++; settingsSubPage = "subtitles"; showSettingsSheet = true },
+                        onToggleRuDub = { hudTouchNonce++; com.nothingtube.app.data.YandexVotManager.toggleForVideo(videoId, resolvedTitle, durSec) },
+                        onToggleMute = {
+                            hudTouchNonce++
+                            if (usingExo) { exoMuted = !exoMuted; exoPlayer.volume = if (exoMuted) 0f else 1f } else webController.toggleMute()
+                        },
+                        onOpenRelated = { controlsVisible = false; showMoreVideosDrawer = true },
+                        onCloseVideo = onClose
+                    )
+                } else if (!compactMini && !inPip && isYtUiMode) {
                     YouTubeNativePlayerHud(
                         visible = controlsVisible && isVideoReady,
                         swipeGesturesEnabled = hudCfg.swipeGesturesEnabled,
@@ -5159,7 +5316,72 @@ fun NothingPlayerScreen(
                     settingsQualityEntries = settingsQualityEntries
                 )
             }
-            YouTubePlayerSettingsSheet(
+            if (isTvNow) {
+                TvPlayerSettingsModal(
+                    subPage = settingsSubPage,
+                    onSubPageChange = { settingsSubPage = it },
+                    usingExo = usingExo,
+                    qualityOptions = exactQualityOptions,
+                    selectedQualityId = currentQualitySelectedId,
+                    onSelectQuality = { id ->
+                        when {
+                            useMasterHls -> {
+                                val h = if (id == "auto") 0 else (id.toIntOrNull() ?: 0)
+                                hlsTargetHeight = h
+                                isAutoQualityMode = (h == 0)
+                                qualitySwitchToast = if (h == 0) "Режим Авто включён" else "Качество: ${formatHeightLabel(h)}"
+                            }
+                            usingExo -> {
+                                if (id == "auto") {
+                                    isAutoQualityMode = true
+                                    pendingDirectQuality = null
+                                    qualitySwitchToast = "Режим Авто включён"
+                                } else {
+                                    isAutoQualityMode = false
+                                    val picked = nativeVideoQualities.firstOrNull { it.label == id }
+                                    if (picked != null && picked.videoUrl != selectedDirectQuality?.videoUrl) pendingDirectQuality = picked
+                                }
+                            }
+                            else -> {
+                                selectedWebQuality = id
+                                qualitySwitchToast = "Качество: ${formatQualityLabel(id)}"
+                                webController.setQuality(id)
+                            }
+                        }
+                        showSettingsSheet = false
+                    },
+                    selectedRate = playbackRate,
+                    onSelectRate = { rate ->
+                        playbackRate = rate
+                        if (usingExo) exoPlayer.setPlaybackSpeed(rate) else webController.setPlaybackRate(rate)
+                        showSettingsSheet = false
+                    },
+                    captionsEnabled = isCaptionsActive,
+                    exoSubtitles = directDetails?.subtitles.orEmpty(),
+                    selectedExoSubtitle = selectedDirectSubtitle,
+                    onToggleWebCaptions = {
+                        captionsEnabled = !captionsEnabled
+                        webController.setCaptions(captionsEnabled)
+                        showSettingsSheet = false
+                    },
+                    onSelectExoSubtitle = {
+                        selectedDirectSubtitle = it
+                        showSettingsSheet = false
+                    },
+                    onReloadStream = {
+                        showSettingsSheet = false
+                        nativeErrorCount = 0
+                        forceSkipHls = false
+                        retriedAfter403 = false
+                        useWebFallback = false
+                        exoFirstFrame = false
+                        webHadReady = false
+                        webState = WebPlayerState()
+                        streamReloadNonce++
+                    },
+                    onDismiss = { showSettingsSheet = false }
+                )
+            } else YouTubePlayerSettingsSheet(
                 isFullscreen = isFullscreen,
                 subPage = settingsSubPage,
                 onSubPageChange = { settingsSubPage = it },
@@ -5456,7 +5678,16 @@ fun NothingPlayerScreen(
             ) + fadeOut(tween(140)),
             modifier = Modifier.fillMaxSize()
         ) {
-            MoreVideosDrawerOverlay(
+            if (isTvNow) {
+                TvRelatedVideosDrawer(
+                    items = if (filteredRelatedItems.isNotEmpty()) filteredRelatedItems else fallbackVideos,
+                    onSelect = { picked ->
+                        showMoreVideosDrawer = false
+                        onSelectVideo(picked, curSec)
+                    },
+                    onDismiss = { showMoreVideosDrawer = false }
+                )
+            } else MoreVideosDrawerOverlay(
                 currentVideoUrl = initialVideo.url,
                 channelName = resolvedChannel,
                 channelUrl = resolvedChannelUrl,

@@ -217,6 +217,7 @@ fun SettingsScreen(
     var previewExpanded by remember { mutableStateOf(false) }
     var statusNote by remember { mutableStateOf<String?>(null) }
     var showAccountsDialog by remember { mutableStateOf(false) }
+    var showTvPairDialog by remember { mutableStateOf(false) }
     var showAntiSpoilerDialog by remember { mutableStateOf(false) }
     var showCodecTestDialog by remember { mutableStateOf(false) }
     var showCrashTracker by remember { mutableStateOf(false) }
@@ -285,6 +286,88 @@ fun SettingsScreen(
     if (showCrashTracker) CrashTrackerDialog(onDismiss = { showCrashTracker = false })
     if (showDevConsole) com.nothingtube.app.ui.components.DevConsoleDialog(appVersion = appVersion, onDismiss = { showDevConsole = false })
 
+    if (showTvPairDialog) {
+        var tvCodeInput by remember { mutableStateOf("") }
+        var tvPairBusy by remember { mutableStateOf(false) }
+        var tvPairResult by remember { mutableStateOf<String?>(null) }
+        var tvPairOk by remember { mutableStateOf(false) }
+        Dialog(onDismissRequest = { if (!tvPairBusy) showTvPairDialog = false }) {
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = if (isLight) Color.White else Color(0xFF171922),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(20.dp)) {
+                    Text("Войти на телевизоре", color = primaryFg, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    Text(
+                        text = "Откройте NothingTube TV на телевизоре и введите 6-значный код с экрана.",
+                        color = secondaryFg,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp
+                    )
+                    androidx.compose.material3.OutlinedTextField(
+                        value = tvCodeInput,
+                        onValueChange = { raw ->
+                            tvCodeInput = raw.filter { it.isDigit() }.take(6)
+                            tvPairResult = null
+                        },
+                        placeholder = { Text("Например: 482915", color = secondaryFg, fontSize = 14.sp) },
+                        singleLine = true,
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                            keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
+                            imeAction = androidx.compose.ui.text.input.ImeAction.Done
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (!tvPairResult.isNullOrBlank()) {
+                        Text(
+                            text = tvPairResult.orEmpty(),
+                            color = if (tvPairOk) Color(0xFF30D158) else NothingColors.Red,
+                            fontSize = 12.5.sp
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(CircleShape)
+                                .background(if (isLight) Color(0xFFECEEF3) else Color(0xFF242733))
+                                .clickable(enabled = !tvPairBusy) { showTvPairDialog = false }
+                                .padding(vertical = 11.dp)
+                        ) {
+                            Text("Закрыть", color = primaryFg, fontWeight = FontWeight.Medium, fontSize = 13.5.sp)
+                        }
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .weight(1.4f)
+                                .clip(CircleShape)
+                                .background(if (tvCodeInput.length == 6 && !tvPairBusy) NothingColors.Red else Color(0xFF3A3D4A))
+                                .clickable(enabled = tvCodeInput.length == 6 && !tvPairBusy) {
+                                    tvPairBusy = true
+                                    tvPairResult = "Передача аккаунта..."
+                                    scope.launch {
+                                        val res = com.nothingtube.app.data.TvAccountPairingManager.sendActiveAccountToTv(context, tvCodeInput)
+                                        tvPairOk = res.isSuccess
+                                        tvPairResult = res.getOrElse { it.message ?: "Ошибка" }
+                                        if (res.isSuccess) {
+                                            NothingHaptics.confirm()
+                                            tvCodeInput = ""
+                                        }
+                                        tvPairBusy = false
+                                    }
+                                }
+                                .padding(vertical = 11.dp)
+                        ) {
+                            Text(if (tvPairBusy) "Отправка..." else "Подтвердить", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                        }
+                    }
+                }
+            }
+        }
+    }
     if (showAccountsDialog) {
         YouTubeAccountsModalDialog(
             accounts = savedAccounts,
@@ -1158,6 +1241,19 @@ fun SettingsScreen(
                                 isLight = isLight,
                                 onClick = { showAccountsDialog = true }
                             )
+                            if (!com.nothingtube.app.BuildConfig.IS_TV_BUILD) {
+                                AdaptiveDivider(isYtMode, isLight)
+                                AdaptiveNavRow(
+                                    icon = Icons.Rounded.Public,
+                                    tint = monoIconTint,
+                                    title = "Войти на телевизоре (по коду)",
+                                    subtitle = "Перенести аккаунт Google на NothingTube TV",
+                                    isYtMode = isYtMode,
+                                    primaryFg = primaryFg,
+                                    secondaryFg = secondaryFg,
+                                    isLight = isLight
+                                ) { showTvPairDialog = true }
+                            }
                             AdaptiveDivider(isYtMode, isLight)
                             AdaptiveNavRow(Icons.Rounded.Timer, monoIconTint, "Тайм-менеджмент", "Статистика, напоминания о сне и лимит Shorts", isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight) { page = "timemanagement" }
                         }
@@ -1608,6 +1704,7 @@ private fun MainSettingsHub(
             SettingsSearchEntry("Анти-спойлер", "Стоп-слова и чёрный список каналов", "спойлер фильтр слова каналы", Icons.Rounded.Block, "act:spoiler"),
             SettingsSearchEntry("Аккаунт и данные", "Google, история, кэш, автозагрузка, Takeout, бэкап", "аккаунт google история кэш память бэкап json takeout тайм сон shorts", Icons.Rounded.Person, "account"),
             SettingsSearchEntry("Аккаунты Google", "Сменить или добавить аккаунт", "аккаунт google вход выход", Icons.Rounded.Person, "act:accounts"),
+            SettingsSearchEntry("Войти на телевизоре (по коду)", "Перенести Google аккаунт на NothingTube TV", "тв телевизор код вход пара tv", Icons.Rounded.Public, "account"),
             SettingsSearchEntry("Субтитры", "Размер, позиция и авто-включение", "субтитры титры размер", Icons.Rounded.ClosedCaption, "subtitles"),
             SettingsSearchEntry("Поддержка", "Написать разработчику в Telegram", "поддержка помощь вопрос баг ошибка telegram бот", Icons.Rounded.ChatBubbleOutline, "support"),
             SettingsSearchEntry("Лицензии открытого ПО", "GNU GPL v3.0, NewPipeExtractor, ByeDPI, Media3", "лицензия лицензии gpl mit apache open source право", Icons.Rounded.Info, "licenses"),

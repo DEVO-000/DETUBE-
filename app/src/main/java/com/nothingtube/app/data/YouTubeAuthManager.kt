@@ -162,6 +162,46 @@ object YouTubeAuthManager {
         }
     }
 
+    fun importPairedAccount(
+        cookie: String,
+        name: String = "Аккаунт Google",
+        handle: String = "",
+        avatarUrl: String? = null
+    ): Boolean {
+        val cleanCookie = cookie.trim()
+        if (cleanCookie.isBlank() || !hasAuthTokens(cleanCookie)) return false
+        val id = accountKeyForCookie(cleanCookie)
+        val currentList = _accounts.value.toMutableList()
+        val existingIdx = currentList.indexOfFirst { it.id == id }
+        val updated = if (existingIdx >= 0) {
+            val prev = currentList[existingIdx]
+            prev.copy(
+                name = name.trim().ifBlank { prev.name },
+                handle = handle.trim().ifBlank { prev.handle },
+                avatarUrl = avatarUrl?.takeIf { it.isNotBlank() } ?: prev.avatarUrl,
+                cookie = cleanCookie
+            )
+        } else {
+            SavedGoogleAccount(
+                id = id,
+                name = name.trim().ifBlank { "Аккаунт Google" },
+                handle = handle.trim(),
+                avatarUrl = avatarUrl?.takeIf { it.isNotBlank() },
+                cookie = cleanCookie,
+                addedAtMs = System.currentTimeMillis()
+            )
+        }
+        if (existingIdx >= 0) currentList[existingIdx] = updated else currentList.add(updated)
+        _accounts.value = currentList
+        _activeAccountId.value = updated.id
+        _activeAccount.value = updated
+        persistAccounts()
+        syncLegacyCookiePref(cleanCookie)
+        applyCookiesToWebView(cleanCookie)
+        NetworkClient.log("ТВ-вход: аккаунт ${updated.name} подключён")
+        return true
+    }
+
     fun updateActiveAccountProfile(name: String, handle: String, avatarUrl: String?) {
         val curId = _activeAccountId.value ?: return
         val cleanName = name.trim()

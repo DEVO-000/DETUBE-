@@ -235,6 +235,8 @@ class MainActivity : ComponentActivity() {
         @Volatile
         var onPipDismissedCallback: (() -> Unit)? = null
         @Volatile
+        var onTvPlayerKeyEvent: ((android.view.KeyEvent) -> Boolean)? = null
+        @Volatile
         var isPlayerFullscreenNow: Boolean = false
         val isInPipModeFlow = kotlinx.coroutines.flow.MutableStateFlow(false)
         val isEnteringPipFlow = kotlinx.coroutines.flow.MutableStateFlow(false)
@@ -423,6 +425,10 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        val tvHandler = onTvPlayerKeyEvent
+        if (tvHandler != null && tvHandler(event)) {
+            return true
+        }
         if (event.action == android.view.KeyEvent.ACTION_DOWN) {
             when (event.keyCode) {
                 android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
@@ -837,7 +843,10 @@ private fun NothingTubeApp() {
             }
         }
     }
-    val restoredSession = remember { AppSessionCache.consumeRestoredActiveVideo() }
+    val restoredSession = remember(isTvDeviceOnLaunch) {
+        val raw = AppSessionCache.consumeRestoredActiveVideo()
+        if (isTvDeviceOnLaunch) null else raw
+    }
     var activeVideo by remember { mutableStateOf<VideoCardItem?>(restoredSession?.video) }
     var isPlayerMinimized by remember { mutableStateOf(restoredSession?.minimized ?: false) }
     var activeVideoStartSec by remember { mutableStateOf(restoredSession?.positionSec ?: 0f) }
@@ -855,8 +864,10 @@ private fun NothingTubeApp() {
                 prevActiveUrl = cur.url
                 isPlayerMinimized = false
             }
-            val pos = WatchHistoryManager.getSavedPositionSec(cur.url).coerceAtLeast(activeVideoStartSec)
-            AppSessionCache.saveActiveVideo(context, cur, pos, isPlayerMinimized)
+            if (!isTvDeviceOnLaunch) {
+                val pos = WatchHistoryManager.getSavedPositionSec(cur.url).coerceAtLeast(activeVideoStartSec)
+                AppSessionCache.saveActiveVideo(context, cur, pos, isPlayerMinimized)
+            }
         }
     }
     androidx.compose.runtime.DisposableEffect(Unit) {
@@ -1433,7 +1444,7 @@ private fun NothingTubeApp() {
         }
     }
 
-    val forceMandatoryLogin = !isLoggedIn && hasCompletedOnboarding && !com.nothingtube.app.ui.theme.isTvModeActive(context)
+    val forceMandatoryLogin = !isLoggedIn && hasCompletedOnboarding
     if (showLoginScreen || forceMandatoryLogin) {
         Box(modifier = Modifier.fillMaxSize().background(NothingColors.Black)) {
             GoogleLoginScreen(
@@ -1688,7 +1699,13 @@ private fun NothingTubeApp() {
                     isInPipMode = isInPipMode,
                     expandSignal = playerExpandNonce,
                     onMinimize = {
-                        isPlayerMinimized = true
+                        if (isTvDeviceOnLaunch) {
+                            activeVideo = null
+                            isPlayerMinimized = false
+                            activeVideoStartSec = 0f
+                        } else {
+                            isPlayerMinimized = true
+                        }
                     },
                     onExpand = {
                         lastVideoOpenElapsedMs = SystemClock.elapsedRealtime()
@@ -1732,7 +1749,7 @@ private fun NothingTubeApp() {
                         activeChannelSourceVideo = null
                         activeShortsItems = emptyList()
                         selectedTab = tab
-                        if (miniPlayerEnabled && tab != "shorts") {
+                        if (miniPlayerEnabled && !isTvDeviceOnLaunch && tab != "shorts") {
                             isPlayerMinimized = true
                         } else {
                             activeVideo = null
@@ -1748,7 +1765,7 @@ private fun NothingTubeApp() {
                         activeChannelName = chName
                         activeChannelAvatar = chAvatar
                         activeChannelSourceVideo = srcVideoUrl
-                        if (miniPlayerEnabled) {
+                        if (miniPlayerEnabled && !isTvDeviceOnLaunch) {
                             isPlayerMinimized = true
                         } else {
                             activeVideo = null
