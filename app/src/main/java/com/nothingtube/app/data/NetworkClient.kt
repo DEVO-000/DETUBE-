@@ -61,10 +61,10 @@ object NetworkClient {
             .dns(ipv4FirstDns)
             .proxySelector(NothingDpiProxy.dynamicProxySelector)
             .connectionPool(ConnectionPool(48, 5, TimeUnit.MINUTES))
-            .connectTimeout(5, TimeUnit.SECONDS)
-            .readTimeout(10, TimeUnit.SECONDS)
-            .writeTimeout(12, TimeUnit.SECONDS)
-            .callTimeout(16, TimeUnit.SECONDS)
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(16, TimeUnit.SECONDS)
+            .writeTimeout(14, TimeUnit.SECONDS)
+            .callTimeout(22, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .followRedirects(true)
             .followSslRedirects(true)
@@ -108,7 +108,7 @@ object NetworkClient {
                         !NothingDpiProxy.isVpnActive.value &&
                         AppSettings.dpiBypassMode.value != "off" &&
                         (req.body == null || !req.body!!.isOneShot()) &&
-                        (t is javax.net.ssl.SSLException || t is java.net.SocketException || t is java.io.EOFException)
+                        (t is javax.net.ssl.SSLException || t is java.net.SocketException || t is java.io.EOFException || (t is java.net.SocketTimeoutException && req.method.equals("GET", ignoreCase = true)))
                     if (canRetryNet) {
                         try { Thread.sleep(120L) } catch (_: InterruptedException) {}
                         try {
@@ -141,17 +141,17 @@ object NetworkClient {
         }
         okHttpClient.newBuilder()
             .dispatcher(streamDispatcher)
-            .connectTimeout(6, TimeUnit.SECONDS)
-            .readTimeout(14, TimeUnit.SECONDS)
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(24, TimeUnit.SECONDS)
             .callTimeout(0, TimeUnit.SECONDS)
             .build()
     }
 
     val probeHttpClient: OkHttpClient by lazy {
         okHttpClient.newBuilder()
-            .connectTimeout(4, TimeUnit.SECONDS)
-            .readTimeout(5, TimeUnit.SECONDS)
-            .callTimeout(6, TimeUnit.SECONDS)
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(9, TimeUnit.SECONDS)
+            .callTimeout(11, TimeUnit.SECONDS)
             .build()
     }
 

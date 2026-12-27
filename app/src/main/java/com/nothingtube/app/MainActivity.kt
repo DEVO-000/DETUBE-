@@ -553,6 +553,7 @@ class MainActivity : ComponentActivity() {
             VideoDownloadManager.refreshSavedFiles(applicationContext)
             VideoDownloadManager.cleanupStaleTemps(applicationContext)
             AppUpdater.cleanupOldApks(applicationContext)
+            com.nothingtube.app.data.DpiReportSender.prefetchConfigAsync(applicationContext)
             com.nothingtube.app.data.NetworkClient.prewarmConnectionsAsync()
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

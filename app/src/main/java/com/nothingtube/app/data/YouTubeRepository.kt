@@ -714,9 +714,9 @@ object YouTubeRepository {
         ensureInitialized()
         val isVpnNow = NothingDpiProxy.isVpnActive.value
         val raceTimeoutMs = when {
-            forceRefresh -> 5_200L
-            isVpnNow -> 2_400L
-            else -> 4_600L
+            forceRefresh -> if (isVpnNow) 5_500L else 9_000L
+            isVpnNow -> 2_800L
+            else -> 8_000L
         }
         var stage1Err: String? = null
         val innerFailedSignal = kotlinx.coroutines.CompletableDeferred<Unit>()
@@ -738,7 +738,11 @@ object YouTubeRepository {
                 }
                 val jBackup = launch(Dispatchers.IO) {
                     try {
-                        val waitMs = if (InnerTubeFallback.isBotCheckActive()) 0L else 220L
+                        val waitMs = when {
+                            InnerTubeFallback.isBotCheckActive() -> 0L
+                            isVpnNow -> 220L
+                            else -> 950L
+                        }
                         if (waitMs > 0L) withTimeoutOrNull(waitMs) { innerFailedSignal.await() }
                         val res = raceBackupProviders(videoUrl)
                         ch.trySend(if (res != null) "Гонка (NewPipe/Invidious)" to res else null)
@@ -790,9 +794,10 @@ object YouTubeRepository {
         }
         lastStreamSource = "Fallback -> WebView"
         lastStreamLoadMs = System.currentTimeMillis() - startedMs
-        val msg = stage1Err ?: "Потоки заблокированы на текущем VPN-сервере"
+        val msg = stage1Err ?: if (isVpnNow) "Потоки заблокированы на текущем VPN-сервере" else "Потоки не ответили через текущий обход"
         NetworkClient.log("Поток $vid сбой (${lastStreamLoadMs} мс): $msg -> WebView")
-        throw IllegalStateException("$msg (попробуй сменить сервер VPN или нажми Повторить)")
+        val hint = if (isVpnNow) "попробуй сменить сервер VPN или нажми Повторить" else "попробуй сменить стратегию обхода или нажми Повторить"
+        throw IllegalStateException("$msg ($hint)")
     }
 
     suspend fun loadDownloadQualities(videoUrl: String, forceRefresh: Boolean = false): List<VideoQualityOption> {
@@ -807,7 +812,7 @@ object YouTubeRepository {
             val ch = Channel<StreamDetails?>(2)
             val j1 = launch(Dispatchers.IO) {
                 val r = try {
-                    withTimeoutOrNull(10_500L) { InnerTubeFallback.fetchStreamDetailsFast(videoUrl, forDownload = true) }
+                    withTimeoutOrNull(12_000L) { InnerTubeFallback.fetchStreamDetailsFast(videoUrl, forDownload = true) }
                 } catch (ce: CancellationException) {
                     throw ce
                 } catch (_: Throwable) {
@@ -817,7 +822,7 @@ object YouTubeRepository {
             }
             val j2 = launch(Dispatchers.IO) {
                 val r = try {
-                    withTimeoutOrNull(13_000L) { raceBackupProviders(videoUrl, forDownload = true) }
+                    withTimeoutOrNull(15_000L) { raceBackupProviders(videoUrl, forDownload = true) }
                 } catch (ce: CancellationException) {
                     throw ce
                 } catch (_: Throwable) {

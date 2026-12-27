@@ -223,7 +223,7 @@ object InnerTubeFallback {
         }
         return try {
             val isGv = url.contains("googlevideo.com", ignoreCase = true)
-            val targetBytes = 32_768
+            val targetBytes = 20_480
             val reqUrl = if (!isHls && isGv && !url.contains("range=", ignoreCase = true)) {
                 val sep = if (url.contains("?")) "&" else "?"
                 "${url}${sep}range=0-${targetBytes - 1}"
@@ -238,14 +238,14 @@ object InnerTubeFallback {
             if (!isHls && !isGv) {
                 b.header("Range", "bytes=0-${targetBytes - 1}")
             }
-            val result = withTimeoutOrNull(2_800L) {
+            val result = withTimeoutOrNull(3_800L) {
                 NetworkClient.executeCancellable(NetworkClient.streamingHttpClient, b.build()).use { resp ->
                     if (resp.code != 200 && resp.code != 206) return@use "Stream HTTP ${resp.code}"
                     if (!isHls) {
                         val body = resp.body ?: return@use "Stream Empty"
                         val ins = body.byteStream()
                         val out = java.io.ByteArrayOutputStream(targetBytes)
-                        val buf = ByteArray(16_384)
+                        val buf = ByteArray(8_192)
                         while (out.size() < targetBytes) {
                             val n = ins.read(buf, 0, minOf(buf.size, targetBytes - out.size()))
                             if (n <= 0) break
@@ -253,7 +253,9 @@ object InnerTubeFallback {
                         }
                         val downloaded = out.toByteArray()
                         if (downloaded.size < 18_432) {
-                            if (hostKey.isNotBlank()) NothingDpiProxy.reportVideo16kStall(hostKey)
+                            if (downloaded.size >= 8_192 && hostKey.isNotBlank()) {
+                                NothingDpiProxy.reportVideo16kStall(hostKey)
+                            }
                             return@use "Stream 16KB stall"
                         }
                         FastStartByteCache.put(url, downloaded)
@@ -609,17 +611,22 @@ object InnerTubeFallback {
         val errors = Collections.synchronizedList(ArrayList<String>())
 
         val profileTimeoutMs = when {
-            forDownload -> 4_800L
-            isVpn -> 2_200L
-            else -> 4_200L
+            forDownload -> if (isVpn) 6_000L else 9_500L
+            isVpn -> 2_600L
+            else -> 7_500L
         }
         val botCheckSignal = kotlinx.coroutines.CompletableDeferred<Unit>()
         val jobs = activeProfiles.mapIndexed { idx, profile ->
             launch(Dispatchers.IO) {
                 var sent = false
                 try {
-                    if (idx >= 3) {
-                        delay(110L)
+                    if (isVpn) {
+                        if (idx >= 3) delay(110L)
+                    } else {
+                        when {
+                            idx == 2 -> delay(350L)
+                            idx >= 3 -> delay(750L)
+                        }
                     }
                     if (!forDownload && !profile.supportsWebAuth && (isBotCheckActive() || botCheckSignal.isCompleted)) {
                         return@launch
@@ -769,15 +776,22 @@ object InnerTubeFallback {
             put("racyCheckOk", true)
         }
 
+        val apiEndpoint = if (!useAuth && !profile.supportsWebAuth) {
+            "https://youtubei.googleapis.com/youtubei/v1/player?prettyPrint=false"
+        } else {
+            "https://www.youtube.com/youtubei/v1/player?prettyPrint=false"
+        }
         val reqBuilder = Request.Builder()
-            .url("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+            .url(apiEndpoint)
             .post(payload.toString().toRequestBody(JSON_MEDIA))
             .header("User-Agent", profile.userAgent)
             .header("Accept-Language", "ru-RU,ru;q=0.9")
             .header("Content-Type", "application/json")
-            .header("Origin", "https://www.youtube.com")
             .header("X-YouTube-Client-Name", profile.clientId)
             .header("X-YouTube-Client-Version", profile.version)
+        if (useAuth || profile.supportsWebAuth) {
+            reqBuilder.header("Origin", "https://www.youtube.com")
+        }
 
         if (!profile.referer.isNullOrBlank()) {
             reqBuilder.header("Referer", profile.referer)

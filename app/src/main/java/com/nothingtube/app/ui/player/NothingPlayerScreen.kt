@@ -319,32 +319,65 @@ private class YouTubeChunkedDataSource(
     private fun openNextChunk(): Boolean {
         closeChunk()
         if (currentPos >= endPos) return false
-        val step = when (chunkIndex) {
-            0 -> 384L * 1024L
-            1 -> 1_536L * 1024L
-            else -> 4L * 1024L * 1024L
+        val onDpi = !com.nothingtube.app.data.NothingDpiProxy.isVpnActive.value && AppSettings.dpiBypassMode.value != "off"
+        val step = if (onDpi) {
+            when (chunkIndex) {
+                0 -> 256L * 1024L
+                1 -> 768L * 1024L
+                else -> 1_536L * 1024L
+            }
+        } else {
+            when (chunkIndex) {
+                0 -> 384L * 1024L
+                1 -> 1_536L * 1024L
+                else -> 4L * 1024L * 1024L
+            }
         }
         val chunkEnd = minOf(currentPos + step - 1L, endPos - 1L)
         if (chunkEnd < currentPos) return false
         val sep = if (baseUrl.contains("?")) "&" else "?"
         val chunkUri = Uri.parse("${baseUrl}${sep}range=$currentPos-$chunkEnd")
         val spec = DataSpec.Builder().setUri(chunkUri).build()
-        upstream.open(spec)
-        chunkOpen = true
-        chunkBytesRead = 0L
-        chunkIndex++
-        return true
+        var lastErr: java.io.IOException? = null
+        for (attempt in 0..2) {
+            try {
+                upstream.open(spec)
+                chunkOpen = true
+                chunkBytesRead = 0L
+                chunkIndex++
+                return true
+            } catch (e: java.io.IOException) {
+                lastErr = e
+                closeChunk()
+                if (e is HttpDataSource.InvalidResponseCodeException && (e.responseCode == 403 || e.responseCode == 410)) throw e
+                if (attempt < 2) {
+                    try { Thread.sleep(240L * (attempt + 1)) } catch (_: InterruptedException) { throw e }
+                }
+            }
+        }
+        throw (lastErr ?: java.io.IOException("Chunk open failed"))
     }
 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
         if (length == 0) return 0
         if (!chunked) return upstream.read(buffer, offset, length)
+        var readRetries = 0
         while (true) {
             val rem = endPos - currentPos
             if (rem <= 0L) return C.RESULT_END_OF_INPUT
             if (!chunkOpen && !openNextChunk()) return C.RESULT_END_OF_INPUT
             val toRead = minOf(length.toLong(), rem).toInt()
-            val n = upstream.read(buffer, offset, toRead)
+            val n = try {
+                upstream.read(buffer, offset, toRead)
+            } catch (e: java.io.IOException) {
+                closeChunk()
+                if (readRetries < 2) {
+                    readRetries++
+                    try { Thread.sleep(260L * readRetries) } catch (_: InterruptedException) { throw e }
+                    continue
+                }
+                throw e
+            }
             if (n == C.RESULT_END_OF_INPUT) {
                 val hadBytes = chunkBytesRead > 0L
                 closeChunk()
@@ -1555,7 +1588,7 @@ fun NothingPlayerScreen(
 
     LaunchedEffect(initialVideo.url, directLoading, directDetails, useWebFallback, playFromLocal) {
         if (!playFromLocal && directLoading && directDetails == null && !useWebFallback && !videoId.isNullOrBlank()) {
-            val fallbackDelayMs = if (com.nothingtube.app.data.NothingDpiProxy.isVpnActive.value) 2_600L else 4_800L
+            val fallbackDelayMs = if (com.nothingtube.app.data.NothingDpiProxy.isVpnActive.value) 2_600L else 8_200L
             delay(fallbackDelayMs)
             if (directDetails == null && !useWebFallback) {
                 NetworkClient.log("Быстрый старт: запуск WebView без ожидания")
@@ -2264,10 +2297,33 @@ fun NothingPlayerScreen(
     }
     if (isVideoReady && !everRenderedFrame) everRenderedFrame = true
     val showLoadingPoster = !isVideoReady && !everRenderedFrame
+    val dpiHealingNow by com.nothingtube.app.data.NativeByeDpiEngine.isHealing.collectAsState()
+    val dpiHealStatusNow by com.nothingtube.app.data.NativeByeDpiEngine.healStatusText.collectAsState()
     var loadTimedOut by remember(initialVideo.url, streamReloadNonce) { mutableStateOf(false) }
+    var wasDpiHealing by remember(initialVideo.url) { mutableStateOf(false) }
+    LaunchedEffect(dpiHealingNow, showLoadingPoster, loadTimedOut) {
+        if (dpiHealingNow) {
+            wasDpiHealing = true
+        } else if (wasDpiHealing) {
+            wasDpiHealing = false
+            if (showLoadingPoster || loadTimedOut) {
+                delay(350L)
+                loadTimedOut = false
+                nativeErrorCount = 0
+                forceSkipHls = false
+                retriedAfter403 = false
+                useWebFallback = false
+                exoFirstFrame = false
+                webHadReady = false
+                webState = WebPlayerState()
+                streamReloadNonce++
+            }
+        }
+    }
     LaunchedEffect(showLoadingPoster, initialVideo.url, streamReloadNonce) {
         if (showLoadingPoster) {
-            delay(15_000L)
+            val waitLimitMs = if (com.nothingtube.app.data.NothingDpiProxy.isVpnActive.value) 15_000L else 22_000L
+            delay(waitLimitMs)
             if (!isVideoReady && !everRenderedFrame) {
                 loadTimedOut = true
                 if (!com.nothingtube.app.data.NothingDpiProxy.isVpnActive.value && AppSettings.dpiBypassMode.value != "off") {
@@ -3802,10 +3858,16 @@ fun NothingPlayerScreen(
                                     )
                                     Spacer(modifier = Modifier.height(10.dp))
                                     Text(
-                                        text = if (hasSavedStart) "Загрузка с ${YouTubeRepository.formatDuration(effectiveStartSec.toLong())}..." else "Загрузка...",
-                                        color = Color.White,
+                                        text = when {
+                                            dpiHealingNow -> dpiHealStatusNow ?: "Подбор рабочего обхода..."
+                                            hasSavedStart -> "Загрузка с ${YouTubeRepository.formatDuration(effectiveStartSec.toLong())}..."
+                                            else -> "Загрузка..."
+                                        },
+                                        color = if (dpiHealingNow) Color(0xFFFFB300) else Color.White,
                                         fontWeight = FontWeight.Medium,
-                                        fontSize = 12.sp
+                                        fontSize = 12.sp,
+                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                        modifier = Modifier.padding(horizontal = 20.dp)
                                     )
                                 }
                             }
@@ -4256,29 +4318,39 @@ fun NothingPlayerScreen(
                     if (loadTimedOut && showLoadingPoster) {
                         var dpiReportBusy by remember(initialVideo.url, streamReloadNonce) { mutableStateOf(false) }
                         var dpiReportMsg by remember(initialVideo.url, streamReloadNonce) { mutableStateOf<String?>(null) }
+                        var dpiSwitchBusy by remember(initialVideo.url, streamReloadNonce) { mutableStateOf(false) }
+                        val showSwitchBypassBtn = !vpnActiveNow && AppSettings.dpiBypassMode.value != "off"
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
                                 .fillMaxSize()
                                 .background(Color(0xCC08090D))
-                                .padding(horizontal = 20.dp)
+                                .padding(horizontal = 18.dp)
                         ) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text(
-                                    text = "Видео не удалось загрузить",
+                                    text = if (dpiHealingNow || dpiSwitchBusy) "Подбираем рабочий обход..." else "Видео не удалось загрузить",
                                     color = Color.White,
                                     fontWeight = FontWeight.SemiBold,
                                     fontSize = 14.sp
                                 )
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
-                                    text = dpiReportMsg ?: "Возможно, это платный фильм (DRM) или сбой обхода",
-                                    color = if (dpiReportMsg != null) Color(0xFF30D158) else Color(0xFFB5B8C4),
+                                    text = when {
+                                        dpiHealingNow -> dpiHealStatusNow ?: "Проверяем стратегии обхода..."
+                                        dpiReportMsg != null -> dpiReportMsg!!
+                                        else -> "Возможно, это платный фильм (DRM) или сбой обхода"
+                                    },
+                                    color = when {
+                                        dpiHealingNow -> Color(0xFFFFB300)
+                                        dpiReportMsg != null -> Color(0xFF30D158)
+                                        else -> Color(0xFFB5B8C4)
+                                    },
                                     fontSize = 11.5.sp,
                                     textAlign = androidx.compose.ui.text.style.TextAlign.Center
                                 )
                                 Spacer(modifier = Modifier.height(10.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         modifier = Modifier
@@ -4295,11 +4367,45 @@ fun NothingPlayerScreen(
                                                 webState = WebPlayerState()
                                                 streamReloadNonce++
                                             }
-                                            .padding(horizontal = 14.dp, vertical = 7.dp)
+                                            .padding(horizontal = 12.dp, vertical = 7.dp)
                                     ) {
-                                        Icon(Icons.Rounded.Refresh, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Повторить", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                                        Icon(Icons.Rounded.Refresh, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
+                                        Spacer(modifier = Modifier.width(5.dp))
+                                        Text("Повторить", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 11.5.sp)
+                                    }
+                                    if (showSwitchBypassBtn) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(NothingColors.Red.copy(alpha = 0.88f))
+                                                .clickable(enabled = !dpiSwitchBusy && !dpiHealingNow) {
+                                                    dpiSwitchBusy = true
+                                                    dpiReportMsg = "Ищем рабочую стратегию..."
+                                                    scope.launch {
+                                                        val pick = com.nothingtube.app.data.NativeByeDpiEngine.autoPickBestPreset(
+                                                            context = context,
+                                                            excludePresetId = com.nothingtube.app.data.NativeByeDpiEngine.activePresetId
+                                                        )
+                                                        dpiReportMsg = pick.summary
+                                                        dpiSwitchBusy = false
+                                                        if (pick.success) {
+                                                            loadTimedOut = false
+                                                            nativeErrorCount = 0
+                                                            forceSkipHls = false
+                                                            retriedAfter403 = false
+                                                            useWebFallback = false
+                                                            exoFirstFrame = false
+                                                            webHadReady = false
+                                                            webState = WebPlayerState()
+                                                            streamReloadNonce++
+                                                        }
+                                                    }
+                                                }
+                                                .padding(horizontal = 11.dp, vertical = 7.dp)
+                                        ) {
+                                            Text(if (dpiSwitchBusy || dpiHealingNow) "Подбор..." else "Сменить обход", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 11.sp)
+                                        }
                                     }
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
@@ -4313,16 +4419,16 @@ fun NothingPlayerScreen(
                                                 scope.launch {
                                                     val res = com.nothingtube.app.data.DpiReportSender.sendDpiReport(
                                                         context = context,
-                                                        reason = "Таймаут загрузки видео (15с) • ${resolvedTitle.take(48)}${directError?.let { " | $it" } ?: ""}",
+                                                        reason = "Таймаут загрузки видео • ${resolvedTitle.take(48)}${directError?.let { " | $it" } ?: ""}",
                                                         videoId = videoId
                                                     )
                                                     dpiReportMsg = res.getOrElse { it.message ?: "Ошибка отправки" }
                                                     dpiReportBusy = false
                                                 }
                                             }
-                                            .padding(horizontal = 13.dp, vertical = 7.dp)
+                                            .padding(horizontal = 11.dp, vertical = 7.dp)
                                     ) {
-                                        Text(if (dpiReportBusy) "Отправка..." else "В Telegram", color = Color.White, fontWeight = FontWeight.Medium, fontSize = 11.5.sp)
+                                        Text(if (dpiReportBusy) "..." else "В Telegram", color = Color.White, fontWeight = FontWeight.Medium, fontSize = 11.sp)
                                     }
                                 }
                             }
