@@ -121,6 +121,7 @@ object AppSettings {
     private const val KEY_BEDTIME_HOUR = "tm_bedtime_hour"
     private const val KEY_SHORTS_LIMIT_MIN = "tm_shorts_limit_min"
     private const val KEY_TV_MODE_OVERRIDE = "ui_tv_mode_override"
+    private const val KEY_BETA_UPDATES = "ota_beta_updates_enabled"
 
     val defaultNavTabOrder = listOf("feed", "chats", "shorts", "downloads", "profile", "system")
     val defaultSbCategories = setOf("sponsor", "selfpromo")
@@ -456,6 +457,9 @@ object AppSettings {
     private val _tvModeOverride = MutableStateFlow("auto")
     val tvModeOverride: StateFlow<String> = _tvModeOverride.asStateFlow()
 
+    private val _betaUpdatesEnabled = MutableStateFlow(false)
+    val betaUpdatesEnabled: StateFlow<Boolean> = _betaUpdatesEnabled.asStateFlow()
+
     fun init(context: Context) {
         if (prefs == null) {
             val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -621,6 +625,13 @@ object AppSettings {
             _shortsDailyLimitMinutes.value = sp.getInt(KEY_SHORTS_LIMIT_MIN, 0).coerceIn(0, 240)
             val savedTv = sp.getString(KEY_TV_MODE_OVERRIDE, "auto") ?: "auto"
             _tvModeOverride.value = if (savedTv in listOf("auto", "on", "off")) savedTv else "auto"
+            val defaultBeta = try {
+                val ver = context.applicationContext.packageManager.getPackageInfo(context.applicationContext.packageName, 0).versionName.orEmpty()
+                AppUpdater.isBetaTag(ver)
+            } catch (_: Throwable) {
+                false
+            }
+            _betaUpdatesEnabled.value = sp.getBoolean(KEY_BETA_UPDATES, defaultBeta)
         }
     }
 
@@ -724,6 +735,12 @@ object AppSettings {
         "on" -> "Вкл"
         "off" -> "Выкл"
         else -> "Авто"
+    }
+
+    fun setBetaUpdatesEnabled(enabled: Boolean) {
+        _betaUpdatesEnabled.value = enabled
+        prefs?.edit()?.putBoolean(KEY_BETA_UPDATES, enabled)?.apply()
+        NetworkClient.log("Бета-обновления: ${if (enabled) "ВКЛ" else "ВЫКЛ"}")
     }
 
     fun setAskBeforeOpeningLinks(enabled: Boolean) {
@@ -1456,6 +1473,7 @@ object AppSettings {
             put(KEY_BEDTIME_ENABLED, _bedtimeReminderEnabled.value)
             put(KEY_BEDTIME_HOUR, _bedtimeHour.value)
             put(KEY_SHORTS_LIMIT_MIN, _shortsDailyLimitMinutes.value)
+            put(KEY_BETA_UPDATES, _betaUpdatesEnabled.value)
         }
         val root = JSONObject().apply {
             put("app", "NothingTube")
@@ -1615,6 +1633,7 @@ object AppSettings {
             if (s.has(KEY_BEDTIME_ENABLED)) { setBedtimeReminderEnabled(s.optBoolean(KEY_BEDTIME_ENABLED, false)); count++ }
             if (s.has(KEY_BEDTIME_HOUR)) { setBedtimeHour(s.optInt(KEY_BEDTIME_HOUR, 23)); count++ }
             if (s.has(KEY_SHORTS_LIMIT_MIN)) { setShortsDailyLimitMinutes(s.optInt(KEY_SHORTS_LIMIT_MIN, 0)); count++ }
+            if (s.has(KEY_BETA_UPDATES)) { setBetaUpdatesEnabled(s.optBoolean(KEY_BETA_UPDATES, false)); count++ }
 
             if (includeLibrary) {
                 val lib = root.optJSONObject("library")

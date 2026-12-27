@@ -18,8 +18,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Call
+import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.net.Inet4Address
+import java.net.InetAddress
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -73,15 +76,36 @@ data class UpdaterUiState(
 object AppUpdater {
     private const val REPO_OWNER = "goglasima704-png"
     private const val REPO_NAME = "NothingTube"
-    private const val RELEASES_API_URL = "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases?per_page=40"
+    private const val RELEASES_API_URL = "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases?per_page=60"
     private const val PREFS_NAME = "nothingtube_updater_v1"
     private const val KEY_LAST_CHECK_MS = "last_check_ms"
     private const val KEY_SKIPPED_TAG = "skipped_tag"
     private const val AUTO_CHECK_INTERVAL_MS = 4L * 60L * 60L * 1000L
+    private const val BETA_CHECK_INTERVAL_MS = 30L * 60L * 1000L
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile private var activeCall: Call? = null
     @Volatile private var downloadJob: Job? = null
+
+    private val ipv4FirstDns = object : Dns {
+        override fun lookup(hostname: String): List<InetAddress> {
+            val all = Dns.SYSTEM.lookup(hostname)
+            val v4 = all.filterIsInstance<Inet4Address>()
+            val other = all.filter { it !is Inet4Address }
+            return if (v4.isNotEmpty()) v4 + other else all
+        }
+    }
+
+    private val directApiClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .dns(ipv4FirstDns)
+            .connectTimeout(9, TimeUnit.SECONDS)
+            .readTimeout(16, TimeUnit.SECONDS)
+            .writeTimeout(12, TimeUnit.SECONDS)
+            .callTimeout(20, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .build()
+    }
 
     private val updaterApiClient: OkHttpClient by lazy {
         NetworkClient.okHttpClient.newBuilder()
@@ -91,6 +115,19 @@ object AppUpdater {
             .callTimeout(30, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .build()
+    }
+
+    private fun executeApiRequest(req: Request): okhttp3.Response {
+        return try {
+            directApiClient.newCall(req).execute()
+        } catch (directErr: Throwable) {
+            if (NothingDpiProxy.isVpnActive.value) throw directErr
+            try {
+                updaterApiClient.newCall(req).execute()
+            } catch (_: Throwable) {
+                throw directErr
+            }
+        }
     }
 
     private val updaterDownloadClient: OkHttpClient by lazy {
@@ -177,6 +214,14 @@ object AppUpdater {
         NetworkClient.log("Пропуск обновлений сброшен")
     }
 
+    fun onBetaChannelToggled(context: Context, enabled: Boolean) {
+        clearSkippedRelease(context)
+        if (!enabled && _state.value.availableRelease?.isPrerelease == true) {
+            _state.value = _state.value.copy(availableRelease = null, showDialog = false, statusMessage = null)
+        }
+        checkForUpdates(context, manual = enabled)
+    }
+
     fun isBetaTag(tag: String): Boolean {
         val low = tag.trim().lowercase(Locale.US)
         return low.contains("-beta") ||
@@ -208,9 +253,12 @@ object AppUpdater {
         val appCtx = context.applicationContext
         val sp = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val now = System.currentTimeMillis()
+        val currentVerPre = getCurrentVersionName(appCtx)
+        val includeBetaPre = AppSettings.betaUpdatesEnabled.value || DevModeManager.betaChannelEnabled.value || isBetaTag(currentVerPre)
+        val intervalMs = if (includeBetaPre) BETA_CHECK_INTERVAL_MS else AUTO_CHECK_INTERVAL_MS
         if (!manual) {
             val last = sp.getLong(KEY_LAST_CHECK_MS, 0L)
-            if (now - last < AUTO_CHECK_INTERVAL_MS && _state.value.availableRelease == null) {
+            if (now - last < intervalMs && _state.value.availableRelease == null) {
                 return
             }
         }
@@ -224,9 +272,11 @@ object AppUpdater {
         scope.launch {
             try {
                 val currentVer = getCurrentVersionName(appCtx)
-                val includeBeta = DevModeManager.betaChannelEnabled.value || isBetaTag(currentVer)
+                val includeBeta = AppSettings.betaUpdatesEnabled.value || DevModeManager.betaChannelEnabled.value || isBetaTag(currentVer)
                 val release = fetchLatestRelease(includeBeta)
-                sp.edit().putLong(KEY_LAST_CHECK_MS, System.currentTimeMillis()).apply()
+                if (release != null) {
+                    sp.edit().putLong(KEY_LAST_CHECK_MS, System.currentTimeMillis()).apply()
+                }
 
                 if (release == null) {
                     NetworkClient.log("OTA: опубликованных релизов не найдено (beta=$includeBeta)")
@@ -602,7 +652,7 @@ object AppUpdater {
                 .header("Cache-Control", "no-cache")
                 .get()
                 .build()
-            updaterApiClient.newCall(req).execute().use { resp ->
+            executeApiRequest(req).use { resp ->
                 if (resp.code == 404) return null
                 val raw = resp.body?.string().orEmpty()
                 if (resp.isSuccessful && raw.startsWith("[")) {
@@ -656,7 +706,7 @@ object AppUpdater {
             .header("Cache-Control", "no-cache")
             .get()
             .build()
-        val xml = updaterApiClient.newCall(req).execute().use { resp ->
+        val xml = executeApiRequest(req).use { resp ->
             if (!resp.isSuccessful) throw IllegalStateException("GitHub Atom HTTP ${resp.code}")
             resp.body?.string().orEmpty()
         }
@@ -673,9 +723,13 @@ object AppUpdater {
             }
             .filter { it.isNotBlank() && (includeBeta || !isBetaTag(it)) }
             .distinct()
-            .toList()
-        val bestTag = tags.maxWithOrNull { a, b -> compareVersions(a, b) } ?: return null
-        return fetchReleaseDetailsViaWebTag(bestTag, includeBeta)
+            .sortedWith { a, b -> compareVersions(b, a) }
+            .take(6)
+        for (candTag in tags) {
+            val info = try { fetchReleaseDetailsViaWebTag(candTag, includeBeta) } catch (_: Throwable) { null }
+            if (info != null && !info.apkUrl.isNullOrBlank()) return info
+        }
+        return null
     }
 
     private fun fetchLatestReleaseViaWeb(includeBeta: Boolean = false): UpdateReleaseInfo? {
@@ -687,7 +741,7 @@ object AppUpdater {
                 .header("Cache-Control", "no-cache")
                 .get()
                 .build()
-            val html = updaterApiClient.newCall(listReq).execute().use { r ->
+            val html = executeApiRequest(listReq).use { r ->
                 if (!r.isSuccessful) throw IllegalStateException("GitHub Web HTTP ${r.code}")
                 r.body?.string().orEmpty()
             }
@@ -703,9 +757,13 @@ object AppUpdater {
                 }
                 .filter { it.isNotBlank() }
                 .distinct()
-                .toList()
-            val bestTag = tags.maxWithOrNull { a, b -> compareVersions(a, b) } ?: return null
-            return fetchReleaseDetailsViaWebTag(bestTag, true)
+                .sortedWith { a, b -> compareVersions(b, a) }
+                .take(6)
+            for (candTag in tags) {
+                val info = try { fetchReleaseDetailsViaWebTag(candTag, true) } catch (_: Throwable) { null }
+                if (info != null && !info.apkUrl.isNullOrBlank()) return info
+            }
+            return null
         }
         return fetchReleaseDetailsViaWebTag(null, false)
     }
@@ -732,7 +790,7 @@ object AppUpdater {
         var tag = explicitTag.orEmpty()
         var finalUrl = targetUrl
         var pageHtml = ""
-        updaterApiClient.newCall(req).execute().use { resp ->
+        executeApiRequest(req).use { resp ->
             if (resp.code == 404) return null
             if (!resp.isSuccessful) {
                 throw IllegalStateException("GitHub Web HTTP ${resp.code}")
@@ -798,7 +856,7 @@ object AppUpdater {
                 .get()
                 .build()
             try {
-                updaterApiClient.newCall(aReq).execute().use { aResp ->
+                executeApiRequest(aReq).use { aResp ->
                     if (aResp.isSuccessful) {
                         val aHtml = aResp.body?.string().orEmpty()
                         apkPath = pickFlavorApk(aHtml)

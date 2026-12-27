@@ -2509,10 +2509,13 @@ private fun NothingTubeApp() {
 
                         }
                     }
-                    val hdrBtnFill = if (isYoutubePreset) Color.Transparent else NothingColors.SurfaceElevated.copy(alpha = if (NothingColors.isLightTheme) 0.92f else 0.82f)
+                    val hdrBtnFill = if (isYoutubePreset) Color.Transparent else NothingColors.SurfaceElevated.copy(alpha = if (NothingColors.isLightTheme) 0.94f else 0.88f)
                     val hdrBtnRim = androidx.compose.ui.graphics.Brush.verticalGradient(
-                        if (isYoutubePreset || !NothingColors.isLightTheme) listOf(Color.Transparent, Color.Transparent)
-                        else listOf(NothingColors.BorderSubtle, NothingColors.BorderSubtle)
+                        when {
+                            isYoutubePreset -> listOf(Color.Transparent, Color.Transparent)
+                            NothingColors.isLightTheme -> listOf(NothingColors.BorderSubtle, NothingColors.BorderSubtle)
+                            else -> listOf(Color(0x24FFFFFF), Color(0x0DFFFFFF))
+                        }
                     )
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -2547,10 +2550,11 @@ private fun NothingTubeApp() {
                                     Box(
                                         modifier = Modifier
                                             .align(Alignment.TopEnd)
-                                            .padding(7.dp)
-                                            .size(6.5.dp)
+                                            .padding(6.dp)
+                                            .size(8.dp)
                                             .clip(CircleShape)
                                             .background(NothingColors.Red)
+                                            .border(1.3.dp, rootBgColor, CircleShape)
                                     )
                                 }
                             }
@@ -3084,13 +3088,13 @@ private fun NothingTubeApp() {
                                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                                 if (waitingForWifiDl) {
                                                     NothingPillTag(
-                                                        text = "ПРОВЕРИТЬ WI-FI",
+                                                        text = "Проверить Wi-Fi",
                                                         accent = true,
                                                         onClick = { VideoDownloadManager.resumeQueueIfPossible(context) }
                                                     )
                                                 }
                                                 NothingPillTag(
-                                                    text = "ОЧИСТИТЬ ОЧЕРЕДЬ ($queuedDownloadsCount)",
+                                                    text = "Очистить очередь ($queuedDownloadsCount)",
                                                     accent = false,
                                                     onClick = { VideoDownloadManager.clearQueue() }
                                                 )
@@ -3108,15 +3112,13 @@ private fun NothingTubeApp() {
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Text(
-                                            text = "ПРЕРВАННЫЕ ЗАГРУЗКИ (${resumableDownloads.size})",
+                                            text = "Прерванные загрузки (${resumableDownloads.size})",
                                             color = Color(0xFFFFB300),
-                                            fontFamily = FontFamily.Monospace,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 11.sp,
-                                            letterSpacing = 1.3.sp
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 13.5.sp
                                         )
                                         NothingPillTag(
-                                            text = "ДОКАЧАТЬ ВСЕ",
+                                            text = "Докачать все",
                                             accent = true,
                                             onClick = { VideoDownloadManager.resumeAllInterrupted(context) }
                                         )
@@ -3152,7 +3154,7 @@ private fun NothingTubeApp() {
                                                 )
                                             }
                                             NothingPillTag(
-                                                text = "ДОКАЧАТЬ",
+                                                text = "Докачать",
                                                 accent = true,
                                                 onClick = { VideoDownloadManager.resumeInterruptedDownload(context, rec) }
                                             )
@@ -3353,8 +3355,8 @@ private fun NothingTubeApp() {
                                     val isAudioFile = file.path.endsWith(".m4a", ignoreCase = true)
                                     Surface(
                                         shape = RoundedCornerShape(22.dp),
-                                        color = if (NothingColors.isLightTheme) NothingColors.Surface else Color(0xF015171F),
-                                        border = if (NothingColors.isLightTheme) BorderStroke(0.7.dp, NothingColors.BorderSubtle) else null,
+                                        color = if (NothingColors.isLightTheme) NothingColors.Surface else Color(0xF2141720),
+                                        border = if (NothingColors.isLightTheme) BorderStroke(0.7.dp, NothingColors.BorderSubtle) else BorderStroke(0.65.dp, Color(0x14FFFFFF)),
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Column(modifier = Modifier.padding(14.dp)) {
@@ -3416,9 +3418,9 @@ private fun NothingTubeApp() {
                                                 )
                                             }
                                             Spacer(modifier = Modifier.height(10.dp))
-                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                                 NothingPillTag(
-                                                    text = if (offPos >= 2f) "ПРОДОЛЖИТЬ" else "СМОТРЕТЬ",
+                                                    text = if (offPos >= 2f) "Продолжить" else "Смотреть",
                                                     accent = true,
                                                     onClick = {
                                                         activeVideoStartSec = VideoDownloadManager.getOfflinePositionSec(file.path)
@@ -3440,7 +3442,7 @@ private fun NothingTubeApp() {
                                                     }
                                                 )
                                                 NothingPillTag(
-                                                    text = "В ГАЛЕРЕЮ",
+                                                    text = "В галерею",
                                                     accent = false,
                                                     onClick = {
                                                         scope.launch {

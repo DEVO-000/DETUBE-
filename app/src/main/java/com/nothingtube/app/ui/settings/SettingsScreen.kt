@@ -1671,11 +1671,13 @@ private fun MainSettingsHub(
     onOpenBugs: () -> Unit,
     onUpdateClick: () -> Unit
 ) {
+    val hubContext = LocalContext.current
     val dpiMode by AppSettings.dpiBypassMode.collectAsState()
     val vpnActive by NothingDpiProxy.isVpnActive.collectAsState()
     val sbEnabled by AppSettings.sbEnabled.collectAsState()
     val wifiQ by AppSettings.wifiQualityHeight.collectAsState()
     val mobileQ by AppSettings.mobileQualityHeight.collectAsState()
+    val betaUpdatesOn by AppSettings.betaUpdatesEnabled.collectAsState()
     val updaterState by AppUpdater.state.collectAsState()
     val activeDpiTitle by com.nothingtube.app.data.NativeByeDpiEngine.activePresetTitle.collectAsState()
 
@@ -1888,7 +1890,7 @@ private fun MainSettingsHub(
                     AdaptiveGroupContainer(isYtMode, isLight) {
                         AdaptiveNavRow(
                             icon = Icons.Rounded.Palette,
-                            tint = monoIconTint,
+                            tint = sectionAccent,
                             title = "Внешний вид",
                             subtitle = "${UiStyleManager.presetLabel(uiPreset)} · тема, цвета, значок, обои",
                             isYtMode = isYtMode,
@@ -1899,7 +1901,7 @@ private fun MainSettingsHub(
                         AdaptiveDivider(isYtMode, isLight)
                         AdaptiveNavRow(
                             icon = Icons.Rounded.PlayArrow,
-                            tint = monoIconTint,
+                            tint = Color(0xFF3EA6FF),
                             title = "Плеер и жесты",
                             subtitle = "Свайпы, кнопки HUD, PiP, фон, субтитры",
                             isYtMode = isYtMode,
@@ -1910,7 +1912,7 @@ private fun MainSettingsHub(
                         AdaptiveDivider(isYtMode, isLight)
                         AdaptiveNavRow(
                             icon = Icons.Rounded.Speed,
-                            tint = monoIconTint,
+                            tint = Color(0xFF30D158),
                             title = "Качество и скорость",
                             subtitle = "${formatQualityShort(wifiQ)} / ${formatQualityShort(mobileQ)} · трафик, Гц, Lite",
                             isYtMode = isYtMode,
@@ -1921,7 +1923,7 @@ private fun MainSettingsHub(
                         AdaptiveDivider(isYtMode, isLight)
                         AdaptiveNavRow(
                             icon = Icons.Rounded.Block,
-                            tint = monoIconTint,
+                            tint = Color(0xFFFF9F0A),
                             title = "Лента и реклама",
                             subtitle = "${if (sbEnabled) "SponsorBlock вкл." else "Стандарт"} · фильтры, спойлеры",
                             isYtMode = isYtMode,
@@ -1932,7 +1934,7 @@ private fun MainSettingsHub(
                         AdaptiveDivider(isYtMode, isLight)
                         AdaptiveNavRow(
                             icon = Icons.Rounded.Public,
-                            tint = monoIconTint,
+                            tint = Color(0xFF64D2FF),
                             title = "Сеть и озвучка",
                             subtitle = "Обход: $dpiShort · регион и озвучка",
                             isYtMode = isYtMode,
@@ -1944,7 +1946,7 @@ private fun MainSettingsHub(
                         val accName = activeAccount?.name ?: if (isLoggedIn) "Google" else "Не подключён"
                         AdaptiveNavRow(
                             icon = Icons.Rounded.Person,
-                            tint = monoIconTint,
+                            tint = Color(0xFFBF5AF2),
                             title = "Аккаунт и данные",
                             subtitle = "$accName · история, кэш, бэкап",
                             isYtMode = isYtMode,
@@ -1972,7 +1974,7 @@ private fun MainSettingsHub(
                         }
                         AdaptiveNavRow(
                             icon = Icons.Rounded.Refresh,
-                            tint = monoIconTint,
+                            tint = if (hasUpd) Color(0xFF30D158) else monoIconTint,
                             title = "Обновление приложения",
                             subtitle = updSub,
                             value = if (hasUpd) "Скачать" else null,
@@ -1982,6 +1984,19 @@ private fun MainSettingsHub(
                             secondaryFg = if (hasUpd) updTint else secondaryFg,
                             isLight = isLight,
                             onClick = onUpdateClick
+                        )
+                        AdaptiveDivider(isYtMode, isLight, indented = false)
+                        AdaptiveSwitchRow(
+                            title = "Бета-обновления",
+                            subtitle = "Получать тестовые сборки раньше релиза",
+                            checked = betaUpdatesOn,
+                            primaryFg = primaryFg,
+                            secondaryFg = secondaryFg,
+                            accent = if (isYtMode) Color(0xFF3EA6FF) else sectionAccent,
+                            onCheckedChange = {
+                                AppSettings.setBetaUpdatesEnabled(it)
+                                AppUpdater.onBetaChannelToggled(hubContext, it)
+                            }
                         )
                         AdaptiveDivider(isYtMode, isLight)
                         AdaptiveNavRow(
@@ -2209,11 +2224,11 @@ private fun AdaptiveDivider(isYtMode: Boolean, isLight: Boolean, indented: Boole
 
 @Composable
 private fun InsetGroupCard(isLight: Boolean, content: @Composable ColumnScope.() -> Unit) {
-    val fill = if (isLight) Color(0xFAFFFFFF) else Color(0xF215171F)
+    val fill = if (isLight) Color(0xFAFFFFFF) else Color(0xF2141720)
     Surface(
         shape = RoundedCornerShape(22.dp),
         color = fill,
-        border = if (isLight) BorderStroke(0.7.dp, NothingColors.BorderSubtle) else null,
+        border = if (isLight) BorderStroke(0.7.dp, NothingColors.BorderSubtle) else BorderStroke(0.65.dp, Color(0x14FFFFFF)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.fillMaxWidth(), content = content)
@@ -2222,7 +2237,7 @@ private fun InsetGroupCard(isLight: Boolean, content: @Composable ColumnScope.()
 
 @Composable
 private fun InsetDivider(isLight: Boolean, indented: Boolean = true) {
-    Box(modifier = Modifier.fillMaxWidth().padding(start = if (indented) 54.dp else 16.dp, end = 16.dp).height(0.55.dp).background(if (isLight) Color(0xFFE8EAF0) else Color(0x0EFFFFFF)))
+    Box(modifier = Modifier.fillMaxWidth().padding(start = if (indented) 66.dp else 16.dp, end = 16.dp).height(0.55.dp).background(if (isLight) Color(0xFFE8EAF0) else Color(0x12FFFFFF)))
 }
 
 @Composable
@@ -2247,13 +2262,31 @@ private fun AdaptiveNavRow(
             .tvClickable(shape = RoundedCornerShape(14.dp), scaleOnFocus = 1.015f, borderWidth = 1.8.dp) { NothingHaptics.tick(); onClick() }
             .padding(horizontal = 16.dp, vertical = 14.dp)
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = if (isYtMode) primaryFg else tint,
-            modifier = Modifier.size(22.dp)
-        )
-        Spacer(modifier = Modifier.width(16.dp))
+        if (isYtMode) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = primaryFg,
+                modifier = Modifier.size(22.dp)
+            )
+            Spacer(modifier = Modifier.width(16.dp))
+        } else {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(tint.copy(alpha = if (isLight) 0.12f else 0.15f))
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = tint,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(14.dp))
+        }
         Column(modifier = Modifier.weight(1f)) {
             Text(title, color = primaryFg, fontWeight = FontWeight.Medium, fontSize = 15.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (!subtitle.isNullOrBlank()) {

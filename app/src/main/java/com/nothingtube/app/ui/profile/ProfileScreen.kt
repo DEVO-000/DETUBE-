@@ -353,12 +353,10 @@ fun ProfileScreen(
                     if (localFiltered.isNotEmpty()) {
                         item(key = "hdr_local_hist") {
                             Text(
-                                text = "НЕДАВНИЕ НА ЭТОМ УСТРОЙСТВЕ (${localFiltered.size})",
-                                color = NothingColors.TextMuted,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 10.sp,
-                                letterSpacing = 1.2.sp
+                                text = "Недавние на этом устройстве · ${localFiltered.size}",
+                                color = NothingColors.TextSecondary,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.5.sp
                             )
                         }
                         items(localFiltered, key = { "lh_${it.url}" }, contentType = { "video_card" }) { video ->
@@ -382,12 +380,10 @@ fun ProfileScreen(
                     if (cloudFiltered.isNotEmpty()) {
                         item(key = "hdr_cloud_hist") {
                             Text(
-                                text = "ИЗ АККАУНТА GOOGLE (${cloudFiltered.size})",
-                                color = NothingColors.TextMuted,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 10.sp,
-                                letterSpacing = 1.2.sp,
+                                text = "Из аккаунта Google · ${cloudFiltered.size}",
+                                color = NothingColors.TextSecondary,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.5.sp,
                                 modifier = Modifier.padding(top = 6.dp)
                             )
                         }
@@ -867,14 +863,21 @@ fun ProfileScreen(
                             fontWeight = FontWeight.Bold,
                             fontSize = 17.sp
                         )
-                        Text(
-                            text = if (isLoggedIn) "GOOGLE SYNC • ${subscriptions.size}" else "${subscriptions.size}",
-                            color = if (isLoggedIn) Color(0xFF30D158) else NothingColors.TextMuted,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 10.sp,
-                            letterSpacing = 0.8.sp
-                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (isLoggedIn) Color(0x1E30D158) else NothingColors.SurfaceElevated)
+                                .padding(horizontal = 9.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                text = if (isLoggedIn) "Google · ${subscriptions.size}" else "${subscriptions.size}",
+                                color = if (isLoggedIn) Color(0xFF30D158) else NothingColors.TextSecondary,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
                     }
                     Spacer(modifier = Modifier.height(10.dp))
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {

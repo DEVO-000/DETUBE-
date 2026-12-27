@@ -180,11 +180,15 @@ fun NothingWatchedVideoCard(
     }
     val cardFill = when {
         isYtEdgeCard -> Color.Transparent
-        isCustomPreset -> (if (isLight) NothingColors.Surface else Color(0xFF12151C)).copy(alpha = customCardAlpha)
+        isCustomPreset -> (if (isLight) NothingColors.Surface else Color(0xFF13161F)).copy(alpha = customCardAlpha)
         isLight -> NothingColors.Surface
-        else -> Color(0xE812151C)
+        else -> Color(0xF013161F)
     }
-    val cardBorder = if (isYtEdgeCard || !isLight) null else BorderStroke(0.7.dp, NothingColors.BorderSubtle)
+    val cardBorder = when {
+        isYtEdgeCard -> null
+        isLight -> BorderStroke(0.7.dp, NothingColors.BorderSubtle)
+        else -> BorderStroke(0.65.dp, Color(0x14FFFFFF))
+    }
     val resolvedQuickUrl = remember(videoUrl, thumbnailUrl) {
         videoUrl?.takeIf { it.isNotBlank() && !it.startsWith("file://") }
             ?: DeArrowManager.extractVideoId(videoUrl, thumbnailUrl)?.let { "https://www.youtube.com/watch?v=$it" }
@@ -285,14 +289,19 @@ fun NothingWatchedVideoCard(
                         }
                     }
                     if (effShowDuration && duration.isNotBlank()) {
-                        Box(
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.5.dp),
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
                                 .padding(end = 5.dp, bottom = if (effShowProgress && hasProgress) 7.dp else 5.dp)
                                 .clip(DurationBadgeShape)
-                                .background(if (isLive) cardProgressAccent else Color(0xCC0A0B0F))
-                                .padding(horizontal = 5.dp, vertical = 2.dp)
+                                .background(if (isLive) cardProgressAccent else Color(0xDC0A0B0F))
+                                .padding(horizontal = 5.5.dp, vertical = 2.dp)
                         ) {
+                            if (isLive) {
+                                Box(modifier = Modifier.size(4.5.dp).clip(CircleShape).background(Color.White))
+                            }
                             Text(
                                 text = duration,
                                 color = Color(0xFFF6F7F9),
@@ -420,15 +429,22 @@ fun NothingWatchedVideoCard(
                             modifier = Modifier.fillMaxSize()
                         )
                     }
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(44.dp)
+                            .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, Color(0x88000000))))
+                    )
                     if (isSavedLater) {
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
                                 .padding(9.dp)
-                                .size(26.dp)
+                                .size(28.dp)
                                 .clip(CircleShape)
-                                .background(Color(0xC80A0B0F))
+                                .background(Color(0xD80A0B0F))
                         ) {
                             Icon(Icons.Rounded.Bookmark, contentDescription = null, tint = NothingColors.Red, modifier = Modifier.size(14.dp))
                         }
@@ -436,14 +452,17 @@ fun NothingWatchedVideoCard(
                     if (effShowDuration && duration.isNotBlank()) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.5.dp),
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
                                 .padding(end = 9.dp, bottom = if (effShowProgress && hasProgress) 11.dp else 9.dp)
                                 .clip(if (isYtEdgeCard) RoundedCornerShape(4.dp) else DurationBadgeShape)
-                                .background(if (isLive) cardProgressAccent else Color(0xCC0A0B0F))
-                                .padding(horizontal = 6.5.dp, vertical = 2.5.dp)
+                                .background(if (isLive) cardProgressAccent else Color(0xDC0A0B0F))
+                                .padding(horizontal = 7.dp, vertical = 3.dp)
                         ) {
+                            if (isLive) {
+                                Box(modifier = Modifier.size(5.5.dp).clip(CircleShape).background(Color.White))
+                            }
                             Text(
                                 text = duration,
                                 color = Color(0xFFF6F7F9),

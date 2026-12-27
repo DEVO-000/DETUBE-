@@ -37,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PointMode
 import androidx.compose.ui.graphics.StrokeCap
@@ -117,15 +118,24 @@ fun NothingPillTag(
     val targetBg = if (accent) {
         NothingColors.Red
     } else {
-        if (isLight) Color(0xFFEDEEF2) else Color(0xD8181B24)
+        if (isLight) Color(0xFFEDEEF2) else Color(0xE6171A23)
     }
     val bg by androidx.compose.animation.animateColorAsState(
         targetValue = targetBg,
-        animationSpec = tween(160, easing = CalmEaseOut),
+        animationSpec = tween(180, easing = CalmEaseOut),
         label = "pillBg"
     )
     val onAccentFg = if (NothingColors.Red.luminance() > 0.62f) Color(0xFF111318) else Color(0xFFF6F7F9)
-    val borderStroke = if (accent || !isLight) null else BorderStroke(0.7.dp, NothingColors.BorderSubtle)
+    val fg by androidx.compose.animation.animateColorAsState(
+        targetValue = if (accent) onAccentFg else NothingColors.TextPrimary,
+        animationSpec = tween(160, easing = CalmEaseOut),
+        label = "pillFg"
+    )
+    val borderStroke = when {
+        accent -> null
+        isLight -> BorderStroke(0.7.dp, NothingColors.BorderSubtle)
+        else -> BorderStroke(0.7.dp, Color(0x1AFFFFFF))
+    }
     Surface(
         shape = CircleShape,
         color = bg,
@@ -134,7 +144,7 @@ fun NothingPillTag(
     ) {
         Text(
             text = text,
-            color = if (accent) onAccentFg else NothingColors.TextPrimary,
+            color = fg,
             fontWeight = if (accent) FontWeight.SemiBold else FontWeight.Medium,
             fontSize = 13.sp,
             maxLines = 1,
@@ -172,8 +182,8 @@ fun NothingVideoCard(
     }
     Surface(
         shape = RoundedCornerShape(20.dp),
-        color = if (isLight) NothingColors.Surface else Color(0xE812151C),
-        border = if (isLight) BorderStroke(0.7.dp, NothingColors.BorderSubtle) else null,
+        color = if (isLight) NothingColors.Surface else Color(0xF013161F),
+        border = if (isLight) BorderStroke(0.7.dp, NothingColors.BorderSubtle) else BorderStroke(0.65.dp, Color(0x14FFFFFF)),
         modifier = Modifier
             .fillMaxWidth()
             .tvClickable(shape = RoundedCornerShape(20.dp), scaleOnFocus = 1.035f, onClick = onClick)
@@ -199,15 +209,27 @@ fun NothingVideoCard(
                         modifier = Modifier.fillMaxSize()
                     )
                 }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(42.dp)
+                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x8A000000))))
+                )
                 if (duration.isNotBlank()) {
-                    Box(
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
                             .padding(10.dp)
                             .clip(RoundedCornerShape(6.dp))
-                            .background(if (isLive) NothingColors.Red else Color(0xCC0A0B0F))
+                            .background(if (isLive) NothingColors.Red else Color(0xD80A0B0F))
                             .padding(horizontal = 7.dp, vertical = 3.dp)
                     ) {
+                        if (isLive) {
+                            Box(modifier = Modifier.size(5.5.dp).clip(CircleShape).background(Color.White))
+                        }
                         Text(
                             text = duration,
                             color = Color(0xFFF6F7F9),
@@ -279,52 +301,70 @@ fun NothingVideoCard(
 fun NothingSkeletonCard() {
     val liteMode by AppSettings.liteModeEnabled.collectAsState()
     val isLight = NothingColors.isLightTheme
-    val pulseAlpha = if (liteMode) {
-        0.55f
+    val baseCol = if (isLight) Color(0xFFE6E8EF) else Color(0xFF1B1F29)
+    val hiCol = if (isLight) Color(0xFFF4F6FA) else Color(0xFF282E3D)
+    val shimmerBrush = if (liteMode) {
+        Brush.linearGradient(listOf(baseCol, baseCol))
     } else {
-        val transition = rememberInfiniteTransition(label = "nothing_pulse")
-        transition.animateFloat(
-            initialValue = 0.35f,
-            targetValue = 0.72f,
+        val transition = rememberInfiniteTransition(label = "nothing_shimmer")
+        val offset by transition.animateFloat(
+            initialValue = -320f,
+            targetValue = 980f,
             animationSpec = infiniteRepeatable(
-                animation = tween(900, easing = LinearEasing),
-                repeatMode = RepeatMode.Reverse
+                animation = tween(1250, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
             ),
-            label = "pulse_alpha"
-        ).value
+            label = "shimmer_x"
+        )
+        Brush.linearGradient(
+            colors = listOf(baseCol, hiCol, baseCol),
+            start = Offset(offset, 0f),
+            end = Offset(offset + 340f, 180f)
+        )
     }
-    val baseBlock = if (isLight) Color(0xFFE3E5EC) else Color(0xFF1F232C)
     Surface(
         shape = RoundedCornerShape(20.dp),
-        color = if (isLight) NothingColors.Surface else Color(0xE812151C),
-        border = if (isLight) BorderStroke(0.7.dp, NothingColors.BorderSubtle) else null,
+        color = if (isLight) NothingColors.Surface else Color(0xF013161F),
+        border = if (isLight) BorderStroke(0.7.dp, NothingColors.BorderSubtle) else BorderStroke(0.65.dp, Color(0x14FFFFFF)),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.graphicsLayer { alpha = pulseAlpha }) {
+        Column {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(start = 6.dp, end = 6.dp, top = 6.dp)
                     .aspectRatio(16f / 9f)
                     .clip(RoundedCornerShape(14.dp))
-                    .background(baseBlock)
+                    .background(shimmerBrush)
             )
-            Column(modifier = Modifier.padding(14.dp)) {
+            Row(
+                verticalAlignment = Alignment.Top,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 13.dp)
+            ) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(0.80f)
-                        .height(14.dp)
+                        .size(36.dp)
                         .clip(CircleShape)
-                        .background(baseBlock)
+                        .background(shimmerBrush)
                 )
-                Spacer(modifier = Modifier.height(9.dp))
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(0.46f)
-                        .height(11.dp)
-                        .clip(CircleShape)
-                        .background(baseBlock)
-                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.86f)
+                            .height(14.dp)
+                            .clip(CircleShape)
+                            .background(shimmerBrush)
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.52f)
+                            .height(11.dp)
+                            .clip(CircleShape)
+                            .background(shimmerBrush)
+                    )
+                }
             }
         }
     }

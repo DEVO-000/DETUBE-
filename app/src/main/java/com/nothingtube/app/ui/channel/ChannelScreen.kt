@@ -804,12 +804,10 @@ fun ChannelScreen(
                     ) {
                         Column(modifier = Modifier.padding(18.dp)) {
                             Text(
-                                text = "ОШИБКА ЗАГРУЗКИ КАНАЛА",
-                                color = NothingColors.Red,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 12.sp,
-                                letterSpacing = 1.4.sp
+                                text = "Не удалось загрузить канал",
+                                color = NothingColors.White,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 16.sp
                             )
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
