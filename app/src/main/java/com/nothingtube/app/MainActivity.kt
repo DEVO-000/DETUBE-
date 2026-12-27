@@ -2787,8 +2787,7 @@ private fun NothingTubeApp() {
                                 }
                             } else {
                                 if (adaptive.feedColumns > 1) {
-                                    val combinedGrid = remember(displayFeed, visibleExtraFeed) { displayFeed + visibleExtraFeed }
-                                    val gridRows = remember(combinedGrid, adaptive.feedColumns) { combinedGrid.chunked(adaptive.feedColumns) }
+                                    val gridRows = (displayFeed + visibleExtraFeed).chunked(adaptive.feedColumns)
                                     items(gridRows, key = { r -> "fg_${r.first().id}" }, contentType = { "video_grid_row" }) { rowItems ->
                                         Row(
                                             horizontalArrangement = Arrangement.spacedBy(adaptive.cardSpacingDp),
@@ -4437,6 +4436,7 @@ private fun NothingTubeApp() {
             }
         }
 
+        }
         if (showNewYearNow && !isSearchOpen && snowOverContent) {
             com.nothingtube.app.ui.components.NewYearForegroundSnowOverlay(
                 liteMode = liteModeEnabled,
@@ -4450,7 +4450,6 @@ private fun NothingTubeApp() {
                 speed = snowSpeed,
                 modifier = Modifier.align(Alignment.BottomCenter).zIndex(36f)
             )
-        }
         }
         if (!isSearchOpen && !showSideRail && navBarPosition == "bottom" && !(isYoutubePreset && selectedTab == "system")) {
             val isEdgeBar = effectiveNavStyle == "dock" || effectiveNavStyle == "youtube"
@@ -4489,6 +4488,12 @@ private fun NothingTubeApp() {
     }
 }
 
+private data class FoldRailEntry(
+    val id: String,
+    val label: String,
+    val icon: androidx.compose.ui.graphics.vector.ImageVector
+)
+
 @Composable
 private fun AdaptiveFoldNavRail(
     activeTab: String,
@@ -4499,7 +4504,19 @@ private fun AdaptiveFoldNavRail(
     onSelectTab: (String) -> Unit
 ) {
     val items = remember(tabOrder, hiddenTabs) {
-        com.nothingtube.app.ui.components.buildOrderedNavItems(tabOrder, hiddenTabs)
+        val catalog = mapOf(
+            "feed" to FoldRailEntry("feed", "Главная", androidx.compose.material.icons.Icons.Rounded.Home),
+            "chats" to FoldRailEntry("chats", "Чаты", androidx.compose.material.icons.Icons.Rounded.ChatBubbleOutline),
+            "shorts" to FoldRailEntry("shorts", "Shorts", androidx.compose.material.icons.Icons.Rounded.PlayArrow),
+            "downloads" to FoldRailEntry("downloads", "Файлы", androidx.compose.material.icons.Icons.Rounded.Download),
+            "profile" to FoldRailEntry("profile", "Вы", androidx.compose.material.icons.Icons.Rounded.Person),
+            "system" to FoldRailEntry("system", "Настройки", androidx.compose.material.icons.Icons.Rounded.Tune)
+        )
+        val defaultOrder = listOf("feed", "chats", "shorts", "downloads", "profile", "system")
+        val orderedIds = (tabOrder + defaultOrder).distinct()
+        orderedIds.mapNotNull { key ->
+            if (key != "feed" && key != "system" && key in hiddenTabs) null else catalog[key]
+        }
     }
     val isLight = NothingColors.isLightTheme
     val railBg = when {
@@ -4560,7 +4577,7 @@ private fun AdaptiveFoldNavRail(
                     }
                     Spacer(modifier = Modifier.height(3.dp))
                     Text(
-                        text = tab.label.lowercase().replaceFirstChar { it.uppercase() },
+                        text = tab.label,
                         color = fg,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                         fontSize = 10.sp,
