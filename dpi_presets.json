@@ -1,5 +1,5 @@
 {
-  "rev": 2,
+  "rev": 3,
   "updated": "2026-12-27",
   "presets": [
     {
@@ -36,6 +36,13 @@
       "desc": "Перестановка пакетов + TLSRec + двойной срез SNI (Wi-Fi и 4G)",
       "args": ["-d1", "-r1+s", "-s1+s", "-s4+s", "-a1"],
       "mobilePriority": 1
+    },
+    {
+      "id": "oob_tlsrec_2026",
+      "title": "OOB + TLSRec Универсал",
+      "desc": "TCP OOB + двойной срез TLSRec внутри SNI + откат на DisOOB",
+      "args": ["-o1", "-r1+s", "-r3+s", "-s1+s", "-a1", "-At,r,s", "-q1+s", "-r-5+se", "-s-1+se", "-a1"],
+      "mobilePriority": 2
     }
   ]
 }

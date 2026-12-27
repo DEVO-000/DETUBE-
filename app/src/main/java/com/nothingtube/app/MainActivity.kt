@@ -1541,8 +1541,8 @@ private fun NothingTubeApp() {
         }
         AnimatedVisibility(
             visible = showNotificationsScreen,
-            enter = slideInHorizontally(spring(dampingRatio = 0.88f, stiffness = 400f)) { it / 5 } + fadeIn(tween(190)),
-            exit = slideOutHorizontally(tween(170)) { it / 6 } + fadeOut(tween(140)),
+            enter = slideInHorizontally(spring(dampingRatio = 0.86f, stiffness = 340f)) { it / 4 } + fadeIn(tween(220, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f))) + scaleIn(initialScale = 0.98f, animationSpec = tween(220)),
+            exit = slideOutHorizontally(tween(190, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f))) { it / 5 } + fadeOut(tween(160)) + scaleOut(targetScale = 0.985f, animationSpec = tween(160)),
             modifier = Modifier.fillMaxSize().zIndex(40f)
         ) {
             Box(modifier = Modifier.fillMaxSize()) {

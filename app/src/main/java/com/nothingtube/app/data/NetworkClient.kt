@@ -258,12 +258,8 @@ object NetworkClient {
         lastPrewarmMs = now
         val targets = listOf(
             "https://www.youtube.com/generate_204",
-            "https://m.youtube.com/generate_204",
             "https://youtubei.googleapis.com/generate_204",
             "https://i.ytimg.com/generate_204",
-            "https://i9.ytimg.com/generate_204",
-            "https://yt3.ggpht.com/generate_204",
-            "https://yt3.googleusercontent.com/generate_204",
             "https://manifest.googlevideo.com/generate_204"
         )
         targets.forEach { target ->

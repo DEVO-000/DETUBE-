@@ -1173,12 +1173,12 @@ fun NothingPlayerScreen(
         val isLite = AppSettings.liteModeEnabled.value
         val fastLoadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                if (isLite) 10_000 else 15_000,
-                if (isLite) 30_000 else 50_000,
+                if (isLite) 10_000 else 18_000,
+                if (isLite) 32_000 else 60_000,
                 250,
-                1_500
+                1_200
             )
-            .setBackBuffer(if (isLite) 8_000 else 18_000, true)
+            .setBackBuffer(if (isLite) 8_000 else 20_000, true)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
         ExoPlayer.Builder(context)
@@ -4655,14 +4655,24 @@ fun NothingPlayerScreen(
                         )
                     }
                 }
-                if (!compactMini && !inPip && gestureLabel != null) {
+                val animGestureFrac by animateFloatAsState(
+                    targetValue = gestureFraction.coerceIn(0f, 1f),
+                    animationSpec = spring(dampingRatio = 0.85f, stiffness = 520f),
+                    label = "gestureFrac"
+                )
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = !compactMini && !inPip && gestureLabel != null,
+                    enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.90f, animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f)),
+                    exit = fadeOut(tween(170)) + scaleOut(targetScale = 0.92f, animationSpec = tween(150)),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 12.dp)
+                ) {
                     val sc = hudCfg.gestureHudScale.coerceIn(0.75f, 1.8f)
                     val barColor = if (gestureIsBrightness) Color(0xFFFFB300) else NothingColors.Red
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .padding(top = 12.dp)
                             .clip(CircleShape)
                             .background(Color(0xE60A0A0D))
                             .border(1.dp, Color(0x66FFFFFF), CircleShape)
@@ -4684,14 +4694,14 @@ fun NothingPlayerScreen(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .fillMaxWidth(gestureFraction.coerceIn(0f, 1f))
+                                    .fillMaxWidth(animGestureFrac)
                                     .height((4.5f * sc).dp)
                                     .background(barColor)
                             )
                         }
                         Spacer(modifier = Modifier.width((8f * sc).dp))
                         Text(
-                            text = "${(gestureFraction * 100).toInt()}%",
+                            text = "${(animGestureFrac * 100).toInt()}%",
                             color = Color.White,
                             fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.Bold,
@@ -7180,18 +7190,25 @@ private fun NothingPlayerHud(
             }
         }
 
-        if (seekBadge != null) {
+        var lastSeekText by remember { mutableStateOf("") }
+        if (seekBadge != null) lastSeekText = seekBadge!!
+        androidx.compose.animation.AnimatedVisibility(
+            visible = seekBadge != null,
+            enter = fadeIn(tween(130)) + scaleIn(initialScale = 0.86f, animationSpec = spring(dampingRatio = 0.72f, stiffness = 500f)),
+            exit = fadeOut(tween(180)) + scaleOut(targetScale = 0.90f, animationSpec = tween(160)),
+            modifier = Modifier
+                .align(if (lastSeekText.startsWith("-")) Alignment.CenterStart else Alignment.CenterEnd)
+                .padding(horizontal = 24.dp)
+        ) {
             Box(
                 modifier = Modifier
-                    .align(if (seekBadge!!.startsWith("-")) Alignment.CenterStart else Alignment.CenterEnd)
-                    .padding(horizontal = 24.dp)
                     .clip(CircleShape)
                     .background(Color(0xD80A0A0D))
                     .border(1.dp, NothingColors.Red, CircleShape)
                     .padding(horizontal = 12.dp, vertical = 7.dp)
             ) {
                 Text(
-                    text = seekBadge ?: "",
+                    text = lastSeekText,
                     color = Color.White,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
@@ -7201,18 +7218,25 @@ private fun NothingPlayerHud(
             }
         }
 
-        if (zoomBadge != null) {
+        var lastZoomText by remember { mutableStateOf("") }
+        if (zoomBadge != null) lastZoomText = zoomBadge!!
+        androidx.compose.animation.AnimatedVisibility(
+            visible = zoomBadge != null,
+            enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.90f, animationSpec = spring(dampingRatio = 0.78f, stiffness = 440f)),
+            exit = fadeOut(tween(180)) + scaleOut(targetScale = 0.92f, animationSpec = tween(160)),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 14.dp)
+        ) {
             Box(
                 modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 14.dp)
                     .clip(CircleShape)
                     .background(Color(0xE00A0A0D))
                     .border(1.dp, Color(0x66FFFFFF), CircleShape)
                     .padding(horizontal = 12.dp, vertical = 6.dp)
             ) {
                 Text(
-                    text = zoomBadge ?: "",
+                    text = lastZoomText,
                     color = Color.White,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
@@ -7222,18 +7246,25 @@ private fun NothingPlayerHud(
             }
         }
 
-        if (sponsorToast != null) {
+        var lastSponsorToastText by remember { mutableStateOf("") }
+        if (sponsorToast != null) lastSponsorToastText = sponsorToast
+        androidx.compose.animation.AnimatedVisibility(
+            visible = sponsorToast != null,
+            enter = fadeIn(tween(160)) + scaleIn(initialScale = 0.90f, animationSpec = spring(dampingRatio = 0.78f, stiffness = 440f)),
+            exit = fadeOut(tween(200)) + scaleOut(targetScale = 0.92f, animationSpec = tween(170)),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 12.dp)
+        ) {
             Box(
                 modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 12.dp)
                     .clip(CircleShape)
                     .background(Color(0xE00A0A0D))
                     .border(1.dp, SponsorGreen, CircleShape)
                     .padding(horizontal = 12.dp, vertical = 6.dp)
             ) {
                 Text(
-                    text = sponsorToast,
+                    text = lastSponsorToastText,
                     color = SponsorGreen,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
@@ -7243,15 +7274,25 @@ private fun NothingPlayerHud(
             }
         }
 
-        if (manualSkipSponsor != null && !isScreenLocked) {
+        val skipBottomPad by animateDpAsState(
+            targetValue = if (visible) 74.dp else 14.dp,
+            animationSpec = spring(dampingRatio = 0.84f, stiffness = 400f),
+            label = "skipSponsorPad"
+        )
+        androidx.compose.animation.AnimatedVisibility(
+            visible = manualSkipSponsor != null && !isScreenLocked,
+            enter = fadeIn(tween(160)) + scaleIn(initialScale = 0.90f, animationSpec = spring(dampingRatio = 0.78f, stiffness = 440f)),
+            exit = fadeOut(tween(170)) + scaleOut(targetScale = 0.92f, animationSpec = tween(150)),
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 12.dp, bottom = skipBottomPad)
+        ) {
             Box(
                 modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 12.dp, bottom = if (visible) 74.dp else 14.dp)
                     .clip(CircleShape)
                     .background(Color(0xE00A0A0D))
                     .border(1.dp, SponsorGreen, CircleShape)
-                    .clickable { onManualSkipSponsor(manualSkipSponsor) }
+                    .clickable { manualSkipSponsor?.let { onManualSkipSponsor(it) } }
                     .padding(horizontal = 12.dp, vertical = 7.dp)
             ) {
                 Text(

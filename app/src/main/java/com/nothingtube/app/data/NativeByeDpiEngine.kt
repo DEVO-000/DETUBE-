@@ -50,7 +50,7 @@ data class AutoPickResult(
 object NativeByeDpiEngine {
     private const val SCORE_PREFS = "nothingtube_dpi_scores_v1"
     private const val KEY_MIGRATION_VER = "_dpi_migration_ver"
-    private const val CURRENT_MIGRATION_VER = 2
+    private const val CURRENT_MIGRATION_VER = 3
     private val watchdogScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     @Volatile private var scorePrefs: SharedPreferences? = null
@@ -621,6 +621,12 @@ object NativeByeDpiEngine {
         val sock = Socket()
         try {
             sock.tcpNoDelay = true
+            sock.keepAlive = true
+            try {
+                sock.receiveBufferSize = 65_536
+                sock.sendBufferSize = 65_536
+            } catch (_: Throwable) {
+            }
             sock.connect(InetSocketAddress("127.0.0.1", proxyPort), minOf(connectTimeoutMs, 2_500))
             sock.soTimeout = connectTimeoutMs
             val ins = sock.getInputStream()
