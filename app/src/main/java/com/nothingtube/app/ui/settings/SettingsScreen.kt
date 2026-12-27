@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -438,7 +439,7 @@ fun SettingsScreen(
                 EnterTransition.None togetherWith ExitTransition.None
             } else {
                 val glide = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
-                val forward = initialState == "main" || (initialState == "player" && (targetState == "subtitles" || targetState == "a11y")) || (initialState == "account" && targetState == "timemanagement") || (initialState == "about" && targetState == "licenses")
+                val forward = initialState == "main" || (initialState == "player" && (targetState == "subtitles" || targetState == "a11y")) || (initialState == "account" && targetState == "timemanagement") || (initialState == "about" && (targetState == "licenses" || targetState == "support"))
                 if (forward) {
                     (slideInHorizontally(tween(200, easing = glide)) { it / 6 } + fadeIn(tween(140)))
                         .togetherWith(slideOutHorizontally(tween(140, easing = glide)) { -it / 12 } + fadeOut(tween(100)))
@@ -1395,6 +1396,20 @@ fun SettingsScreen(
                 }
             }
 
+            "support" -> {
+                SettingsSubPage(title = "Поддержка", isYtMode = isYtMode, primaryFg = primaryFg, isLight = isLight, onBack = { page = "main" }) {
+                    item {
+                        AdaptiveGroupContainer(isYtMode, isLight) {
+                            com.nothingtube.app.ui.components.SupportFormCard(
+                                primaryFg = primaryFg,
+                                secondaryFg = secondaryFg,
+                                isLight = isLight
+                            )
+                        }
+                    }
+                }
+            }
+
             "licenses" -> {
                 val openUrl: (String) -> Unit = { link ->
                     try {
@@ -1491,6 +1506,17 @@ fun SettingsScreen(
                             }
                             AdaptiveDivider(isYtMode, isLight, indented = false)
                             AdaptiveNavRow(
+                                icon = Icons.Rounded.ChatBubbleOutline,
+                                tint = monoIconTint,
+                                title = "Поддержка",
+                                subtitle = "Написать разработчику в Telegram",
+                                isYtMode = isYtMode,
+                                primaryFg = primaryFg,
+                                secondaryFg = secondaryFg,
+                                isLight = isLight
+                            ) { page = "support" }
+                            AdaptiveDivider(isYtMode, isLight, indented = false)
+                            AdaptiveNavRow(
                                 icon = Icons.Rounded.Info,
                                 tint = monoIconTint,
                                 title = "Лицензии открытого ПО",
@@ -1573,6 +1599,7 @@ private fun MainSettingsHub(
             SettingsSearchEntry("Аккаунт и данные", "Google, история, кэш, автозагрузка, Takeout, бэкап", "аккаунт google история кэш память бэкап json takeout тайм сон shorts", Icons.Rounded.Person, "account"),
             SettingsSearchEntry("Аккаунты Google", "Сменить или добавить аккаунт", "аккаунт google вход выход", Icons.Rounded.Person, "act:accounts"),
             SettingsSearchEntry("Субтитры", "Размер, позиция и авто-включение", "субтитры титры размер", Icons.Rounded.ClosedCaption, "subtitles"),
+            SettingsSearchEntry("Поддержка", "Написать разработчику в Telegram", "поддержка помощь вопрос баг ошибка telegram бот", Icons.Rounded.ChatBubbleOutline, "support"),
             SettingsSearchEntry("Лицензии открытого ПО", "GNU GPL v3.0, NewPipeExtractor, ByeDPI, Media3", "лицензия лицензии gpl mit apache open source право", Icons.Rounded.Info, "licenses"),
             SettingsSearchEntry("Обновление приложения", "Проверить релизы на GitHub", "обновление ota версия", Icons.Rounded.Refresh, "act:update")
         )
@@ -1850,6 +1877,17 @@ private fun MainSettingsHub(
                             onClick = onUpdateClick
                         )
                         AdaptiveDivider(isYtMode, isLight)
+                        AdaptiveNavRow(
+                            icon = Icons.Rounded.ChatBubbleOutline,
+                            tint = monoIconTint,
+                            title = "Поддержка",
+                            subtitle = "Написать разработчику в Telegram",
+                            isYtMode = isYtMode,
+                            primaryFg = primaryFg,
+                            secondaryFg = secondaryFg,
+                            isLight = isLight
+                        ) { onOpenPage("support") }
+                        AdaptiveDivider(isYtMode, isLight, indented = false)
                         AdaptiveNavRow(
                             icon = Icons.Rounded.Info,
                             tint = monoIconTint,

@@ -59,6 +59,7 @@ import com.nothingtube.app.data.UiStyleManager
 import com.nothingtube.app.data.YouTubeAuthManager
 import com.nothingtube.app.ui.theme.NothingColors
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private const val LOGIN_URL = "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fm.youtube.com%2F&hl=ru"
 private const val COMPAT_UA = "Mozilla/5.0 (Android 9; Mobile; rv:128.0) Gecko/128.0 Firefox/128.0"
@@ -71,6 +72,10 @@ fun GoogleLoginScreen(
     mandatory: Boolean = true,
     addAdditionalAccount: Boolean = false
 ) {
+    val loginContext = androidx.compose.ui.platform.LocalContext.current
+    val loginScope = androidx.compose.runtime.rememberCoroutineScope()
+    var sendingLoginErr by remember { mutableStateOf(false) }
+    var loginErrStatus by remember { mutableStateOf<String?>(null) }
     val isYtMode = UiStyleManager.uiPreset.collectAsState().value == "youtube"
     var statusHint by remember { mutableStateOf(if (addAdditionalAccount) "Войди в новый аккаунт Google" else "Войди в Google — окно закроется само") }
     var errorText by remember { mutableStateOf<String?>(null) }
@@ -481,6 +486,39 @@ fun GoogleLoginScreen(
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 12.sp
                         )
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(NothingColors.SurfaceElevated)
+                            .border(1.dp, accentCol.copy(alpha = 0.7f), RoundedCornerShape(12.dp))
+                            .clickable(enabled = !sendingLoginErr) {
+                                sendingLoginErr = true
+                                loginErrStatus = "Отправка ошибки..."
+                                loginScope.launch {
+                                    val res = com.nothingtube.app.data.DpiReportSender.sendErrorReportToTelegram(
+                                        context = loginContext,
+                                        title = "Вход в Google",
+                                        errorText = errorText.orEmpty(),
+                                        details = "URL: ${failedUrl.orEmpty()} | CompatUA=$compatUaMode | LoginDpiPaused=$loginDpiPaused"
+                                    )
+                                    loginErrStatus = res.getOrElse { it.message ?: "Не удалось отправить" }
+                                    sendingLoginErr = false
+                                }
+                            }
+                            .padding(horizontal = 16.dp, vertical = 10.dp)
+                    ) {
+                        Text(
+                            text = if (sendingLoginErr) "Отправка..." else "Отправить ошибку в Telegram",
+                            color = NothingColors.White,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.sp
+                        )
+                    }
+                    if (!loginErrStatus.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(text = loginErrStatus.orEmpty(), color = Color(0xFF30D158), fontSize = 11.5.sp)
                     }
                     if (!vpnActive && (effDpiMode != "off" || loginDpiPaused)) {
                         Spacer(modifier = Modifier.height(10.dp))

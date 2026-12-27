@@ -1241,6 +1241,10 @@ fun DevConsoleDialog(
     var tgBusy by remember { mutableStateOf(false) }
     var dpiCloudReports by remember { mutableStateOf<List<com.nothingtube.app.data.DpiCloudReport>>(emptyList()) }
     var showDpiCloudList by remember { mutableStateOf(false) }
+    var botInbox by remember { mutableStateOf<List<com.nothingtube.app.data.TgInboxMessage>>(emptyList()) }
+    var showBotInbox by remember { mutableStateOf(false) }
+    var replyTargetChatId by remember { mutableStateOf<String?>(null) }
+    var replyDraft by remember { mutableStateOf("") }
 
     LaunchedEffect(Unit) {
         com.nothingtube.app.data.DevModeManager.syncCloudPasswordAsync()
@@ -1973,6 +1977,132 @@ fun DevConsoleDialog(
                                             Text("ОБЛАКО (${dpiCloudReports.size})", color = Color(0xFF30D158), fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 8.5.sp)
                                         }
                                     }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(NothingColors.Surface)
+                                                .border(1.dp, NothingColors.Border, RoundedCornerShape(10.dp))
+                                                .clickable(enabled = !tgBusy) {
+                                                    tgBusy = true
+                                                    scope.launch {
+                                                        val res = com.nothingtube.app.data.DpiReportSender.sendLatestStableDownloadsToTelegram(context)
+                                                        statusNote = res.getOrElse { it.message ?: "Ошибка" }
+                                                        tgBusy = false
+                                                    }
+                                                }
+                                                .padding(vertical = 9.dp)
+                                        ) {
+                                            Text("СКАЧИВАНИЯ В TG", color = NothingColors.White, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 8.5.sp)
+                                        }
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(NothingColors.Surface)
+                                                .border(1.dp, Color(0xFF30D158).copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                                                .clickable(enabled = !tgBusy) {
+                                                    tgBusy = true
+                                                    showBotInbox = true
+                                                    scope.launch {
+                                                        val res = com.nothingtube.app.data.DpiReportSender.fetchBotInboxMessages(context, forwardNewToOwner = true)
+                                                        res.onSuccess {
+                                                            botInbox = it
+                                                            statusNote = "Входящих бота: ${it.size} (новые пересланы в Telegram)"
+                                                        }.onFailure {
+                                                            statusNote = it.message ?: "Ошибка чтения бота"
+                                                        }
+                                                        tgBusy = false
+                                                    }
+                                                }
+                                                .padding(vertical = 9.dp)
+                                        ) {
+                                            Text("ВХОДЯЩИЕ БОТА (${botInbox.size})", color = Color(0xFF30D158), fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 8.5.sp)
+                                        }
+                                    }
+                                    if (showBotInbox) {
+                                        if (botInbox.isEmpty()) {
+                                            Text("Сообщений от пользователей в боте пока нет", color = NothingColors.TextMuted, fontSize = 10.sp)
+                                        } else {
+                                            botInbox.take(8).forEach { msg ->
+                                                val isReplying = replyTargetChatId == msg.chatId
+                                                Column(
+                                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clip(RoundedCornerShape(10.dp))
+                                                        .background(NothingColors.Surface)
+                                                        .padding(8.dp)
+                                                ) {
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                                        modifier = Modifier.fillMaxWidth()
+                                                    ) {
+                                                        val h = if (msg.username.isNotBlank()) " (@${msg.username})" else ""
+                                                        Text("${msg.senderName}$h", color = Color(0xFF30D158), fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 9.5.sp)
+                                                        Text(
+                                                            text = if (isReplying) "ОТМЕНА" else "ОТВЕТИТЬ",
+                                                            color = NothingColors.Red,
+                                                            fontFamily = FontFamily.Monospace,
+                                                            fontWeight = FontWeight.Bold,
+                                                            fontSize = 8.5.sp,
+                                                            modifier = Modifier.clickable {
+                                                                replyTargetChatId = if (isReplying) null else msg.chatId
+                                                                replyDraft = ""
+                                                            }
+                                                        )
+                                                    }
+                                                    Text(msg.text, color = NothingColors.White, fontSize = 10.5.sp)
+                                                    if (isReplying) {
+                                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                            androidx.compose.material3.OutlinedTextField(
+                                                                value = replyDraft,
+                                                                onValueChange = { replyDraft = it },
+                                                                placeholder = { Text("Ответ от имени бота...", color = NothingColors.TextMuted, fontSize = 10.5.sp) },
+                                                                singleLine = true,
+                                                                shape = RoundedCornerShape(9.dp),
+                                                                colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                                                                    focusedContainerColor = NothingColors.SurfaceElevated,
+                                                                    unfocusedContainerColor = NothingColors.SurfaceElevated,
+                                                                    focusedBorderColor = NothingColors.Red,
+                                                                    unfocusedBorderColor = NothingColors.Border,
+                                                                    focusedTextColor = NothingColors.White,
+                                                                    unfocusedTextColor = NothingColors.White,
+                                                                    cursorColor = NothingColors.Red
+                                                                ),
+                                                                modifier = Modifier.weight(1f)
+                                                            )
+                                                            Box(
+                                                                contentAlignment = Alignment.Center,
+                                                                modifier = Modifier
+                                                                    .clip(RoundedCornerShape(9.dp))
+                                                                    .background(NothingColors.Red)
+                                                                    .clickable(enabled = !tgBusy && replyDraft.isNotBlank()) {
+                                                                        tgBusy = true
+                                                                        scope.launch {
+                                                                            val r = com.nothingtube.app.data.DpiReportSender.replyViaBot(context, msg.chatId, replyDraft)
+                                                                            statusNote = r.getOrElse { it.message ?: "Ошибка ответа" }
+                                                                            if (r.isSuccess) {
+                                                                                replyDraft = ""
+                                                                                replyTargetChatId = null
+                                                                            }
+                                                                            tgBusy = false
+                                                                        }
+                                                                    }
+                                                                    .padding(horizontal = 10.dp, vertical = 12.dp)
+                                                            ) {
+                                                                Text("OK", color = Color.White, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                                     if (showDpiCloudList) {
                                         if (dpiCloudReports.isEmpty()) {
                                             Text("Облачных отчётов об обходе пока нет", color = NothingColors.TextMuted, fontSize = 10.sp)
@@ -2613,6 +2743,10 @@ private fun DevAudienceTab(
     errorText: String?,
     onRefresh: () -> Unit
 ) {
+    val audContext = androidx.compose.ui.platform.LocalContext.current
+    val audScope = rememberCoroutineScope()
+    var sendingStableDl by remember { mutableStateOf(false) }
+    var stableDlStatus by remember { mutableStateOf<String?>(null) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -2644,6 +2778,40 @@ private fun DevAudienceTab(
                     fontSize = 9.sp
                 )
             }
+        }
+
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(NothingColors.Red)
+                .clickable(enabled = !sendingStableDl) {
+                    sendingStableDl = true
+                    stableDlStatus = "Запрос последнего крупного релиза..."
+                    audScope.launch {
+                        val res = com.nothingtube.app.data.DpiReportSender.sendLatestStableDownloadsToTelegram(audContext)
+                        stableDlStatus = res.getOrElse { it.message ?: "Ошибка отправки" }
+                        sendingStableDl = false
+                    }
+                }
+                .padding(vertical = 10.dp, horizontal = 10.dp)
+        ) {
+            Text(
+                text = if (sendingStableDl) "ОТПРАВКА В TELEGRAM..." else "ОТПРАВИТЬ СКАЧИВАНИЯ КРУПНОГО РЕЛИЗА В TG",
+                color = Color.White,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                fontSize = 9.5.sp
+            )
+        }
+        if (!stableDlStatus.isNullOrBlank()) {
+            Text(
+                text = stableDlStatus ?: "",
+                color = if (stableDlStatus?.startsWith("Отправлено") == true) Color(0xFF30D158) else NothingColors.Red,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.sp
+            )
         }
 
         when {

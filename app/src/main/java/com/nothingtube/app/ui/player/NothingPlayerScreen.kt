@@ -4239,7 +4239,7 @@ fun NothingPlayerScreen(
                                                 scope.launch {
                                                     val res = com.nothingtube.app.data.DpiReportSender.sendDpiReport(
                                                         context = context,
-                                                        reason = "Таймаут загрузки видео (15с)",
+                                                        reason = "Таймаут загрузки видео (15с) • ${resolvedTitle.take(48)}${directError?.let { " | $it" } ?: ""}",
                                                         videoId = videoId
                                                     )
                                                     dpiReportMsg = res.getOrElse { it.message ?: "Ошибка отправки" }
@@ -4248,7 +4248,7 @@ fun NothingPlayerScreen(
                                             }
                                             .padding(horizontal = 13.dp, vertical = 7.dp)
                                     ) {
-                                        Text(if (dpiReportBusy) "Отправка..." else "Отчёт об обходе", color = Color.White, fontWeight = FontWeight.Medium, fontSize = 11.5.sp)
+                                        Text(if (dpiReportBusy) "Отправка..." else "В Telegram", color = Color.White, fontWeight = FontWeight.Medium, fontSize = 11.5.sp)
                                     }
                                 }
                             }
@@ -5744,6 +5744,10 @@ private fun DownloadQualityOverlay(
     onDismiss: () -> Unit,
     onSelect: (VideoQualityOption, Boolean) -> Unit
 ) {
+    val dlContext = LocalContext.current
+    val dlScope = rememberCoroutineScope()
+    var sendingErrTg by remember(videoId) { mutableStateOf(false) }
+    var errTgMsg by remember(videoId) { mutableStateOf<String?>(null) }
     var wantRuDub by remember(videoId, videoTitle) {
         mutableStateOf(com.nothingtube.app.data.YandexVotManager.shouldDefaultRuDubForDownload(videoId, videoTitle))
     }
@@ -5888,18 +5892,39 @@ private fun DownloadQualityOverlay(
                     }
                 } else if (choices.isEmpty()) {
                     Text(
-                        text = errorText ?: "Потоки для скачивания не получены на текущем IP.",
-                        color = NothingColors.Red,
+                        text = errTgMsg ?: errorText ?: "Потоки для скачивания не получены на текущем IP.",
+                        color = if (errTgMsg?.startsWith("Ошибка отправлена") == true) Color(0xFF30D158) else NothingColors.Red,
                         fontFamily = FontFamily.Monospace,
                         fontSize = 11.sp,
                         lineHeight = 16.sp
                     )
                     Spacer(modifier = Modifier.height(12.dp))
-                    NothingPillTag(
-                        text = "ПОВТОРИТЬ ПОИСК",
-                        accent = true,
-                        onClick = onRetry
-                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        NothingPillTag(
+                            text = "ПОВТОРИТЬ ПОИСК",
+                            accent = true,
+                            onClick = onRetry
+                        )
+                        NothingPillTag(
+                            text = if (sendingErrTg) "..." else "В TELEGRAM",
+                            accent = false,
+                            onClick = {
+                                if (sendingErrTg) return@NothingPillTag
+                                sendingErrTg = true
+                                errTgMsg = "Отправка ошибки..."
+                                dlScope.launch {
+                                    val res = com.nothingtube.app.data.DpiReportSender.sendErrorReportToTelegram(
+                                        context = dlContext,
+                                        title = "Скачивание видео",
+                                        errorText = errorText ?: "Потоки для скачивания не получены",
+                                        details = "Видео: ${videoTitle.take(60)} | ID: ${videoId ?: "-"}"
+                                    )
+                                    errTgMsg = res.getOrElse { it.message ?: "Не удалось отправить" }
+                                    sendingErrTg = false
+                                }
+                            }
+                        )
+                    }
                 } else {
                     Text(
                         text = "ВЫБЕРИ РАЗРЕШЕНИЕ:",

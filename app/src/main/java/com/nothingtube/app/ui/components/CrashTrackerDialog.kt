@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -41,7 +42,9 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -67,10 +70,13 @@ import java.util.Locale
 fun CrashTrackerDialog(onDismiss: () -> Unit) {
     val reports by CrashBugTracker.reports.collectAsState()
     val cloudSync by CrashBugTracker.cloudSyncEnabled.collectAsState()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
     val timeFmt = remember { SimpleDateFormat("dd.MM HH:mm:ss", Locale.US) }
     var expandedId by remember { mutableStateOf<String?>(null) }
     var toastMsg by remember { mutableStateOf<String?>(null) }
+    var sendingTg by remember { mutableStateOf(false) }
     val isLight = NothingColors.isLightTheme
     val accent = NothingColors.Red
 
@@ -140,8 +146,24 @@ fun CrashTrackerDialog(onDismiss: () -> Unit) {
 
                 Spacer(modifier = Modifier.height(10.dp))
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    NothingPillTag(text = "Копировать всё", accent = true) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    NothingPillTag(text = if (sendingTg) "..." else "В Telegram", accent = true) {
+                        if (sendingTg) return@NothingPillTag
+                        sendingTg = true
+                        toastMsg = "Отправка в Telegram..."
+                        scope.launch {
+                            val latest = reports.firstOrNull()
+                            val res = com.nothingtube.app.data.DpiReportSender.sendErrorReportToTelegram(
+                                context = context,
+                                title = latest?.let { "${it.level} • ${it.tag}" } ?: "Журнал ошибок",
+                                errorText = latest?.message ?: "Ручная отправка журнала ошибок",
+                                details = if (latest != null) CrashBugTracker.formatReportForCopy(latest) else CrashBugTracker.formatAllReportsForCopy()
+                            )
+                            toastMsg = res.getOrElse { it.message ?: "Ошибка отправки" }
+                            sendingTg = false
+                        }
+                    }
+                    NothingPillTag(text = "Копировать", accent = false) {
                         clipboard.setText(AnnotatedString(CrashBugTracker.formatAllReportsForCopy()))
                         NothingHaptics.confirm()
                         toastMsg = "Отчёты скопированы в буфер"
@@ -221,6 +243,27 @@ fun CrashTrackerDialog(onDismiss: () -> Unit) {
                                     }
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Text(timeFmt.format(Date(item.timestampMs)), color = NothingColors.TextMuted, fontFamily = FontFamily.Monospace, fontSize = 9.5.sp)
+                                        Icon(
+                                            imageVector = Icons.Rounded.Send,
+                                            contentDescription = "Отправить в Telegram",
+                                            tint = NothingColors.Red,
+                                            modifier = Modifier
+                                                .size(15.dp)
+                                                .clickable(enabled = !sendingTg) {
+                                                    sendingTg = true
+                                                    toastMsg = "Отправка ошибки в Telegram..."
+                                                    scope.launch {
+                                                        val res = com.nothingtube.app.data.DpiReportSender.sendErrorReportToTelegram(
+                                                            context = context,
+                                                            title = "${item.level} • ${item.tag}",
+                                                            errorText = item.message,
+                                                            details = CrashBugTracker.formatReportForCopy(item)
+                                                        )
+                                                        toastMsg = res.getOrElse { it.message ?: "Ошибка отправки" }
+                                                        sendingTg = false
+                                                    }
+                                                }
+                                        )
                                         Icon(
                                             imageVector = Icons.Rounded.ContentCopy,
                                             contentDescription = "Копировать",
