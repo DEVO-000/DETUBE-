@@ -792,7 +792,7 @@ object NativeByeDpiEngine {
                             NetworkClient.evictAllConnections(prewarm = false)
                             YouTubeRepository.clearStreamCache()
                             android.os.Handler(android.os.Looper.getMainLooper()).post {
-                                com.nothingtube.app.ui.player.ActiveVideoWebHolder.releaseAll()
+                                com.nothingtube.app.ui.player.ActiveVideoWebHolder.releaseIfParked()
                             }
                             val msg = "YouTube ${yt.ms} мс · Видео OK (${nd.ms} мс) · ${ev.preset.title}"
                             NetworkClient.log("Автопилот ($netLabel) 1-SHOT ГОТОВ: $msg")
@@ -823,7 +823,7 @@ object NativeByeDpiEngine {
                 NetworkClient.evictAllConnections(prewarm = false)
                 YouTubeRepository.clearStreamCache()
                 android.os.Handler(android.os.Looper.getMainLooper()).post {
-                    com.nothingtube.app.ui.player.ActiveVideoWebHolder.releaseAll()
+                    com.nothingtube.app.ui.player.ActiveVideoWebHolder.releaseIfParked()
                 }
                 val msg = if (bestFallback.node?.ok == true) {
                     "YouTube ${yt.ms} мс · Видео OK · ${bestFallback.preset.title}"

@@ -373,7 +373,7 @@ object NothingDpiProxy {
             InnerTubeFallback.lastWorkingProfileLabel = null
             if (modeChanged) {
                 android.os.Handler(android.os.Looper.getMainLooper()).post {
-                    com.nothingtube.app.ui.player.ActiveVideoWebHolder.releaseAll()
+                    com.nothingtube.app.ui.player.ActiveVideoWebHolder.releaseIfParked()
                 }
             }
             if (modeChanged && configuredMode != "off") {

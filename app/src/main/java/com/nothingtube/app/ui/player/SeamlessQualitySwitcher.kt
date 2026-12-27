@@ -305,6 +305,54 @@ internal suspend fun captureSwapFreezeFrame(playerView: PlayerView?): ImageBitma
     }
 }
 
+internal suspend fun captureWindowRegionFreezeFrame(
+    activity: android.app.Activity?,
+    bounds: android.graphics.Rect?
+): ImageBitmap? = withContext(Dispatchers.Main) {
+    val win = activity?.window ?: return@withContext null
+    val rect = bounds ?: return@withContext null
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return@withContext null
+    val decor = win.decorView
+    val clamped = android.graphics.Rect(
+        rect.left.coerceIn(0, (decor.width - 1).coerceAtLeast(0)),
+        rect.top.coerceIn(0, (decor.height - 1).coerceAtLeast(0)),
+        rect.right.coerceIn(1, decor.width.coerceAtLeast(1)),
+        rect.bottom.coerceIn(1, decor.height.coerceAtLeast(1))
+    )
+    val rw = clamped.width()
+    val rh = clamped.height()
+    if (rw < 32 || rh < 32) return@withContext null
+    val targetW = minOf(rw, 720)
+    val targetH = ((rh.toFloat() / rw.toFloat()) * targetW).toInt().coerceAtLeast(32)
+    withTimeoutOrNull(220L) {
+        suspendCancellableCoroutine<ImageBitmap?> { cont ->
+            try {
+                val bmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+                PixelCopy.request(
+                    win,
+                    clamped,
+                    bmp,
+                    { res ->
+                        if (cont.isActive) {
+                            if (res == PixelCopy.SUCCESS) {
+                                cont.resume(bmp.asImageBitmap())
+                            } else {
+                                try { bmp.recycle() } catch (_: Throwable) {}
+                                cont.resume(null)
+                            }
+                        } else {
+                            try { bmp.recycle() } catch (_: Throwable) {}
+                        }
+                    },
+                    Handler(Looper.getMainLooper())
+                )
+            } catch (_: Throwable) {
+                if (cont.isActive) cont.resume(null)
+            }
+        }
+    }
+}
+
 @OptIn(UnstableApi::class)
 internal suspend fun preloadQualityForSeamlessSwap(
     context: Context,

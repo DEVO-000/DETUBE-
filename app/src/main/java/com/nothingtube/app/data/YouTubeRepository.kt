@@ -807,7 +807,7 @@ object YouTubeRepository {
             val ch = Channel<StreamDetails?>(2)
             val j1 = launch(Dispatchers.IO) {
                 val r = try {
-                    withTimeoutOrNull(6_500L) { InnerTubeFallback.fetchStreamDetailsFast(videoUrl, forDownload = true) }
+                    withTimeoutOrNull(10_500L) { InnerTubeFallback.fetchStreamDetailsFast(videoUrl, forDownload = true) }
                 } catch (ce: CancellationException) {
                     throw ce
                 } catch (_: Throwable) {
@@ -817,7 +817,7 @@ object YouTubeRepository {
             }
             val j2 = launch(Dispatchers.IO) {
                 val r = try {
-                    withTimeoutOrNull(9_000L) { raceBackupProviders(videoUrl) }
+                    withTimeoutOrNull(13_000L) { raceBackupProviders(videoUrl, forDownload = true) }
                 } catch (ce: CancellationException) {
                     throw ce
                 } catch (_: Throwable) {
@@ -885,7 +885,7 @@ object YouTubeRepository {
         )
     }
 
-    private suspend fun raceBackupProviders(videoUrl: String): StreamDetails? = coroutineScope {
+    private suspend fun raceBackupProviders(videoUrl: String, forDownload: Boolean = false): StreamDetails? = coroutineScope {
         val ch = Channel<StreamDetails?>(2)
         val errors = Collections.synchronizedList(ArrayList<String>())
 
@@ -902,7 +902,7 @@ object YouTubeRepository {
 
         val npJob = launch(Dispatchers.IO) {
             try {
-                val np = tryNewPipeFast(videoUrl)
+                val np = tryNewPipeFast(videoUrl, skipProbe = forDownload)
                 ch.trySend(np)
             } catch (ce: CancellationException) {
                 throw ce
@@ -929,14 +929,14 @@ object YouTubeRepository {
         null
     }
 
-    private fun tryNewPipeFast(videoUrl: String): StreamDetails? {
+    private fun tryNewPipeFast(videoUrl: String, skipProbe: Boolean = false): StreamDetails? {
         val useAuth = YouTubeAuthManager.isLoggedIn()
         return try {
             OkHttpDownloader.allowAuthInjection.set(useAuth)
             val rawNp = loadViaNewPipe(videoUrl)
             val sample = rawNp.qualities.firstOrNull { it.height in 360..1080 } ?: rawNp.qualities.firstOrNull()
             if (sample != null) {
-                val ok = DevModeManager.skipStreamProbe.value || NothingDpiProxy.isVpnActive.value || (
+                val ok = skipProbe || DevModeManager.skipStreamProbe.value || NothingDpiProxy.isVpnActive.value || (
                     InnerTubeFallback.isStreamReachable(sample.videoUrl, sample.userAgent, sample.isHls) &&
                     (sample.audioUrl.isNullOrBlank() || InnerTubeFallback.isStreamReachable(sample.audioUrl, sample.userAgent, sample.isHls))
                 )
@@ -1155,9 +1155,9 @@ object YouTubeRepository {
     }
 
     private fun parseHeight(height: Int, resolution: String?): Int {
-        if (height > 0) return height
-        val digits = resolution?.takeWhile { it.isDigit() }?.toIntOrNull()
-        return digits ?: 0
+        val digits = resolution?.takeWhile { it.isDigit() }?.toIntOrNull() ?: 0
+        if (digits >= 144) return digits
+        return height.coerceAtLeast(0)
     }
 
     internal fun formatDuration(seconds: Long): String {

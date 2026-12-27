@@ -581,7 +581,7 @@ object InnerTubeFallback {
         val isVpn = NothingDpiProxy.isVpnActive.value
         val loggedIn = YouTubeAuthManager.isLoggedIn()
         val rawProfiles = profiles.filter { !it.supportsWebAuth || loggedIn }
-        val skipAnon = isBotCheckActive()
+        val skipAnon = !forDownload && isBotCheckActive()
         val filteredProfiles = if (skipAnon && loggedIn) {
             rawProfiles.filter { it.supportsWebAuth }
         } else {
@@ -612,16 +612,16 @@ object InnerTubeFallback {
                     if (idx >= 2) {
                         delay(if (idx == 2) 120L else 240L)
                     }
-                    if (!profile.supportsWebAuth && (isBotCheckActive() || botCheckSignal.isCompleted)) {
+                    if (!forDownload && !profile.supportsWebAuth && (isBotCheckActive() || botCheckSignal.isCompleted)) {
                         return@launch
                     }
                     val res = coroutineScope {
                         val fetchDef = async {
                             withTimeoutOrNull(profileTimeoutMs) {
-                                fetchSingleProfile(videoUrl, videoId, profile)
+                                fetchSingleProfile(videoUrl, videoId, profile, forDownload)
                             }
                         }
-                        val abortJob = if (!profile.supportsWebAuth) {
+                        val abortJob = if (!forDownload && !profile.supportsWebAuth) {
                             launch {
                                 botCheckSignal.await()
                                 fetchDef.cancel()
@@ -693,7 +693,7 @@ object InnerTubeFallback {
         throw IllegalStateException(errors.firstOrNull() ?: "YouTube отклонил прямые потоки")
     }
 
-    private suspend fun fetchSingleProfile(videoUrl: String, videoId: String, profile: ClientProfile): StreamDetails {
+    private suspend fun fetchSingleProfile(videoUrl: String, videoId: String, profile: ClientProfile, forDownload: Boolean = false): StreamDetails {
         val useAuth = profile.supportsWebAuth && YouTubeAuthManager.isLoggedIn()
         val root = requestPlayer(videoId, profile, useAuth)
         val playability = root.optJSONObject("playabilityStatus")
@@ -703,7 +703,7 @@ object InnerTubeFallback {
             throw IllegalStateException(reason)
         }
 
-        val parsed = parsePlayerResponse(videoUrl, root, profile)
+        val parsed = parsePlayerResponse(videoUrl, root, profile, forDownload)
         val hasHls = !parsed.hlsUrl.isNullOrBlank() && parsed.qualities.any { it.isHls }
         if (hasHls) {
             NetworkClient.log("${profile.label}: HLS OK (${parsed.qualities.size} кач.)")
@@ -713,7 +713,7 @@ object InnerTubeFallback {
             throw IllegalStateException("Потоки защищены SABR/cipher")
         }
 
-        if (!DevModeManager.skipStreamProbe.value && !NothingDpiProxy.isVpnActive.value) {
+        if (!forDownload && !DevModeManager.skipStreamProbe.value && !NothingDpiProxy.isVpnActive.value) {
             val sample = parsed.qualities.firstOrNull { !it.isHls && it.height in 360..1080 } ?: parsed.qualities.first()
             val err = probeStreamErrorSuspend(sample.videoUrl, sample.userAgent, sample.isHls)
             if (err != null) {
@@ -782,7 +782,7 @@ object InnerTubeFallback {
         }
     }
 
-    private suspend fun parsePlayerResponse(videoUrl: String, root: JSONObject, profile: ClientProfile): StreamDetails {
+    private suspend fun parsePlayerResponse(videoUrl: String, root: JSONObject, profile: ClientProfile, forDownload: Boolean = false): StreamDetails {
         val ua = profile.userAgent
         val videoDetails = root.optJSONObject("videoDetails")
         val title = videoDetails?.optString("title").orEmpty().trim()
@@ -840,7 +840,11 @@ object InnerTubeFallback {
                         bestAudioIsMp4 = mime.contains("mp4") || mime.contains("mp4a")
                     }
                 } else if (mime.startsWith("video/")) {
-                    val height = item.optInt("height", 0)
+                    val rawH = item.optInt("height", 0)
+                    val rawW = item.optInt("width", 0)
+                    val qLbl = item.optString("qualityLabel", "")
+                    val fromLbl = Regex("^(\\d{3,4})p").find(qLbl)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                    val height = if (fromLbl >= 144) fromLbl else normalizeHeight(rawW, rawH)
                     if (height > 0) {
                         val fps = item.optInt("fps", 30)
                         val fpsBonus = if (fps >= 50) 10 else 0
@@ -875,7 +879,7 @@ object InnerTubeFallback {
                     .forEach { (h, codecScore, url) ->
                         if (!qualityMap.containsKey(h)) {
                             qualityMap[h] = VideoQualityOption(
-                                label = if (h >= 2160) "4K" else "${h}P",
+                                label = when { h >= 2160 -> "4K"; h >= 1440 -> "2K"; else -> "${h}P" },
                                 height = h,
                                 videoUrl = url,
                                 audioUrl = bestAudioUrl,
@@ -921,7 +925,8 @@ object InnerTubeFallback {
         }
 
         if (!rawHlsUrl.isNullOrBlank() && qualityMap.keys.none { it >= 480 }) {
-            val hlsQualities = withTimeoutOrNull(900L) { parseMasterHlsQualities(rawHlsUrl, ua) }.orEmpty()
+            val hlsTimeoutMs = if (forDownload) 4_000L else 2_200L
+            val hlsQualities = withTimeoutOrNull(hlsTimeoutMs) { parseMasterHlsQualities(rawHlsUrl, ua) }.orEmpty()
             verifiedHlsUrl = rawHlsUrl
             if (hlsQualities.isNotEmpty()) {
                 for (hq in hlsQualities) {
@@ -1047,7 +1052,7 @@ object InnerTubeFallback {
                         if (normH > 0 && !map.containsKey(normH)) {
                             val variantUrl = resolveUrl(masterUrl, next)
                             map[normH] = VideoQualityOption(
-                                label = if (normH >= 2160) "4K" else "${normH}P",
+                                label = when { normH >= 2160 -> "4K"; normH >= 1440 -> "2K"; else -> "${normH}P" },
                                 height = normH,
                                 videoUrl = variantUrl,
                                 audioUrl = bestAudioUrl,
@@ -1070,8 +1075,21 @@ object InnerTubeFallback {
     }
 
     private fun normalizeHeight(w: Int, h: Int): Int {
-        val shortSide = minOf(w, h).takeIf { it > 0 } ?: h
-        return when {
+        if (h <= 0 && w <= 0) return 0
+        val longSide = maxOf(w, h)
+        val shortSide = if (w > 0 && h > 0) minOf(w, h) else h
+        val fromLong = when {
+            longSide >= 3500 -> 2160
+            longSide >= 2400 -> 1440
+            longSide >= 1800 -> 1080
+            longSide >= 1200 -> 720
+            longSide >= 800 -> 480
+            longSide >= 600 -> 360
+            longSide >= 400 -> 240
+            longSide > 0 -> 144
+            else -> 0
+        }
+        val fromShort = when {
             shortSide >= 2000 -> 2160
             shortSide >= 1350 -> 1440
             shortSide >= 1000 -> 1080
@@ -1082,6 +1100,7 @@ object InnerTubeFallback {
             shortSide > 0 -> 144
             else -> 0
         }
+        return maxOf(fromLong, fromShort)
     }
 
     private fun resolveUrl(base: String, ref: String): String {

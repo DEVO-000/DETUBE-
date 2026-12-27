@@ -1119,6 +1119,11 @@ fun NothingPlayerScreen(
     var exoBuffering by remember(initialVideo.url) { mutableStateOf(true) }
     var exoMuted by remember(initialVideo.url) { mutableStateOf(false) }
     var exoLiveHeight by remember(initialVideo.url) { mutableStateOf(0) }
+    var exoLiveWidth by remember(initialVideo.url) { mutableStateOf(0) }
+    var webQualitySwapInProgress by remember(initialVideo.url) { mutableStateOf(false) }
+    var webSwapStartSec by remember(initialVideo.url) { mutableStateOf(-1f) }
+    var webSwapStartedAtMs by remember(initialVideo.url) { mutableStateOf(0L) }
+    var transportHandoffActive by remember(initialVideo.url) { mutableStateOf(false) }
     var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
 
     val bandwidthMeter = remember {
@@ -1359,6 +1364,7 @@ fun NothingPlayerScreen(
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 if (videoSize.height > 0) {
                     exoLiveHeight = videoSize.height
+                    exoLiveWidth = videoSize.width
                     if (videoSize.width > 0) {
                         val ratio = videoSize.width.toFloat() / videoSize.height.toFloat()
                         if (ratio in 0.45f..2.35f) {
@@ -1519,8 +1525,8 @@ fun NothingPlayerScreen(
         }
     }
 
-    val isQualitySwapping = seamlessSwitchInProgress || awaitingSwapFrame || swapFreezeFrame != null
-    val isBufferingNow = if (usingExo) (exoBuffering && !isQualitySwapping) else webState.isBuffering
+    val isQualitySwapping = seamlessSwitchInProgress || awaitingSwapFrame || webQualitySwapInProgress || transportHandoffActive || swapFreezeFrame != null
+    val isBufferingNow = if (usingExo) (exoBuffering && !isQualitySwapping) else (webState.isBuffering && !webQualitySwapInProgress && !transportHandoffActive)
     val currentlyPlaying = if (usingExo) ((exoIsPlaying && !exoBuffering) || (isQualitySwapping && exoPlayer.playWhenReady)) else (webState.isPlaying && !webState.isBuffering)
     val a11yControlsOn by AppSettings.a11yControlsEnabled.collectAsState()
     val a11yHideSec by AppSettings.a11yHideDelaySec.collectAsState()
@@ -1646,13 +1652,31 @@ fun NothingPlayerScreen(
             try { exoPlayer.setSeekParameters(SeekParameters.CLOSEST_SYNC) } catch (_: Throwable) {}
         }
     }
-    LaunchedEffect(swapFreezeFrame, awaitingSwapFrame) {
-        if (swapFreezeFrame != null || awaitingSwapFrame) {
-            delay(4_500L)
+    LaunchedEffect(swapFreezeFrame, awaitingSwapFrame, webQualitySwapInProgress, transportHandoffActive) {
+        if (swapFreezeFrame != null || awaitingSwapFrame || webQualitySwapInProgress || transportHandoffActive) {
+            delay(if (transportHandoffActive) 9_000L else 4_500L)
             swapFreezeFrame = null
             awaitingSwapFrame = false
             seamlessSwitchInProgress = false
+            webQualitySwapInProgress = false
+            transportHandoffActive = false
             try { exoPlayer.setSeekParameters(SeekParameters.CLOSEST_SYNC) } catch (_: Throwable) {}
+        }
+    }
+    LaunchedEffect(webQualitySwapInProgress, transportHandoffActive, webState.currentSec, webState.actualHeight, webState.isPlaying, webState.isBuffering, webState.isAd) {
+        if (!webQualitySwapInProgress && !transportHandoffActive) return@LaunchedEffect
+        if (!usingWeb) return@LaunchedEffect
+        val elapsed = android.os.SystemClock.elapsedRealtime() - webSwapStartedAtMs
+        val progressed = webSwapStartSec < 0f || kotlin.math.abs(webState.currentSec - webSwapStartSec) >= 0.15f
+        val readyFrame = webState.actualHeight > 0 && !webState.isAd && !webState.isBuffering && (webState.isPlaying || webState.currentSec > 0.1f)
+        if (readyFrame && elapsed >= 320L && (progressed || elapsed >= 1_200L)) {
+            delay(80L)
+            swapFreezeFrame = null
+            webQualitySwapInProgress = false
+            if (transportHandoffActive) {
+                transportHandoffActive = false
+                qualitySwitchToast = if (com.nothingtube.app.data.NothingDpiProxy.isVpnActive.value) "VPN подключён" else "Обход DPI подключён"
+            }
         }
     }
     LaunchedEffect(pendingDirectQuality, initialVideo.url) {
@@ -1765,6 +1789,7 @@ fun NothingPlayerScreen(
             exoPositionSec = effectiveStartSec
             exoDurationSec = 0f
             exoLiveHeight = 0
+            exoLiveWidth = 0
             exoPlayer.stop()
             exoPlayer.clearMediaItems()
         }
@@ -1996,11 +2021,12 @@ fun NothingPlayerScreen(
         directDetails?.qualities?.forEach { addBest(it) }
         extraDownloadQualities.forEach { addBest(it) }
         webExtractedQualities.forEach { addBest(it) }
-        if (map.isEmpty() && !sniffedVideoUrl.isNullOrBlank()) {
+        if (map.keys.none { it >= 720 } && !sniffedVideoUrl.isNullOrBlank()) {
+            val snH = effectiveVideoHeight(webState.actualWidth, webState.actualHeight).coerceAtLeast(720)
             addBest(
                 VideoQualityOption(
-                    label = formatQualityLabel(webState.currentQuality),
-                    height = 720,
+                    label = formatHeightLabel(snH).ifBlank { "720P" },
+                    height = snH,
                     videoUrl = sniffedVideoUrl!!,
                     audioUrl = sniffedAudioUrl,
                     isVideoOnly = !sniffedAudioUrl.isNullOrBlank(),
@@ -2143,6 +2169,60 @@ fun NothingPlayerScreen(
     }
     val curSec = if (usingExo) exoPositionSec else webState.currentSec
     val durSec = if (usingExo) exoDurationSec else webState.durationSec
+    val vpnActiveNow by com.nothingtube.app.data.NothingDpiProxy.isVpnActive.collectAsState()
+    val effectiveDpiNow by com.nothingtube.app.data.NothingDpiProxy.effectiveMode.collectAsState()
+    val transportSig = "$vpnActiveNow|$effectiveDpiNow"
+    var prevTransportSig by remember(initialVideo.url) { mutableStateOf(transportSig) }
+    LaunchedEffect(transportSig, initialVideo.url, playFromLocal) {
+        if (playFromLocal || transportSig == prevTransportSig) {
+            prevTransportSig = transportSig
+            return@LaunchedEffect
+        }
+        prevTransportSig = transportSig
+        if (!everRenderedFrame && !directLoading && !usingWeb) return@LaunchedEffect
+        val resumeAt = curSec.coerceAtLeast(effectiveStartSec)
+        effectiveStartSec = resumeAt
+        val captured = if (usingExo) {
+            captureSwapFreezeFrameSync(playerViewRef) ?: captureSwapFreezeFrame(playerViewRef)
+        } else {
+            captureWindowRegionFreezeFrame(activity, pipBoundsRect)
+        }
+        if (captured != null) {
+            lastSwapFreezeBmp = captured
+            swapFreezeFrame = captured
+        }
+        transportHandoffActive = true
+        webSwapStartSec = resumeAt
+        webSwapStartedAtMs = android.os.SystemClock.elapsedRealtime()
+        qualitySwitchToast = if (vpnActiveNow) "Переключение на VPN..." else "Подключение обхода DPI..."
+        if (!vpnActiveNow && effectiveDpiNow == "native_byedpi") {
+            var waited = 0L
+            while (com.nothingtube.app.data.NativeByeDpiEngine.getRunningPort() <= 0 && waited < 3_600L) {
+                delay(150L)
+                waited += 150L
+            }
+            while (com.nothingtube.app.data.NativeByeDpiEngine.isHealing.value && waited < 7_500L) {
+                delay(200L)
+                waited += 200L
+            }
+            delay(250L)
+        } else {
+            delay(350L)
+        }
+        loadTimedOut = false
+        nativeErrorCount = 0
+        forceSkipHls = false
+        retriedAfter403 = false
+        if (usingWeb && !videoId.isNullOrBlank()) {
+            ActiveVideoWebHolder.forceReloadAt(videoId, resumeAt)
+        } else {
+            awaitingSwapFrame = true
+            seamlessSwitchInProgress = true
+            directDetails = null
+            useWebFallback = false
+            streamReloadNonce++
+        }
+    }
     val heatmapPeaks = remember(metaState.heatmapPoints, durSec) {
         com.nothingtube.app.data.HeatmapPeakHelper.extractTopPeaks(metaState.heatmapPoints, durSec)
     }
@@ -2941,11 +3021,13 @@ fun NothingPlayerScreen(
         else -> selectedWebQuality
     }
 
-    val realWebQualityLabel = remember(webState.actualHeight, webState.currentQuality) {
-        val fromHeight = formatHeightLabel(webState.actualHeight)
+    val realWebQualityLabel = remember(webState.actualHeight, webState.actualWidth, webState.currentQuality, selectedWebQuality) {
+        val fromDims = formatHeightLabel(webState.actualHeight, webState.actualWidth)
+        val fromCode = if (webState.currentQuality != "auto" && webState.currentQuality != "unknown") formatQualityLabel(webState.currentQuality) else ""
         when {
-            fromHeight.isNotBlank() -> fromHeight
-            webState.currentQuality != "auto" && webState.currentQuality != "unknown" -> formatQualityLabel(webState.currentQuality)
+            selectedWebQuality != "auto" && fromCode == formatQualityLabel(selectedWebQuality) -> fromCode
+            fromDims.isNotBlank() -> fromDims
+            fromCode.isNotBlank() -> fromCode
             else -> ""
         }
     }
@@ -2954,7 +3036,7 @@ fun NothingPlayerScreen(
         playFromLocal -> "ОФЛАЙН"
         pendingDirectQuality != null -> "${pendingDirectQuality!!.label}…"
         usingExo && exoLiveHeight > 0 -> {
-            val hLbl = formatHeightLabel(exoLiveHeight).ifBlank { "HD" }
+            val hLbl = formatHeightLabel(exoLiveHeight, exoLiveWidth).ifBlank { "HD" }
             if (isAutoQualityMode || (useMasterHls && hlsTargetHeight == 0)) "АВТО • $hLbl" else hLbl
         }
         usingExo && !useMasterHls -> {
@@ -2968,11 +3050,11 @@ fun NothingPlayerScreen(
     val currentQualitySummary = when {
         playFromLocal -> "Офлайн (скачано)"
         useMasterHls -> {
-            val live = if (exoLiveHeight > 0) " (${formatHeightLabel(exoLiveHeight)})" else ""
+            val live = if (exoLiveHeight > 0) " (${formatHeightLabel(exoLiveHeight, exoLiveWidth)})" else ""
             if (hlsTargetHeight == 0) "Авто$live" else formatHeightLabel(hlsTargetHeight).ifBlank { "HD" }
         }
         usingExo -> {
-            val live = if (exoLiveHeight > 0) formatHeightLabel(exoLiveHeight) else (selectedDirectQuality?.label ?: "HD")
+            val live = if (exoLiveHeight > 0) formatHeightLabel(exoLiveHeight, exoLiveWidth) else (selectedDirectQuality?.label ?: "HD")
             when {
                 pendingDirectQuality != null -> "Подгрузка ${pendingDirectQuality!!.label}…"
                 isAutoQualityMode -> "Авто ($live)"
@@ -3478,7 +3560,19 @@ fun NothingPlayerScreen(
                         subtitleSizeSp = appCfg.subtitleSizeSp,
                         subtitleAlign = appCfg.subtitleAlign,
                         controller = webController,
-                        onStateUpdate = { webState = it },
+                        onStateUpdate = { incoming ->
+                            val nowEl = android.os.SystemClock.elapsedRealtime()
+                            val prev = webState
+                            val keepDur = if ((incoming.isAd || (webHadReady && incoming.durationSec <= 0f)) && prev.durationSec > 1f) prev.durationSec else incoming.durationSec
+                            val keepCur = when {
+                                (incoming.isAd || (webHadReady && incoming.durationSec <= 0f)) && prev.durationSec > 1f -> prev.currentSec
+                                nowEl < seekHoldUntilMs && kotlin.math.abs(incoming.currentSec - prev.currentSec) > 3f -> prev.currentSec
+                                else -> incoming.currentSec
+                            }
+                            val keepH = if (incoming.actualHeight > 0) incoming.actualHeight else if (incoming.isAd || webQualitySwapInProgress || transportHandoffActive) prev.actualHeight else 0
+                            val keepW = if (incoming.actualWidth > 0) incoming.actualWidth else if (incoming.isAd || webQualitySwapInProgress || transportHandoffActive) prev.actualWidth else 0
+                            webState = incoming.copy(currentSec = keepCur, durationSec = keepDur, actualHeight = keepH, actualWidth = keepW)
+                        },
                         onDescription = { if (it.isNotBlank()) webDescription = it },
                         onChannelId = { if (it.isNotBlank()) webChannelId = it },
                         onWebStreams = { qs, _ ->
@@ -3681,11 +3775,12 @@ fun NothingPlayerScreen(
                             val safeT = target.coerceIn(0f, durSec.coerceAtLeast(1f))
                             if (usingExo) {
                                 exoPositionSec = safeT
-                                seekHoldUntilMs = android.os.SystemClock.elapsedRealtime() + 700L
+                                seekHoldUntilMs = android.os.SystemClock.elapsedRealtime() + 1_100L
                                 try { exoPlayer.setSeekParameters(SeekParameters.CLOSEST_SYNC) } catch (_: Throwable) {}
                                 exoPlayer.seekTo((safeT * 1000f).toLong())
                             } else {
-                                webState = webState.copy(isBuffering = true, isPlaying = false)
+                                seekHoldUntilMs = android.os.SystemClock.elapsedRealtime() + 1_800L
+                                webState = webState.copy(currentSec = safeT, isBuffering = true, isPlaying = false)
                                 webController.seekTo(safeT)
                             }
                         },
@@ -3696,12 +3791,14 @@ fun NothingPlayerScreen(
                                 val maxMs = exoPlayer.duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: Long.MAX_VALUE
                                 val nextMs = (exoPlayer.currentPosition + (delta * 1000f).toLong()).coerceIn(0L, maxMs)
                                 exoPositionSec = nextMs / 1000f
-                                seekHoldUntilMs = android.os.SystemClock.elapsedRealtime() + 650L
+                                seekHoldUntilMs = android.os.SystemClock.elapsedRealtime() + 1_100L
                                 try { exoPlayer.setSeekParameters(SeekParameters.CLOSEST_SYNC) } catch (_: Throwable) {}
                                 exoPlayer.seekTo(nextMs)
                             } else {
-                                webState = webState.copy(isBuffering = true, isPlaying = false)
-                                webController.seekBy(delta)
+                                val safeT = (webState.currentSec + delta).coerceIn(0f, durSec.coerceAtLeast(1f))
+                                seekHoldUntilMs = android.os.SystemClock.elapsedRealtime() + 1_800L
+                                webState = webState.copy(currentSec = safeT, isBuffering = true, isPlaying = false)
+                                webController.seekTo(safeT)
                             }
                         },
                         onToggleMute = {
@@ -3937,11 +4034,12 @@ fun NothingPlayerScreen(
                         val safeT = target.coerceIn(0f, durSec.coerceAtLeast(1f))
                         if (usingExo) {
                             exoPositionSec = safeT
-                            seekHoldUntilMs = android.os.SystemClock.elapsedRealtime() + 700L
+                            seekHoldUntilMs = android.os.SystemClock.elapsedRealtime() + 1_100L
                             try { exoPlayer.setSeekParameters(SeekParameters.CLOSEST_SYNC) } catch (_: Throwable) {}
                             exoPlayer.seekTo((safeT * 1000f).toLong())
                         } else {
-                            webState = webState.copy(isBuffering = true, isPlaying = false)
+                            seekHoldUntilMs = android.os.SystemClock.elapsedRealtime() + 1_800L
+                            webState = webState.copy(currentSec = safeT, isBuffering = true, isPlaying = false)
                             webController.seekTo(safeT)
                         }
                     },
@@ -3952,12 +4050,14 @@ fun NothingPlayerScreen(
                             val maxMs = exoPlayer.duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: Long.MAX_VALUE
                             val nextMs = (exoPlayer.currentPosition + (delta * 1000f).toLong()).coerceIn(0L, maxMs)
                             exoPositionSec = nextMs / 1000f
-                            seekHoldUntilMs = android.os.SystemClock.elapsedRealtime() + 650L
+                            seekHoldUntilMs = android.os.SystemClock.elapsedRealtime() + 1_100L
                             try { exoPlayer.setSeekParameters(SeekParameters.CLOSEST_SYNC) } catch (_: Throwable) {}
                             exoPlayer.seekTo(nextMs)
                         } else {
-                            webState = webState.copy(isBuffering = true, isPlaying = false)
-                            webController.seekBy(delta)
+                            val safeT = (webState.currentSec + delta).coerceIn(0f, durSec.coerceAtLeast(1f))
+                            seekHoldUntilMs = android.os.SystemClock.elapsedRealtime() + 1_800L
+                            webState = webState.copy(currentSec = safeT, isBuffering = true, isPlaying = false)
+                            webController.seekTo(safeT)
                         }
                     },
                     onToggleMute = {
@@ -4807,7 +4907,18 @@ fun NothingPlayerScreen(
                         }
                         else -> {
                             selectedWebQuality = id
-                            webController.setQuality(id)
+                            qualitySwitchToast = "Качество: ${formatQualityLabel(id)}"
+                            scope.launch {
+                                val cap = captureWindowRegionFreezeFrame(activity, pipBoundsRect)
+                                if (cap != null) {
+                                    lastSwapFreezeBmp = cap
+                                    swapFreezeFrame = cap
+                                }
+                                webSwapStartSec = webState.currentSec
+                                webSwapStartedAtMs = android.os.SystemClock.elapsedRealtime()
+                                webQualitySwapInProgress = true
+                                webController.setQuality(id)
+                            }
                         }
                     }
                     showSettingsSheet = false
