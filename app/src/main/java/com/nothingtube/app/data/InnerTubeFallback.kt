@@ -620,7 +620,7 @@ object InnerTubeFallback {
         val profileTimeoutMs = when {
             forDownload -> if (isVpn) 6_000L else 9_500L
             isVpn -> 2_600L
-            else -> 7_500L
+            else -> 3_400L
         }
         val botCheckSignal = kotlinx.coroutines.CompletableDeferred<Unit>()
         val jobs = activeProfiles.mapIndexed { idx, profile ->

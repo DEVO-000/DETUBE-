@@ -103,6 +103,9 @@ object NetworkClient {
                     }
                     resp
                 } catch (t: Throwable) {
+                    val isCanceled = chain.call().isCanceled() ||
+                        (t is java.io.IOException && t.message?.contains("canceled", ignoreCase = true) == true)
+                    if (isCanceled) throw t
                     val canRetryNet = !isInternalProbe &&
                         isBypassHost &&
                         !NothingDpiProxy.isVpnActive.value &&

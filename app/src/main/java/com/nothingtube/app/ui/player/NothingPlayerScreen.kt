@@ -1588,7 +1588,7 @@ fun NothingPlayerScreen(
 
     LaunchedEffect(initialVideo.url, directLoading, directDetails, useWebFallback, playFromLocal) {
         if (!playFromLocal && directLoading && directDetails == null && !useWebFallback && !videoId.isNullOrBlank()) {
-            val fallbackDelayMs = if (com.nothingtube.app.data.NothingDpiProxy.isVpnActive.value) 2_600L else 8_200L
+            val fallbackDelayMs = if (com.nothingtube.app.data.NothingDpiProxy.isVpnActive.value) 2_600L else 3_600L
             delay(fallbackDelayMs)
             if (directDetails == null && !useWebFallback) {
                 NetworkClient.log("Быстрый старт: запуск WebView без ожидания")

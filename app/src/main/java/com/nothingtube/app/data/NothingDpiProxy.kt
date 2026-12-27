@@ -419,7 +419,7 @@ object NothingDpiProxy {
                         NetworkClient.evictAllConnections(prewarm = true)
                         prewarmDnsAsync()
                     }
-                    if (resetNeeded) {
+                    if (modeChanged || netTypeChanged) {
                         scheduleBackgroundVerifyAndHeal(netType, reason = healReason)
                     }
                 }
@@ -489,19 +489,24 @@ object NothingDpiProxy {
 
     fun reportVideoPlaybackStall() {
         if (activeMode != "native_byedpi" || _isVpnActive.value || loginBypassPaused) return
+        if (NativeByeDpiEngine.isStrategyLockedFresh()) {
+            NetworkClient.log("DPI: стратегия недавно подтверждена — пропуск перебора")
+            return
+        }
         val probeHost = getSmartMediaProbeHost()
-        NetworkClient.log("DPI: видео не загрузилось на $probeHost — подбор рабочей стратегии")
+        NetworkClient.log("DPI: видео не загрузилось на $probeHost — проверка обхода")
         onProxyConnectionFailure(probeHost, immediate = true)
     }
 
     private fun onProxyConnectionFailure(host: String, immediate: Boolean = false) {
         if (activeMode != "native_byedpi" || _isVpnActive.value || loginBypassPaused) return
+        if (!immediate && NativeByeDpiEngine.isStrategyLockedFresh()) return
         val fails = consecutiveFailures.incrementAndGet()
-        val threshold = if (host.contains("googlevideo.com", ignoreCase = true)) 2 else 3
+        val threshold = 6
         if (!immediate && fails < threshold) return
         val now = System.currentTimeMillis()
         val prev = lastAutoHealAtMs.get()
-        if (now - prev < 12_000L) return
+        if (now - prev < 120_000L) return
         if (!lastAutoHealAtMs.compareAndSet(prev, now)) return
         consecutiveFailures.set(0)
 
@@ -753,8 +758,8 @@ object NothingDpiProxy {
                     if (isTarget) {
                         if (bytesDown > 0L) {
                             onProxyConnectionSuccess()
-                        } else if (bytesUp > 40L) {
-                            onProxyConnectionFailure(host, immediate = isVideoHost && consecutiveFailures.get() >= 1)
+                        } else if (bytesUp > 40L && !isVideoHost) {
+                            onProxyConnectionFailure(host, immediate = false)
                         }
                     }
                 }
