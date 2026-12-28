@@ -529,7 +529,7 @@ object DevModeManager {
                             val prevUnlocked = SecureStorage.decrypt(sp?.getString(KEY_UNLOCKED_HASH, null)).trim()
                             sp?.edit()?.putString(KEY_PIN_HASH, SecureStorage.encrypt(remoteHash))?.apply()
                             if (prevUnlocked.isNotBlank() && !constantTimeEquals(prevUnlocked, remoteHash)) {
-                                sp.edit().remove(KEY_UNLOCKED_HASH).remove(KEY_UNLOCKED_AT_MS).apply()
+                                sp?.edit()?.remove(KEY_UNLOCKED_HASH)?.remove(KEY_UNLOCKED_AT_MS)?.apply()
                                 _isUnlocked.value = false
                             }
                             _cloudPinStatus.value = "Облако PBKDF2 (read-only)"
