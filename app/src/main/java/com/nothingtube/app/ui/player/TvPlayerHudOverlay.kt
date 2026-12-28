@@ -1,5 +1,6 @@
 package com.nothingtube.app.ui.player
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -54,6 +55,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -107,7 +109,19 @@ internal fun TvPlayerHudOverlay(
     onOpenRelated: () -> Unit,
     onCloseVideo: () -> Unit
 ) {
+    val prevFocus = remember { FocusRequester() }
+    val rewFocus = remember { FocusRequester() }
     val playBtnFocus = remember { FocusRequester() }
+    val fwdFocus = remember { FocusRequester() }
+    val nextFocus = remember { FocusRequester() }
+    val chipQualFocus = remember { FocusRequester() }
+    val chipSpeedFocus = remember { FocusRequester() }
+    val chipSubsFocus = remember { FocusRequester() }
+    val chipAudioFocus = remember { FocusRequester() }
+    val chipMuteFocus = remember { FocusRequester() }
+    val chipRelFocus = remember { FocusRequester() }
+    val chipCloseFocus = remember { FocusRequester() }
+
     LaunchedEffect(visible) {
         if (visible) {
             delay(70L)
@@ -259,14 +273,48 @@ internal fun TvPlayerHudOverlay(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         if (canGoPrevious) {
-                            TvCircleCtrlBtn(Icons.Rounded.SkipPrevious, "Предыдущее", 46.dp, 24.dp, onClick = onPrevious)
+                            TvCircleCtrlBtn(
+                                icon = Icons.Rounded.SkipPrevious,
+                                desc = "Предыдущее",
+                                sizeDp = 46.dp,
+                                iconDp = 24.dp,
+                                modifier = Modifier
+                                    .focusRequester(prevFocus)
+                                    .focusProperties {
+                                        up = prevFocus
+                                        down = chipQualFocus
+                                        left = prevFocus
+                                        right = rewFocus
+                                    },
+                                onClick = onPrevious
+                            )
                         }
-                        TvCircleCtrlBtn(Icons.Rounded.Replay10, "-10 сек", 48.dp, 26.dp, onClick = { onSeekBy(-10f) })
+                        TvCircleCtrlBtn(
+                            icon = Icons.Rounded.Replay10,
+                            desc = "-10 сек",
+                            sizeDp = 48.dp,
+                            iconDp = 26.dp,
+                            modifier = Modifier
+                                .focusRequester(rewFocus)
+                                .focusProperties {
+                                    up = rewFocus
+                                    down = chipSpeedFocus
+                                    left = if (canGoPrevious) prevFocus else rewFocus
+                                    right = playBtnFocus
+                                },
+                            onClick = { onSeekBy(-10f) }
+                        )
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
                                 .size(60.dp)
                                 .focusRequester(playBtnFocus)
+                                .focusProperties {
+                                    up = playBtnFocus
+                                    down = chipAudioFocus
+                                    left = rewFocus
+                                    right = fwdFocus
+                                }
                                 .background(NothingColors.Red, CircleShape)
                                 .tvClickable(shape = CircleShape, scaleOnFocus = 1.12f, borderWidth = 3.dp, accentColor = Color.White, onClick = onPlayPause)
                         ) {
@@ -281,9 +329,37 @@ internal fun TvPlayerHudOverlay(
                                 )
                             }
                         }
-                        TvCircleCtrlBtn(Icons.Rounded.Forward10, "+10 сек", 48.dp, 26.dp, onClick = { onSeekBy(10f) })
+                        TvCircleCtrlBtn(
+                            icon = Icons.Rounded.Forward10,
+                            desc = "+10 сек",
+                            sizeDp = 48.dp,
+                            iconDp = 26.dp,
+                            modifier = Modifier
+                                .focusRequester(fwdFocus)
+                                .focusProperties {
+                                    up = fwdFocus
+                                    down = chipMuteFocus
+                                    left = playBtnFocus
+                                    right = if (canGoNext) nextFocus else fwdFocus
+                                },
+                            onClick = { onSeekBy(10f) }
+                        )
                         if (canGoNext) {
-                            TvCircleCtrlBtn(Icons.Rounded.SkipNext, "Следующее", 46.dp, 24.dp, onClick = onNext)
+                            TvCircleCtrlBtn(
+                                icon = Icons.Rounded.SkipNext,
+                                desc = "Следующее",
+                                sizeDp = 46.dp,
+                                iconDp = 24.dp,
+                                modifier = Modifier
+                                    .focusRequester(nextFocus)
+                                    .focusProperties {
+                                        up = nextFocus
+                                        down = chipRelFocus
+                                        left = fwdFocus
+                                        right = nextFocus
+                                    },
+                                onClick = onNext
+                            )
                         }
                     }
 
@@ -292,13 +368,83 @@ internal fun TvPlayerHudOverlay(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        TvActionChip(Icons.Rounded.Tune, qualityBadge, onOpenQuality)
-                        TvActionChip(Icons.Rounded.Speed, rateLabel, onOpenSpeed)
-                        TvActionChip(Icons.Rounded.ClosedCaption, "Субт: $captionsLabel", onOpenSubtitles)
-                        TvActionChip(Icons.Rounded.VolumeUp, audioLabel, onToggleRuDub)
-                        TvActionChip(if (isMuted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp, if (isMuted) "Без звука" else "Звук", onToggleMute)
-                        TvActionChip(Icons.Rounded.VideoLibrary, "Похожие", onOpenRelated)
-                        TvActionChip(Icons.Rounded.Close, "Закрыть", onCloseVideo)
+                        TvActionChip(
+                            icon = Icons.Rounded.Tune,
+                            label = qualityBadge,
+                            modifier = Modifier.focusRequester(chipQualFocus).focusProperties {
+                                up = if (canGoPrevious) prevFocus else rewFocus
+                                down = chipQualFocus
+                                left = chipQualFocus
+                                right = chipSpeedFocus
+                            },
+                            onClick = onOpenQuality
+                        )
+                        TvActionChip(
+                            icon = Icons.Rounded.Speed,
+                            label = rateLabel,
+                            modifier = Modifier.focusRequester(chipSpeedFocus).focusProperties {
+                                up = rewFocus
+                                down = chipSpeedFocus
+                                left = chipQualFocus
+                                right = chipSubsFocus
+                            },
+                            onClick = onOpenSpeed
+                        )
+                        TvActionChip(
+                            icon = Icons.Rounded.ClosedCaption,
+                            label = "Субт: $captionsLabel",
+                            modifier = Modifier.focusRequester(chipSubsFocus).focusProperties {
+                                up = playBtnFocus
+                                down = chipSubsFocus
+                                left = chipSpeedFocus
+                                right = chipAudioFocus
+                            },
+                            onClick = onOpenSubtitles
+                        )
+                        TvActionChip(
+                            icon = Icons.Rounded.VolumeUp,
+                            label = audioLabel,
+                            modifier = Modifier.focusRequester(chipAudioFocus).focusProperties {
+                                up = playBtnFocus
+                                down = chipAudioFocus
+                                left = chipSubsFocus
+                                right = chipMuteFocus
+                            },
+                            onClick = onToggleRuDub
+                        )
+                        TvActionChip(
+                            icon = if (isMuted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
+                            label = if (isMuted) "Без звука" else "Звук",
+                            modifier = Modifier.focusRequester(chipMuteFocus).focusProperties {
+                                up = fwdFocus
+                                down = chipMuteFocus
+                                left = chipAudioFocus
+                                right = chipRelFocus
+                            },
+                            onClick = onToggleMute
+                        )
+                        TvActionChip(
+                            icon = Icons.Rounded.VideoLibrary,
+                            label = "Похожие",
+                            modifier = Modifier.focusRequester(chipRelFocus).focusProperties {
+                                up = if (canGoNext) nextFocus else fwdFocus
+                                down = chipRelFocus
+                                left = chipMuteFocus
+                                right = chipCloseFocus
+                            },
+                            onClick = onOpenRelated
+                        )
+                        TvActionChip(
+                            icon = Icons.Rounded.Close,
+                            label = "Закрыть",
+                            modifier = Modifier.focusRequester(chipCloseFocus).focusProperties {
+                                up = if (canGoNext) nextFocus else fwdFocus
+                                down = chipCloseFocus
+                                left = chipRelFocus
+                                right = chipCloseFocus
+                            },
+                            onClick = onCloseVideo
+                        )
                     }
                 }
             }
@@ -312,11 +458,12 @@ private fun TvCircleCtrlBtn(
     desc: String,
     sizeDp: Dp,
     iconDp: Dp,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     Box(
         contentAlignment = Alignment.Center,
-        modifier = Modifier
+        modifier = modifier
             .size(sizeDp)
             .background(Color(0xCC1A1D28), CircleShape)
             .border(1.dp, Color(0x33FFFFFF), CircleShape)
@@ -330,12 +477,13 @@ private fun TvCircleCtrlBtn(
 private fun TvActionChip(
     icon: ImageVector,
     label: String,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
-        modifier = Modifier
+        modifier = modifier
             .background(Color(0xCC171A24), CircleShape)
             .border(1.dp, Color(0x30FFFFFF), CircleShape)
             .tvClickable(shape = CircleShape, scaleOnFocus = 1.08f, borderWidth = 2.2.dp, onClick = onClick)
@@ -364,6 +512,9 @@ internal fun TvPlayerSettingsModal(
     onReloadStream: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    BackHandler {
+        if (subPage != "main") onSubPageChange("main") else onDismiss()
+    }
     val speeds = remember { listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f) }
     val firstFocus = remember { FocusRequester() }
     LaunchedEffect(subPage) {
@@ -498,6 +649,7 @@ internal fun TvRelatedVideosDrawer(
     onSelect: (VideoCardItem) -> Unit,
     onDismiss: () -> Unit
 ) {
+    BackHandler(onBack = onDismiss)
     val firstCardFocus = remember { FocusRequester() }
     LaunchedEffect(items.isNotEmpty()) {
         if (items.isNotEmpty()) {

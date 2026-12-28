@@ -1123,6 +1123,8 @@ fun NothingPlayerScreen(
     var digestRemainingSec by remember(initialVideo.url) { mutableStateOf(18) }
     val playbackQueue by com.nothingtube.app.data.PlaybackQueueManager.queue.collectAsState()
     var exoEndedNonce by remember(initialVideo.url) { mutableStateOf(0) }
+    var showEndOverlay by remember(initialVideo.url) { mutableStateOf(false) }
+    var endCountdownCanceled by remember(initialVideo.url) { mutableStateOf(false) }
 
     var webExtractedQualities by remember(initialVideo.url) { mutableStateOf<List<VideoQualityOption>>(emptyList()) }
     var webDescription by remember(initialVideo.url) { mutableStateOf("") }
@@ -1311,8 +1313,9 @@ fun NothingPlayerScreen(
         MainActivity.isPlayerFullscreenNow = false
         isZoomFill = false
         activity?.window?.let { win ->
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                win.attributes = win.attributes.apply {
+            win.attributes = win.attributes.apply {
+                screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     rotationAnimation = WindowManager.LayoutParams.ROTATION_ANIMATION_CROSSFADE
                 }
             }
@@ -2253,18 +2256,40 @@ fun NothingPlayerScreen(
                 ?: fallbackVideos.firstOrNull { it.url != initialVideo.url }
         }
     }
+    fun playNextFromEndScreen() {
+        showEndOverlay = false
+        val wpNow = com.nothingtube.app.data.WatchPartyManager.state.value
+        val nextFromWp = if (wpNow.isActive && com.nothingtube.app.data.WatchPartyManager.canControl(wpNow)) {
+            com.nothingtube.app.data.WatchPartyManager.popNextFromRoomQueue()
+        } else null
+        val nextFromQ = nextFromWp ?: com.nothingtube.app.data.PlaybackQueueManager.popNext()
+        val autoNext = nextFromQ ?: nextCandidate
+        if (autoNext != null) {
+            if (nextFromWp != null) com.nothingtube.app.data.WatchPartyManager.pushVideoChange(nextFromWp)
+            val endedSec = if (usingExo) (exoPlayer.currentPosition.coerceAtLeast(0L) / 1000f) else webState.currentSec
+            onSelectVideo(autoNext, endedSec)
+        }
+    }
+    LaunchedEffect(usingWeb, webHadReady, webState.playerState) {
+        if (usingWeb && webHadReady && webState.playerState == 0 && !showEndOverlay) {
+            exoEndedNonce++
+        }
+    }
+    LaunchedEffect(currentlyPlaying, curSec, durSec) {
+        if (showEndOverlay && currentlyPlaying && durSec > 3f && curSec < durSec - 2f) {
+            showEndOverlay = false
+        }
+    }
     LaunchedEffect(exoEndedNonce) {
-        if (exoEndedNonce > 0 && sleepMinutes != -1) {
-            val wpNow = com.nothingtube.app.data.WatchPartyManager.state.value
-            val nextFromWp = if (wpNow.isActive && com.nothingtube.app.data.WatchPartyManager.canControl(wpNow)) {
-                com.nothingtube.app.data.WatchPartyManager.popNextFromRoomQueue()
-            } else null
-            val nextFromQ = nextFromWp ?: com.nothingtube.app.data.PlaybackQueueManager.popNext()
-            val autoNext = nextFromQ ?: if (AppSettings.autoplayNextEnabled.value) nextCandidate else null
-            if (autoNext != null) {
-                if (nextFromWp != null) com.nothingtube.app.data.WatchPartyManager.pushVideoChange(nextFromWp)
-                val endedSec = (exoPlayer.currentPosition.coerceAtLeast(0L) / 1000f)
-                onSelectVideo(autoNext, endedSec)
+        if (exoEndedNonce > 0) {
+            if (isMinimized || inPip || isRoadMode) {
+                if (sleepMinutes != -1 && (AppSettings.autoplayNextEnabled.value || playbackQueue.isNotEmpty())) {
+                    playNextFromEndScreen()
+                }
+            } else {
+                controlsVisible = false
+                endCountdownCanceled = false
+                showEndOverlay = true
             }
         }
     }
@@ -2721,6 +2746,9 @@ fun NothingPlayerScreen(
                 webController.refit()
             }
         } else {
+            if (!isFullscreen && com.nothingtube.app.ui.theme.isLargeScreenDevice(context)) {
+                activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
             if (usingExo && selectedDirectSubtitle != null) {
                 delay(120L)
                 exoPlayer.seekTo(exoPlayer.currentPosition)
@@ -3113,11 +3141,16 @@ fun NothingPlayerScreen(
     }
 
     LaunchedEffect(isRoadMode) {
+        val isLarge = com.nothingtube.app.ui.theme.isLargeScreenDevice(context)
         if (isRoadMode) {
             if (isFullscreen) exitFullscreen()
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            if (!isLarge) activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         } else if (!isFullscreen) {
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            activity?.requestedOrientation = if (isLarge) {
+                ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            } else {
+                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            }
         }
     }
 
@@ -3930,7 +3963,7 @@ fun NothingPlayerScreen(
                     parseStoryboardSpec(metaState.ruMeta?.storyboardSpec.orEmpty(), durSec)
                 }
                 val curControlsVisTv by rememberUpdatedState(controlsVisible)
-                val curAnyModalTv by rememberUpdatedState(showSettingsSheet || showMoreVideosDrawer || showCommentsSheet || showDownloadDialog || showWatchPartySheet || showChaptersSheet || loadTimedOut)
+                val curAnyModalTv by rememberUpdatedState(showSettingsSheet || showMoreVideosDrawer || showCommentsSheet || showDownloadDialog || showWatchPartySheet || showChaptersSheet || loadTimedOut || showEndOverlay)
                 val curUsingExoTv by rememberUpdatedState(usingExo)
                 val curDurTv by rememberUpdatedState(durSec)
                 val curWebSecTv by rememberUpdatedState(webState.currentSec)
@@ -4663,6 +4696,32 @@ fun NothingPlayerScreen(
                                 fontSize = 12.5.sp
                             )
                         }
+                    }
+                    if (showEndOverlay && !isRoadMode) {
+                        val endRecs = remember(filteredRelatedItems, fallbackVideos, offlinePlaylist, isLocalFile, initialVideo.url) {
+                            val base = if (isLocalFile) offlinePlaylist else filteredRelatedItems.ifEmpty { fallbackVideos }
+                            base.filter { it.url != initialVideo.url }.take(6)
+                        }
+                        val autoplayOn by AppSettings.autoplayNextEnabled.collectAsState()
+                        val countdownOn = !endCountdownCanceled && !isWpHostLocked && sleepMinutes != -1 && (autoplayOn || playbackQueue.isNotEmpty()) && nextCandidate != null
+                        PlayerEndOverlay(
+                            nextVideo = nextCandidate,
+                            recommendations = endRecs,
+                            autoplayCountdownActive = countdownOn,
+                            isFullscreen = isFullscreen,
+                            isTvMode = isTvNow,
+                            onPlayNext = { playNextFromEndScreen() },
+                            onCancelCountdown = { endCountdownCanceled = true },
+                            onSelectVideo = { picked ->
+                                showEndOverlay = false
+                                onSelectVideo(picked, curSec)
+                            },
+                            onReplay = {
+                                showEndOverlay = false
+                                restartFromBeginning()
+                            },
+                            onDismiss = { showEndOverlay = false }
+                        )
                     }
                     WatchPartyFloatingReactionsOverlay(modifier = Modifier.fillMaxSize())
                     androidx.compose.animation.AnimatedVisibility(

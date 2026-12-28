@@ -172,6 +172,9 @@ internal fun YouTubePlayerSettingsSheet(
     onReloadStream: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    androidx.activity.compose.BackHandler {
+        if (subPage != "main") onSubPageChange("main") else onDismiss()
+    }
     val speeds = remember { listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f) }
     val density = LocalDensity.current
     val dismissThresholdPx = with(density) { 88.dp.toPx() }
@@ -768,6 +771,7 @@ internal fun YouTubeCommentsSheet(
     onSeekTimestamp: ((Float) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
+    androidx.activity.compose.BackHandler(onBack = onDismiss)
     val scope = rememberCoroutineScope()
     val config = LocalConfiguration.current
     val density = LocalDensity.current
