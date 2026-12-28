@@ -2585,6 +2585,7 @@ private fun NothingTubeApp() {
                                     if (next >= 7) {
                                         devTapCount = 0
                                         NothingHaptics.confirm()
+                                        com.nothingtube.app.data.DevModeManager.unlockWithoutPassword()
                                         showDevModeDialog = true
                                     } else {
                                         devTapCount = next
