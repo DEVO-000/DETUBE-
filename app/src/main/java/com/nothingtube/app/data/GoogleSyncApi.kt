@@ -59,8 +59,24 @@ object GoogleSyncApi {
         "#shorts мемы",
         "#shorts лайфхаки",
         "#shorts музыка",
-        "#shorts наука"
+        "#shorts наука",
+        "#shorts космос",
+        "#shorts гаджеты",
+        "#shorts авто",
+        "#shorts эксперименты",
+        "#shorts еда",
+        "#shorts животные",
+        "#shorts история",
+        "#shorts дизайн"
     )
+
+    fun buildFreshCategoryQuery(category: String, refreshNonce: Int): String {
+        val base = YouTubeRepository.queryForCategory(category)
+        if (refreshNonce <= 0) return base
+        val modifiers = listOf("новое", "сегодня", "лучшее", "2026", "интересное", "популярное", "обзор", "топ", "подборка", "свежее")
+        val mod = modifiers[(refreshNonce - 1) % modifiers.size]
+        return "$base $mod"
+    }
 
     private fun postBrowse(browseId: String?, continuation: String?): JSONObject? {
         if (!YouTubeAuthManager.isLoggedIn()) return null
@@ -301,6 +317,7 @@ object GoogleSyncApi {
         var nextGoogleCont = googleContinuation
         val out = ArrayList<VideoCardItem>()
         val localSeen = HashSet<String>(seenKeys)
+        val safeStep = step.coerceAtLeast(0)
 
         fun addShorts(list: List<VideoCardItem>) {
             for (item in list) {
@@ -313,28 +330,28 @@ object GoogleSyncApi {
         }
 
         // 1. Персональные Shorts прямо из Google Home
-        if (YouTubeAuthManager.isLoggedIn() && (!googleContinuation.isNullOrBlank() || step == 0)) {
+        if (YouTubeAuthManager.isLoggedIn() && (!googleContinuation.isNullOrBlank() || safeStep % 2 == 0)) {
             val gBatch = fetchGoogleHomeRecommendations(googleContinuation)
             if (gBatch != null) {
-                nextGoogleCont = gBatch.continuation
+                nextGoogleCont = gBatch.continuation?.takeIf { it != googleContinuation }
                 addShorts(gBatch.shorts)
-                if (out.size >= 8) return out to nextGoogleCont
+                if (out.size >= 8) return out.shuffled() to nextGoogleCont
             }
         }
 
         // 2. Персональный запрос Shorts на основе истории просмотров (только реальные Shorts)
         val history = WatchHistoryManager.history.value
-        val query = buildPersonalizedShortsQuery(history, step)
+        val query = buildPersonalizedShortsQuery(history, safeStep)
         try {
             val res = YouTubeRepository.loadFeed(query)
             addShorts(res.items)
         } catch (_: Throwable) {
         }
 
-        // 3. Добираем реальные Shorts из пула запросов без подмешивания длинных видео
-        for (retry in 0 until 3) {
-            if (out.size >= 5) break
-            val fallbackQ = fallbackShortsQueries[(step.coerceAtLeast(0) + retry) % fallbackShortsQueries.size]
+        // 3. Добираем свежие Shorts из расширенного пула без повторов
+        for (retry in 0 until 4) {
+            if (out.size >= 8) break
+            val fallbackQ = fallbackShortsQueries[(safeStep * 3 + retry * 2) % fallbackShortsQueries.size]
             try {
                 val res = YouTubeRepository.loadFeed(fallbackQ)
                 addShorts(res.items)
@@ -342,7 +359,8 @@ object GoogleSyncApi {
             }
         }
 
-        return out to nextGoogleCont
+        val finalList = if (out.size > 2) out.shuffled() else out
+        return finalList to nextGoogleCont
     }
 
     private fun buildPersonalizedVideoQuery(
@@ -375,18 +393,21 @@ object GoogleSyncApi {
         history: List<WatchHistoryEntry>,
         step: Int
     ): String {
-        if (history.isNotEmpty() && step % 3 != 2) {
-            val entry = history[step.coerceAtLeast(0) % history.size].video
+        val safeStep = step.coerceAtLeast(0)
+        val mods = listOf("", " новое", " 2026", " топ", " лучшее")
+        val mod = mods[safeStep % mods.size]
+        if (history.isNotEmpty() && safeStep % 3 != 2) {
+            val entry = history[safeStep % history.size].video
             val kw = extractKeywords(entry.title)
-            return if (step % 2 == 0 && kw.isNotBlank()) {
-                "$kw #shorts"
+            return if (safeStep % 2 == 0 && kw.isNotBlank()) {
+                "$kw$mod #shorts"
             } else if (entry.channel.isNotBlank() && entry.channel != "YouTube") {
-                "${entry.channel} #shorts"
+                "${entry.channel}$mod #shorts"
             } else {
-                fallbackShortsQueries[step.coerceAtLeast(0) % fallbackShortsQueries.size]
+                "${fallbackShortsQueries[safeStep % fallbackShortsQueries.size]}$mod"
             }
         }
-        return fallbackShortsQueries[step.coerceAtLeast(0) % fallbackShortsQueries.size]
+        return "${fallbackShortsQueries[safeStep % fallbackShortsQueries.size]}$mod"
     }
 
     private fun extractKeywords(title: String): String {

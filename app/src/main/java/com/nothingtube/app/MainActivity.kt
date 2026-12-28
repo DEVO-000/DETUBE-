@@ -90,6 +90,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.unit.sp
@@ -946,8 +947,10 @@ private fun NothingTubeApp() {
     var globalShortsLoading by remember { mutableStateOf(false) }
     var globalShortsLoadingMore by remember { mutableStateOf(false) }
     var globalShortsError by remember { mutableStateOf<String?>(null) }
-    var globalShortsSeed by remember { mutableStateOf(0) }
+    var globalShortsSeed by remember { mutableStateOf((0..11).random()) }
     var globalShortsGoogleCont by remember { mutableStateOf<String?>(AppSessionCache.globalShortsGoogleCont) }
+    var lastShortsLoadedAtMs by remember { mutableStateOf(0L) }
+    val shownShortsKeys = remember { HashSet<String>() }
     var activeShortsStep by remember { mutableStateOf(1) }
     var activeShortsLoadingMore by remember { mutableStateOf(false) }
     var extraFeedItems by remember { mutableStateOf(AppSessionCache.extraFeedItems) }
@@ -980,9 +983,12 @@ private fun NothingTubeApp() {
     var feedContinuation by remember { mutableStateOf<String?>(AppSessionCache.feedContinuation) }
     var feedQuery by remember { mutableStateOf(AppSessionCache.feedQuery) }
     var feedLoading by remember { mutableStateOf(AppSessionCache.feedItems.isEmpty()) }
+    var isPullRefreshingFeed by remember { mutableStateOf(false) }
     var feedLoadingMore by remember { mutableStateOf(false) }
     var feedError by remember { mutableStateOf<String?>(null) }
     var feedRefreshNonce by remember { mutableStateOf(0) }
+    var lastFeedLoadedAtMs by remember { mutableStateOf(if (AppSessionCache.feedItems.isNotEmpty()) System.currentTimeMillis() else 0L) }
+    val shownFeedKeys = remember { HashSet<String>() }
     val dpiReconnectState by com.nothingtube.app.data.DpiAutoReconnect.state.collectAsState()
     LaunchedEffect(dpiReconnectState.reconnectedNonce) {
         if (dpiReconnectState.reconnectedNonce > 0 && (feedError != null || feedItems.isEmpty())) {
@@ -1120,32 +1126,65 @@ private fun NothingTubeApp() {
             feedContinuation = AppSessionCache.feedContinuation
             feedQuery = AppSessionCache.feedQuery
             feedLoading = false
+            isPullRefreshingFeed = false
             feedError = null
             return@LaunchedEffect
         }
-        feedLoading = true
+        val softRefresh = isPullRefreshingFeed && feedItems.isNotEmpty() && AppSessionCache.cachedCategory == selectedCategory
+        if (!softRefresh) feedLoading = true
         feedError = null
         feedNextPage = null
         feedContinuation = null
+        suspend fun prioritizeFreshVideos(raw: List<VideoCardItem>): List<VideoCardItem> {
+            if (raw.isEmpty() || feedRefreshNonce <= 0) return raw
+            val watchedMap = WatchHistoryManager.buildProgressMap(WatchHistoryManager.history.value)
+            val seenInBatch = HashSet<String>()
+            val unseen = ArrayList<VideoCardItem>()
+            val previouslyShown = ArrayList<VideoCardItem>()
+            for (item in raw) {
+                val k = WatchHistoryManager.canonicalKey(item.url)
+                if (!seenInBatch.add(k)) continue
+                if (k !in shownFeedKeys && (watchedMap[k] ?: 0f) < 0.72f) unseen.add(item) else previouslyShown.add(item)
+            }
+            if (unseen.size < 6 && selectedCategory != "ИСТОРИЯ") {
+                try {
+                    val seeds = (raw.take(6) + feedItems.take(6)).map { it.url }.distinct()
+                    val (extra, _) = GoogleSyncApi.fetchInfiniteRecommendations(
+                        seenKeys = shownFeedKeys + seenInBatch,
+                        step = feedRefreshNonce,
+                        category = selectedCategory,
+                        seedVideoUrls = seeds
+                    )
+                    for (e in extra) {
+                        val k = WatchHistoryManager.canonicalKey(e.url)
+                        if (seenInBatch.add(k)) unseen.add(0, e)
+                    }
+                } catch (_: Throwable) {
+                }
+            }
+            return (unseen + previouslyShown).ifEmpty { raw }
+        }
         try {
             when {
                 selectedCategory == "РЕКОМЕНДАЦИИ" && isLoggedIn -> {
                     val page = YouTubeAccountApi.fetchHomeFeed()
                     if (page.items.isNotEmpty()) {
-                        feedItems = page.items
+                        feedItems = prioritizeFreshVideos(page.items)
                         feedContinuation = page.continuation
                     } else {
                         val gHome = GoogleSyncApi.fetchGoogleHomeRecommendations()
                         if (gHome != null && gHome.videos.isNotEmpty()) {
-                            feedItems = gHome.videos
+                            feedItems = prioritizeFreshVideos(gHome.videos)
                             feedContinuation = gHome.continuation
                         } else {
-                            val fallbackQuery = YouTubeRepository.queryForCategory("РЕКОМЕНДАЦИИ")
+                            val fallbackQuery = GoogleSyncApi.buildFreshCategoryQuery("РЕКОМЕНДАЦИИ", feedRefreshNonce)
                             feedQuery = fallbackQuery
                             val fallbackPage = YouTubeRepository.loadFeed(fallbackQuery)
-                            feedItems = fallbackPage.items
-                            feedNextPage = fallbackPage.nextPage
-                            if (fallbackPage.items.isEmpty()) {
+                            if (fallbackPage.items.isNotEmpty()) {
+                                feedItems = prioritizeFreshVideos(fallbackPage.items)
+                                feedNextPage = fallbackPage.nextPage
+                            } else if (!softRefresh) {
+                                feedItems = emptyList()
                                 feedError = "Не удалось получить личные рекомендации. Попробуйте обновить."
                             }
                         }
@@ -1163,24 +1202,32 @@ private fun NothingTubeApp() {
                     feedItems = emptyList()
                 }
                 else -> {
-                    val query = YouTubeRepository.queryForCategory(selectedCategory)
+                    val query = GoogleSyncApi.buildFreshCategoryQuery(selectedCategory, feedRefreshNonce)
                     feedQuery = query
                     val page = YouTubeRepository.loadFeed(query)
-                    feedItems = page.items
-                    feedNextPage = page.nextPage
-                    if (page.items.isEmpty()) {
-                        feedError = "YouTube вернул пустой список. Проверьте VPN."
+                    if (page.items.isNotEmpty()) {
+                        feedItems = prioritizeFreshVideos(page.items)
+                        feedNextPage = page.nextPage
+                    } else if (!softRefresh) {
+                        feedItems = emptyList()
+                        feedError = "YouTube вернул пустой список. Проверьте сеть или обход."
                     }
                 }
             }
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
-            feedItems = emptyList()
-            feedError = "${t.javaClass.simpleName}: ${t.message ?: "Нет ответа от YouTube"}"
+            if (!softRefresh) {
+                feedItems = emptyList()
+                feedError = "${t.javaClass.simpleName}: ${t.message ?: "Нет ответа от YouTube"}"
+            }
         } finally {
             feedLoading = false
+            isPullRefreshingFeed = false
             if (feedItems.isNotEmpty()) {
+                lastFeedLoadedAtMs = System.currentTimeMillis()
+                feedItems.take(20).forEach { shownFeedKeys.add(WatchHistoryManager.canonicalKey(it.url)) }
+                if (shownFeedKeys.size > 240) shownFeedKeys.clear()
                 AppSessionCache.cachedCategory = selectedCategory
                 AppSessionCache.cachedLoggedIn = isLoggedIn
                 AppSessionCache.feedItems = feedItems
@@ -1188,6 +1235,18 @@ private fun NothingTubeApp() {
                 AppSessionCache.feedContinuation = feedContinuation
                 AppSessionCache.feedQuery = feedQuery
             }
+        }
+    }
+    LaunchedEffect(selectedTab) {
+        if (selectedTab == "feed" && !isSearchOpen && activeVideo == null && !feedLoading && !isPullRefreshingFeed &&
+            feedItems.isNotEmpty() && lastFeedLoadedAtMs > 0L &&
+            (System.currentTimeMillis() - lastFeedLoadedAtMs) >= 5 * 60_000L &&
+            feedListState.firstVisibleItemIndex == 0
+        ) {
+            feedItems.take(20).forEach { shownFeedKeys.add(WatchHistoryManager.canonicalKey(it.url)) }
+            if (shownFeedKeys.size > 240) shownFeedKeys.clear()
+            isPullRefreshingFeed = true
+            feedRefreshNonce++
         }
     }
 
@@ -1456,30 +1515,57 @@ private fun NothingTubeApp() {
     LaunchedEffect(selectedTab, globalShortsSeed) {
         if (selectedTab == "downloads") {
             VideoDownloadManager.refreshSavedFiles(context)
-        } else if (selectedTab == "shorts" && globalShortsItems.isEmpty()) {
+        } else if (selectedTab == "shorts") {
+            val shortsStale = lastShortsLoadedAtMs > 0L && (System.currentTimeMillis() - lastShortsLoadedAtMs) >= 3 * 60_000L
+            if (globalShortsItems.isNotEmpty() && !shortsStale) return@LaunchedEffect
             if (globalShortsLoading) return@LaunchedEffect
             globalShortsLoading = true
             globalShortsError = null
+            val effStep = if (shortsStale) globalShortsSeed + 1 else globalShortsSeed
             try {
-                val (items, nextCont) = GoogleSyncApi.fetchInfiniteShorts(
-                    seenKeys = emptySet(),
-                    step = globalShortsSeed,
+                val seen = HashSet<String>(shownShortsKeys)
+                WatchHistoryManager.history.value
+                    .asSequence()
+                    .filter { it.video.isShort }
+                    .take(40)
+                    .forEach { seen.add(WatchHistoryManager.canonicalKey(it.video.url)) }
+                var (items, nextCont) = GoogleSyncApi.fetchInfiniteShorts(
+                    seenKeys = seen,
+                    step = effStep,
                     googleContinuation = null
                 )
+                if (items.isEmpty() && seen.isNotEmpty()) {
+                    shownShortsKeys.clear()
+                    val retryRes = GoogleSyncApi.fetchInfiniteShorts(
+                        seenKeys = emptySet(),
+                        step = effStep + 1,
+                        googleContinuation = null
+                    )
+                    items = retryRes.first
+                    nextCont = retryRes.second
+                }
                 if (items.isNotEmpty()) {
+                    items.forEach { shownShortsKeys.add(WatchHistoryManager.canonicalKey(it.url)) }
+                    if (shownShortsKeys.size > 200) shownShortsKeys.clear()
                     globalShortsItems = items
+                    AppSessionCache.globalShortsItems = items
                     globalShortsGoogleCont = nextCont
                     globalShortsNextPage = null
+                    lastShortsLoadedAtMs = System.currentTimeMillis()
                 } else {
-                    val page = YouTubeRepository.loadShortsFeed(globalShortsSeed)
+                    val page = YouTubeRepository.loadShortsFeed(effStep)
                     globalShortsItems = page.items
+                    AppSessionCache.globalShortsItems = page.items
                     globalShortsNextPage = page.nextPage
                     globalShortsQuery = page.query
+                    if (page.items.isNotEmpty()) lastShortsLoadedAtMs = System.currentTimeMillis()
                 }
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
-                globalShortsError = t.message ?: "Не удалось загрузить Shorts"
+                if (globalShortsItems.isEmpty()) {
+                    globalShortsError = t.message ?: "Не удалось загрузить Shorts"
+                }
             } finally {
                 globalShortsLoading = false
             }
@@ -2798,6 +2884,19 @@ private fun NothingTubeApp() {
                             activeVideo != null && isPlayerMinimized -> 232.dp
                             else -> 112.dp
                         }
+                        NothingPullToRefreshBox(
+                            isRefreshing = isPullRefreshingFeed,
+                            canPull = { feedListState.firstVisibleItemIndex == 0 && feedListState.firstVisibleItemScrollOffset == 0 },
+                            onRefresh = {
+                                if (!isPullRefreshingFeed && !feedLoading) {
+                                    feedItems.take(30).forEach { shownFeedKeys.add(WatchHistoryManager.canonicalKey(it.url)) }
+                                    if (shownFeedKeys.size > 240) shownFeedKeys.clear()
+                                    isPullRefreshingFeed = true
+                                    feedRefreshNonce++
+                                }
+                            },
+                            modifier = Modifier.weight(1f).fillMaxWidth()
+                        ) {
                         LazyColumn(
                             state = feedListState,
                             contentPadding = PaddingValues(start = feedHorizPad, end = feedHorizPad, bottom = feedBottomPad),
@@ -2951,6 +3050,7 @@ private fun NothingTubeApp() {
                                     item(key = "feed_loading_more") { NothingSkeletonCard() }
                                 }
                             }
+                        }
                         }
                         }
                     }
@@ -3489,8 +3589,12 @@ private fun NothingTubeApp() {
                             hasBottomNavBar = true,
                             onBack = { selectedTab = "feed" },
                             onRefresh = {
+                                globalShortsItems.forEach { shownShortsKeys.add(WatchHistoryManager.canonicalKey(it.url)) }
+                                if (shownShortsKeys.size > 200) shownShortsKeys.clear()
                                 globalShortsItems = emptyList()
                                 globalShortsGoogleCont = null
+                                globalShortsNextPage = null
+                                lastShortsLoadedAtMs = 0L
                                 globalShortsSeed++
                             },
                             onNeedMore = {
@@ -3741,6 +3845,133 @@ private fun NothingTubeApp() {
             )
         }
 
+    }
+}
+
+@Composable
+private fun NothingPullToRefreshBox(
+    isRefreshing: Boolean,
+    canPull: () -> Boolean,
+    onRefresh: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit
+) {
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val thresholdPx = remember(density) { with(density) { 78.dp.toPx() } }
+    val maxPullPx = remember(density) { with(density) { 140.dp.toPx() } }
+    val restingPx = remember(density) { with(density) { 58.dp.toPx() } }
+    var pullPx by remember { mutableStateOf(0f) }
+    var thresholdCrossed by remember { mutableStateOf(false) }
+    val curRefreshing by androidx.compose.runtime.rememberUpdatedState(isRefreshing)
+    val curCanPull by androidx.compose.runtime.rememberUpdatedState(canPull)
+    val curOnRefresh by androidx.compose.runtime.rememberUpdatedState(onRefresh)
+
+    LaunchedEffect(isRefreshing) {
+        if (!isRefreshing) {
+            pullPx = 0f
+            thresholdCrossed = false
+        }
+    }
+
+    val nestedScrollConn = remember(thresholdPx, maxPullPx) {
+        object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
+            override fun onPreScroll(
+                available: androidx.compose.ui.geometry.Offset,
+                source: androidx.compose.ui.input.nestedscroll.NestedScrollSource
+            ): androidx.compose.ui.geometry.Offset {
+                if (source == androidx.compose.ui.input.nestedscroll.NestedScrollSource.Drag && available.y < 0f && pullPx > 0f) {
+                    val prev = pullPx
+                    val next = (prev + available.y * 0.65f).coerceAtLeast(0f)
+                    pullPx = next
+                    if (next < thresholdPx) thresholdCrossed = false
+                    return androidx.compose.ui.geometry.Offset(0f, next - prev)
+                }
+                return androidx.compose.ui.geometry.Offset.Zero
+            }
+
+            override fun onPostScroll(
+                consumed: androidx.compose.ui.geometry.Offset,
+                available: androidx.compose.ui.geometry.Offset,
+                source: androidx.compose.ui.input.nestedscroll.NestedScrollSource
+            ): androidx.compose.ui.geometry.Offset {
+                if (source == androidx.compose.ui.input.nestedscroll.NestedScrollSource.Drag && available.y > 0f && !curRefreshing && curCanPull()) {
+                    val damp = if (pullPx < thresholdPx) 0.52f else 0.25f
+                    val next = (pullPx + available.y * damp).coerceIn(0f, maxPullPx)
+                    pullPx = next
+                    if (next >= thresholdPx && !thresholdCrossed) {
+                        thresholdCrossed = true
+                        NothingHaptics.tick()
+                    }
+                    return androidx.compose.ui.geometry.Offset(0f, available.y)
+                }
+                return androidx.compose.ui.geometry.Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: androidx.compose.ui.unit.Velocity): androidx.compose.ui.unit.Velocity {
+                if (pullPx >= thresholdPx && !curRefreshing) {
+                    NothingHaptics.confirm()
+                    curOnRefresh()
+                }
+                pullPx = 0f
+                thresholdCrossed = false
+                return androidx.compose.ui.unit.Velocity.Zero
+            }
+        }
+    }
+
+    val targetOffsetPx = when {
+        isRefreshing -> restingPx
+        pullPx > 0f -> pullPx
+        else -> 0f
+    }
+    val animOffsetPx by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = targetOffsetPx,
+        animationSpec = if (pullPx > 0f && !isRefreshing) tween(0) else spring(dampingRatio = 0.78f, stiffness = 420f),
+        label = "pullRefreshY"
+    )
+    val progress = (animOffsetPx / thresholdPx).coerceIn(0f, 1f)
+
+    Box(modifier = modifier.nestedScroll(nestedScrollConn)) {
+        content()
+        if (animOffsetPx > 2f || isRefreshing) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .zIndex(25f)
+                    .graphicsLayer {
+                        translationY = animOffsetPx - (42.dp.toPx())
+                        alpha = progress.coerceIn(0.15f, 1f)
+                        val sc = 0.72f + (0.28f * progress)
+                        scaleX = sc
+                        scaleY = sc
+                    }
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(if (NothingColors.isLightTheme) Color.White else Color(0xF51A1D28))
+                    .border(
+                        1.dp,
+                        if (isRefreshing || progress >= 0.99f) NothingColors.Red.copy(alpha = 0.8f) else NothingColors.Border,
+                        CircleShape
+                    )
+            ) {
+                if (isRefreshing) {
+                    androidx.compose.material3.CircularProgressIndicator(
+                        color = NothingColors.Red,
+                        strokeWidth = 2.4.dp,
+                        modifier = Modifier.size(20.dp)
+                    )
+                } else {
+                    androidx.compose.material3.CircularProgressIndicator(
+                        progress = { progress },
+                        color = NothingColors.Red,
+                        trackColor = NothingColors.Border.copy(alpha = 0.35f),
+                        strokeWidth = 2.4.dp,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
     }
 }
 

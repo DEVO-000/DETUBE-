@@ -406,6 +406,9 @@ object NativeByeDpiEngine {
     @Volatile
     private var process: Process? = null
 
+    private val spawnedProcesses = ConcurrentHashMap.newKeySet<Process>()
+    private val portCursor = AtomicInteger(23_100 + (System.currentTimeMillis() % 4_000L).toInt())
+    private val recentlyUsedPorts = ConcurrentHashMap<Int, Long>()
     private val healingInFlight = AtomicBoolean(false)
     @Volatile private var lastVerifiedOkAtMs: Long = 0L
 
@@ -443,7 +446,24 @@ object NativeByeDpiEngine {
             }
         }
         if (cur.isNotEmpty()) out.add(cur.toString())
-        return out
+        val blockedWithVal = setOf("-i", "--ip", "-p", "--port", "-b", "--bind-addr", "--pidfile", "--hosts")
+        val blockedFlags = setOf("-D", "--daemon")
+        val safe = ArrayList<String>(out.size)
+        var idx = 0
+        while (idx < out.size) {
+            val tok = out[idx]
+            val low = tok.lowercase(java.util.Locale.US)
+            when {
+                low in blockedFlags -> idx++
+                low in blockedWithVal -> idx += 2
+                blockedWithVal.any { low.startsWith("$it=") } -> idx++
+                else -> {
+                    safe.add(tok)
+                    idx++
+                }
+            }
+        }
+        return safe
     }
 
     fun findPreset(id: String): ByeDpiPreset {
@@ -516,23 +536,41 @@ object NativeByeDpiEngine {
             lastLaunchError = "libbyedpi.so не найден в APK"
             return activePort
         }
-        val newPort = allocateFreePort()
-        if (newPort <= 0) {
-            lastLaunchError = "Не удалось выделить локальный порт"
-            return activePort
-        }
-        val outLog = StringBuilder()
-        val newProc = launchProcess(bin, newPort, preset.args, outLog) ?: return activePort
-        if (!waitForPortReady(newProc, newPort, 1_800L)) {
+        var newPort = 0
+        var newProc: Process? = null
+        var lastErrDetail = "сбой старта"
+        for (attempt in 1..3) {
+            val candPort = allocateFreePort()
+            if (candPort <= 0) {
+                lastErrDetail = "Не удалось выделить локальный порт"
+                break
+            }
+            val outLog = StringBuilder()
+            val candProc = launchProcess(bin, candPort, preset.args, outLog)
+            if (candProc == null) {
+                lastErrDetail = lastLaunchError ?: "exec failed"
+                break
+            }
+            if (waitForPortReady(candProc, candPort, 1_800L)) {
+                newPort = candPort
+                newProc = candProc
+                break
+            }
             val codeStr = try {
-                if (!newProc.isAlive) "exit=${newProc.exitValue()}" else "порт не открылся"
+                if (!candProc.isAlive) "exit=${candProc.exitValue()}" else "порт не открылся"
             } catch (_: Throwable) {
                 "сбой старта"
             }
             val detail = outLog.toString().trim().take(120)
-            killProcess(newProc)
-            lastLaunchError = if (detail.isNotBlank()) "$codeStr: $detail" else codeStr
-            NetworkClient.log("ByeDPI ядро ошибка ($codeStr): $detail")
+            killProcess(candProc)
+            lastErrDetail = if (detail.isNotBlank()) "$codeStr: $detail" else codeStr
+            if (attempt < 3) {
+                try { Thread.sleep(100L * attempt) } catch (_: InterruptedException) { break }
+            }
+        }
+        if (newProc == null || newPort <= 0) {
+            lastLaunchError = lastErrDetail
+            NetworkClient.log("ByeDPI ядро ошибка: $lastErrDetail")
             return activePort
         }
 
@@ -608,6 +646,10 @@ object NativeByeDpiEngine {
         activeCustomArgsSnapshot = ""
         if (cur != null) {
             killProcess(cur)
+        }
+        val stragglers = spawnedProcesses.toList()
+        for (p in stragglers) {
+            killProcess(p)
         }
     }
 
@@ -1019,9 +1061,36 @@ object NativeByeDpiEngine {
         }
     }
 
+    @Synchronized
     private fun allocateFreePort(): Int {
+        val now = System.currentTimeMillis()
+        val it = recentlyUsedPorts.entries.iterator()
+        while (it.hasNext()) {
+            if (now - it.next().value > 35_000L) it.remove()
+        }
+        for (attempt in 0 until 80) {
+            val candidate = 23_100 + ((portCursor.getAndIncrement() and 0x7FFFFFFF) % 6_800)
+            if (recentlyUsedPorts.containsKey(candidate)) continue
+            val free = try {
+                ServerSocket().use { ss ->
+                    ss.reuseAddress = false
+                    ss.bind(InetSocketAddress("127.0.0.1", candidate), 1)
+                    true
+                }
+            } catch (_: Throwable) {
+                false
+            }
+            if (free) {
+                recentlyUsedPorts[candidate] = now
+                return candidate
+            }
+        }
         return try {
-            ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
+            ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { ss ->
+                val p = ss.localPort
+                recentlyUsedPorts[p] = now
+                p
+            }
         } catch (_: Throwable) {
             0
         }
@@ -1045,6 +1114,7 @@ object NativeByeDpiEngine {
             val proc = ProcessBuilder(cmd)
                 .redirectErrorStream(true)
                 .start()
+            spawnedProcesses.add(proc)
             Thread({
                 try {
                     BufferedReader(InputStreamReader(proc.inputStream)).use { br ->
@@ -1077,17 +1147,30 @@ object NativeByeDpiEngine {
 
     private fun waitForPortReady(proc: Process, port: Int, maxWaitMs: Long): Boolean {
         val deadline = System.currentTimeMillis() + maxWaitMs
+        try { Thread.sleep(45L) } catch (_: InterruptedException) { return false }
         while (System.currentTimeMillis() < deadline) {
             if (!proc.isAlive) return false
-            try {
+            val socksOk = try {
                 Socket().use { s ->
-                    s.connect(InetSocketAddress("127.0.0.1", port), 120)
-                    return true
+                    s.soTimeout = 250
+                    s.connect(InetSocketAddress("127.0.0.1", port), 150)
+                    val outs = s.getOutputStream()
+                    val ins = s.getInputStream()
+                    outs.write(byteArrayOf(0x05, 0x01, 0x00))
+                    outs.flush()
+                    val b0 = ins.read()
+                    val b1 = ins.read()
+                    b0 == 0x05 && b1 == 0x00
                 }
             } catch (_: Throwable) {
+                false
+            }
+            if (socksOk) {
+                try { Thread.sleep(30L) } catch (_: InterruptedException) { return false }
+                return proc.isAlive
             }
             try {
-                Thread.sleep(35L)
+                Thread.sleep(45L)
             } catch (_: InterruptedException) {
                 return false
             }
@@ -1096,6 +1179,7 @@ object NativeByeDpiEngine {
     }
 
     private fun killProcess(proc: Process) {
+        spawnedProcesses.remove(proc)
         try {
             proc.destroy()
             if (!proc.waitFor(150L, TimeUnit.MILLISECONDS)) {

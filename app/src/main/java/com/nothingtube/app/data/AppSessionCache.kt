@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.os.SystemClock
 import android.util.Base64
+import com.nothingtube.app.BuildConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -400,19 +401,21 @@ object UsageStatsManager {
 object DevModeManager {
     private const val PREFS_NAME = "nothingtube_dev_mode_v1"
     private const val KEY_PIN_HASH = "pin_hash"
+    private const val KEY_PIN_BUILD_SNAPSHOT = "pin_build_snapshot"
     private const val KEY_UNLOCKED_HASH = "unlocked_pin_hash"
-    private const val KEY_FAIL_COUNT = "auth_fail_count"
-    private const val KEY_LOCK_UNTIL_MS = "auth_lock_until_ms"
-    private const val KEY_LOCK_TIER = "auth_lock_tier"
+    private const val KEY_UNLOCKED_AT_MS = "unlocked_at_ms"
+    private const val KEY_LOCK_STATE_ENC = "auth_lock_state_enc"
     private const val KEY_BETA_CHANNEL = "beta_update_channel"
     private const val KEY_DEV_OVERLAY = "dev_overlay"
     private const val KEY_FORCE_WEB = "force_web_player"
     private const val KEY_TURBO_SCROLL = "turbo_scroll"
     private const val KEY_SKIP_PROBE = "skip_stream_probe"
-    private const val PBKDF2_PREFIX = "pbkdf2_v2:"
-    private const val PBKDF2_ITERATIONS = 30_000
+    private const val PBKDF2_V2_PREFIX = "pbkdf2_v2:"
+    private const val PBKDF2_V3_PREFIX = "pbkdf2_v3:"
+    private const val PBKDF2_V2_ITERATIONS = 30_000
+    private const val PBKDF2_V3_ITERATIONS = 120_000
+    private const val SESSION_TTL_MS = 30L * 60_000L
     private const val CLOUD_DEV_URL = "https://nothingtube-sync-default-rtdb.europe-west1.firebasedatabase.app/rooms/NT_DEV_CFG.json"
-    private val legacySha256Regex = Regex("^[0-9a-fA-F]{64}$")
     private val devScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val secureRandom = SecureRandom()
 
@@ -426,7 +429,7 @@ object DevModeManager {
     private val _betaChannelEnabled = MutableStateFlow(false)
     val betaChannelEnabled: StateFlow<Boolean> = _betaChannelEnabled.asStateFlow()
 
-    private val _cloudPinStatus = MutableStateFlow("Локально")
+    private val _cloudPinStatus = MutableStateFlow("Защищено (PBKDF2)")
     val cloudPinStatus: StateFlow<String> = _cloudPinStatus.asStateFlow()
 
     private val _devOverlayEnabled = MutableStateFlow(false)
@@ -447,13 +450,29 @@ object DevModeManager {
             if (prefs != null) return
             val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             prefs = sp
-            var storedPin = sp.getString(KEY_PIN_HASH, null)
-            if (storedPin.isNullOrBlank()) {
-                storedPin = hashPassLegacy("2026")
-                sp.edit().putString(KEY_PIN_HASH, storedPin).apply()
+            val buildHash = BuildConfig.DEV_PIN_HASH.trim()
+            val prevBuildHash = sp.getString(KEY_PIN_BUILD_SNAPSHOT, "").orEmpty()
+            var storedPin = SecureStorage.decrypt(sp.getString(KEY_PIN_HASH, null)).trim()
+            if (!isStrongPbkdf2Hash(storedPin)) {
+                storedPin = ""
+                sp.edit().remove(KEY_PIN_HASH).remove(KEY_UNLOCKED_HASH).remove(KEY_UNLOCKED_AT_MS).apply()
             }
-            val unlockedHash = sp.getString(KEY_UNLOCKED_HASH, null)
-            _isUnlocked.value = !unlockedHash.isNullOrBlank() && constantTimeEquals(unlockedHash, storedPin)
+            if (isStrongPbkdf2Hash(buildHash) && (storedPin.isBlank() || buildHash != prevBuildHash)) {
+                storedPin = buildHash
+                sp.edit()
+                    .putString(KEY_PIN_HASH, SecureStorage.encrypt(buildHash))
+                    .putString(KEY_PIN_BUILD_SNAPSHOT, buildHash)
+                    .remove(KEY_UNLOCKED_HASH)
+                    .remove(KEY_UNLOCKED_AT_MS)
+                    .apply()
+            }
+            val unlockedHash = SecureStorage.decrypt(sp.getString(KEY_UNLOCKED_HASH, null)).trim()
+            val unlockedAt = sp.getLong(KEY_UNLOCKED_AT_MS, 0L)
+            val sessionFresh = unlockedAt > 0L && (System.currentTimeMillis() - unlockedAt) < SESSION_TTL_MS
+            _isUnlocked.value = isStrongPbkdf2Hash(storedPin) && sessionFresh && constantTimeEquals(unlockedHash, storedPin)
+            if (!_isUnlocked.value && unlockedHash.isNotBlank()) {
+                sp.edit().remove(KEY_UNLOCKED_HASH).remove(KEY_UNLOCKED_AT_MS).apply()
+            }
             _betaChannelEnabled.value = sp.getBoolean(KEY_BETA_CHANNEL, false)
             _devOverlayEnabled.value = sp.getBoolean(KEY_DEV_OVERLAY, false)
             _forceWebPlayer.value = sp.getBoolean(KEY_FORCE_WEB, false)
@@ -463,10 +482,29 @@ object DevModeManager {
         syncCloudPasswordAsync()
     }
 
-    private fun isValidStoredHash(raw: String): Boolean {
-        if (legacySha256Regex.matches(raw)) return true
-        if (raw.startsWith(PBKDF2_PREFIX)) {
-            val parts = raw.removePrefix(PBKDF2_PREFIX).split(":")
+    fun isPasswordConfigured(): Boolean {
+        val stored = SecureStorage.decrypt(prefs?.getString(KEY_PIN_HASH, null)).trim()
+        if (isStrongPbkdf2Hash(stored)) return true
+        return isStrongPbkdf2Hash(BuildConfig.DEV_PIN_HASH.trim())
+    }
+
+    fun checkSessionTimeout() {
+        val sp = prefs ?: return
+        if (!_isUnlocked.value) return
+        val unlockedAt = sp.getLong(KEY_UNLOCKED_AT_MS, 0L)
+        if (unlockedAt <= 0L || (System.currentTimeMillis() - unlockedAt) >= SESSION_TTL_MS) {
+            lockSession()
+        }
+    }
+
+    private fun isStrongPbkdf2Hash(raw: String): Boolean {
+        if (raw.startsWith(PBKDF2_V3_PREFIX)) {
+            val parts = raw.removePrefix(PBKDF2_V3_PREFIX).split(":")
+            val iters = parts.getOrNull(0)?.toIntOrNull() ?: 0
+            return parts.size == 3 && iters in 20_000..500_000 && parts[1].length >= 16 && parts[2].length >= 32
+        }
+        if (raw.startsWith(PBKDF2_V2_PREFIX)) {
+            val parts = raw.removePrefix(PBKDF2_V2_PREFIX).split(":")
             return parts.size == 2 && parts[0].length >= 16 && parts[1].length >= 32
         }
         return false
@@ -486,15 +524,15 @@ object DevModeManager {
                     if (raw.startsWith("{")) {
                         val obj = JSONObject(raw)
                         val remoteHash = obj.optString("pinHash", "").trim()
-                        if (isValidStoredHash(remoteHash)) {
+                        if (isStrongPbkdf2Hash(remoteHash)) {
                             val sp = prefs
-                            val prevUnlocked = sp?.getString(KEY_UNLOCKED_HASH, null)
-                            sp?.edit()?.putString(KEY_PIN_HASH, remoteHash)?.apply()
-                            if (!prevUnlocked.isNullOrBlank() && !constantTimeEquals(prevUnlocked, remoteHash)) {
-                                sp.edit().remove(KEY_UNLOCKED_HASH).apply()
+                            val prevUnlocked = SecureStorage.decrypt(sp?.getString(KEY_UNLOCKED_HASH, null)).trim()
+                            sp?.edit()?.putString(KEY_PIN_HASH, SecureStorage.encrypt(remoteHash))?.apply()
+                            if (prevUnlocked.isNotBlank() && !constantTimeEquals(prevUnlocked, remoteHash)) {
+                                sp.edit().remove(KEY_UNLOCKED_HASH).remove(KEY_UNLOCKED_AT_MS).apply()
                                 _isUnlocked.value = false
                             }
-                            _cloudPinStatus.value = "Синхронизировано (read-only)"
+                            _cloudPinStatus.value = "Облако PBKDF2 (read-only)"
                         }
                     }
                 }
@@ -503,44 +541,63 @@ object DevModeManager {
         }
     }
 
+    private fun readLockState(): Triple<Int, Long, Int> {
+        val raw = SecureStorage.decrypt(prefs?.getString(KEY_LOCK_STATE_ENC, null)).trim()
+        if (!raw.startsWith("{")) return Triple(0, 0L, 0)
+        return try {
+            val o = JSONObject(raw)
+            Triple(o.optInt("fails", 0), o.optLong("until", 0L), o.optInt("tier", 0))
+        } catch (_: Throwable) {
+            Triple(0, 0L, 0)
+        }
+    }
+
+    private fun writeLockState(fails: Int, untilMs: Long, tier: Int) {
+        val raw = JSONObject().apply {
+            put("fails", fails)
+            put("until", untilMs)
+            put("tier", tier)
+        }.toString()
+        prefs?.edit()?.putString(KEY_LOCK_STATE_ENC, SecureStorage.encrypt(raw))?.apply()
+    }
+
     fun remainingLockSeconds(): Int {
-        val until = prefs?.getLong(KEY_LOCK_UNTIL_MS, 0L) ?: 0L
+        val (_, until, _) = readLockState()
         val leftMs = until - System.currentTimeMillis()
         return if (leftMs > 0L) ((leftMs + 999L) / 1000L).toInt() else 0
     }
 
-    fun getFailCount(): Int = prefs?.getInt(KEY_FAIL_COUNT, 0) ?: 0
+    fun getFailCount(): Int = readLockState().first
 
     fun verifyPassword(input: String): Boolean {
         if (remainingLockSeconds() > 0) return false
         val sp = prefs
-        val stored = sp?.getString(KEY_PIN_HASH, null) ?: hashPassLegacy("2026")
+        val stored = SecureStorage.decrypt(sp?.getString(KEY_PIN_HASH, null)).trim()
+            .ifBlank { BuildConfig.DEV_PIN_HASH.trim() }
+        if (!isStrongPbkdf2Hash(stored)) return false
         val clean = input.trim()
         val ok = verifyAgainstStored(clean, stored)
         if (ok) {
             _isUnlocked.value = true
             sp?.edit()
-                ?.putString(KEY_UNLOCKED_HASH, stored)
-                ?.putInt(KEY_FAIL_COUNT, 0)
-                ?.putInt(KEY_LOCK_TIER, 0)
-                ?.remove(KEY_LOCK_UNTIL_MS)
+                ?.putString(KEY_UNLOCKED_HASH, SecureStorage.encrypt(stored))
+                ?.putLong(KEY_UNLOCKED_AT_MS, System.currentTimeMillis())
                 ?.apply()
+            writeLockState(0, 0L, 0)
         } else {
-            val fails = (sp?.getInt(KEY_FAIL_COUNT, 0) ?: 0) + 1
+            val (prevFails, _, prevTier) = readLockState()
+            val fails = prevFails + 1
             if (fails >= 5) {
-                val tier = (sp?.getInt(KEY_LOCK_TIER, 0) ?: 0).coerceAtMost(3)
+                val tier = prevTier.coerceAtMost(4)
                 val lockSec = when (tier) {
                     0 -> 15L
                     1 -> 60L
-                    else -> 300L
+                    2 -> 300L
+                    else -> 900L
                 }
-                sp?.edit()
-                    ?.putInt(KEY_FAIL_COUNT, 0)
-                    ?.putInt(KEY_LOCK_TIER, tier + 1)
-                    ?.putLong(KEY_LOCK_UNTIL_MS, System.currentTimeMillis() + lockSec * 1000L)
-                    ?.apply()
+                writeLockState(0, System.currentTimeMillis() + lockSec * 1000L, tier + 1)
             } else {
-                sp?.edit()?.putInt(KEY_FAIL_COUNT, fails)?.apply()
+                writeLockState(fails, 0L, prevTier)
             }
         }
         return ok
@@ -548,33 +605,43 @@ object DevModeManager {
 
     fun lockSession() {
         _isUnlocked.value = false
-        prefs?.edit()?.remove(KEY_UNLOCKED_HASH)?.apply()
+        prefs?.edit()?.remove(KEY_UNLOCKED_HASH)?.remove(KEY_UNLOCKED_AT_MS)?.apply()
         NetworkClient.log("Dev: сессия заблокирована")
+    }
+
+    fun validatePasswordStrength(raw: String): String? {
+        val clean = raw.trim()
+        if (clean.length < 10) return "Минимум 10 символов"
+        if (!clean.any { it.isLetter() } || !clean.any { it.isDigit() }) {
+            return "Нужны и буквы, и цифры"
+        }
+        return null
     }
 
     fun changePassword(newPass: String): Boolean {
         val clean = newPass.trim()
-        if (clean.length < 6) return false
+        if (validatePasswordStrength(clean) != null) return false
         val newHash = hashPassPbkdf2(clean)
         prefs?.edit()
-            ?.putString(KEY_PIN_HASH, newHash)
-            ?.putString(KEY_UNLOCKED_HASH, newHash)
+            ?.putString(KEY_PIN_HASH, SecureStorage.encrypt(newHash))
+            ?.putString(KEY_UNLOCKED_HASH, SecureStorage.encrypt(newHash))
+            ?.putLong(KEY_UNLOCKED_AT_MS, System.currentTimeMillis())
             ?.apply()
         _isUnlocked.value = true
         lastGeneratedCloudConfigJson = JSONObject().apply {
             put("pinHash", newHash)
             put("updatedAt", System.currentTimeMillis())
         }.toString()
-        NetworkClient.log("Пароль Dev-режима обновлён (PBKDF2)")
+        NetworkClient.log("Пароль Dev-режима обновлён (PBKDF2 120k)")
         return true
     }
 
     suspend fun changePasswordGlobal(newPass: String): Result<String> = withContext(Dispatchers.IO) {
         val clean = newPass.trim()
-        if (clean.length < 6) return@withContext Result.failure(IllegalArgumentException("Минимум 6 символов"))
+        validatePasswordStrength(clean)?.let { return@withContext Result.failure(IllegalArgumentException(it)) }
         changePassword(clean)
-        _cloudPinStatus.value = "Локально (PBKDF2)"
-        Result.success("Пароль обновлён локально (PBKDF2). JSON для Firebase Console (NT_DEV_CFG) скопирован в буфер")
+        _cloudPinStatus.value = "Локально (PBKDF2 120k)"
+        Result.success("Пароль обновлён (PBKDF2 120k). JSON для Firebase (NT_DEV_CFG) скопирован в буфер")
     }
 
     fun setBetaChannelEnabled(enabled: Boolean) {
@@ -607,42 +674,52 @@ object DevModeManager {
     }
 
     private fun verifyAgainstStored(raw: String, stored: String): Boolean {
-        if (stored.startsWith(PBKDF2_PREFIX)) {
-            val parts = stored.removePrefix(PBKDF2_PREFIX).split(":")
-            if (parts.size != 2) return false
-            return try {
-                val salt = Base64.decode(parts[0], Base64.DEFAULT)
-                val expected = Base64.decode(parts[1], Base64.DEFAULT)
-                val actual = derivePbkdf2(raw, salt)
-                MessageDigest.isEqual(actual, expected)
-            } catch (_: Throwable) {
-                false
+        return when {
+            stored.startsWith(PBKDF2_V3_PREFIX) -> {
+                val parts = stored.removePrefix(PBKDF2_V3_PREFIX).split(":")
+                if (parts.size != 3) return false
+                val iters = parts[0].toIntOrNull() ?: return false
+                if (iters !in 20_000..500_000) return false
+                try {
+                    val salt = Base64.decode(parts[1], Base64.DEFAULT)
+                    val expected = Base64.decode(parts[2], Base64.DEFAULT)
+                    val actual = derivePbkdf2(raw, salt, iters)
+                    MessageDigest.isEqual(actual, expected)
+                } catch (_: Throwable) {
+                    false
+                }
             }
+            stored.startsWith(PBKDF2_V2_PREFIX) -> {
+                val parts = stored.removePrefix(PBKDF2_V2_PREFIX).split(":")
+                if (parts.size != 2) return false
+                try {
+                    val salt = Base64.decode(parts[0], Base64.DEFAULT)
+                    val expected = Base64.decode(parts[1], Base64.DEFAULT)
+                    val actual = derivePbkdf2(raw, salt, PBKDF2_V2_ITERATIONS)
+                    MessageDigest.isEqual(actual, expected)
+                } catch (_: Throwable) {
+                    false
+                }
+            }
+            else -> false
         }
-        return constantTimeEquals(hashPassLegacy(raw), stored)
     }
 
     private fun constantTimeEquals(a: String, b: String): Boolean {
         return MessageDigest.isEqual(a.toByteArray(Charsets.UTF_8), b.toByteArray(Charsets.UTF_8))
     }
 
-    private fun derivePbkdf2(raw: String, salt: ByteArray): ByteArray {
+    private fun derivePbkdf2(raw: String, salt: ByteArray, iterations: Int): ByteArray {
         val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
-        val spec = PBEKeySpec(raw.toCharArray(), salt, PBKDF2_ITERATIONS, 256)
+        val spec = PBEKeySpec(raw.toCharArray(), salt, iterations, 256)
         return factory.generateSecret(spec).encoded
     }
 
     private fun hashPassPbkdf2(raw: String): String {
         val salt = ByteArray(16).also { secureRandom.nextBytes(it) }
-        val derived = derivePbkdf2(raw, salt)
+        val derived = derivePbkdf2(raw, salt, PBKDF2_V3_ITERATIONS)
         val saltB64 = Base64.encodeToString(salt, Base64.NO_WRAP)
         val hashB64 = Base64.encodeToString(derived, Base64.NO_WRAP)
-        return "$PBKDF2_PREFIX$saltB64:$hashB64"
-    }
-
-    private fun hashPassLegacy(raw: String): String {
-        val bytes = MessageDigest.getInstance("SHA-256")
-            .digest("$raw:nothingtube_dev_v1".toByteArray(Charsets.UTF_8))
-        return bytes.joinToString("") { "%02x".format(it) }
+        return "$PBKDF2_V3_PREFIX$PBKDF2_V3_ITERATIONS:$saltB64:$hashB64"
     }
 }

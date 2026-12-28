@@ -59,6 +59,12 @@ object InnerTubeFallback {
     private val videoIdVRegex = Regex("[?&]v=([a-zA-Z0-9_-]{11})")
     private val videoIdPathRegex = Regex("(?:youtu\\.be/|/shorts/|/live/|/embed/)([a-zA-Z0-9_-]{11})")
     private val verifiedMediaHosts = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val brokenProfiles = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    private fun isProfileTemporarilyBroken(label: String): Boolean {
+        val ts = brokenProfiles[label] ?: return false
+        return (System.currentTimeMillis() - ts) < 1_200_000L
+    }
 
     fun isBotCheckActive(): Boolean {
         val ts = botCheckDetectedAtMs
@@ -71,6 +77,7 @@ object InnerTubeFallback {
         lastDpiPresetVerifiedId = null
         botCheckDetectedAtMs = 0L
         tvAuthBrokenAtMs = 0L
+        brokenProfiles.clear()
     }
 
     fun markPresetVerified(presetId: String?) {
@@ -139,18 +146,6 @@ object InnerTubeFallback {
             deviceModel = "iPhone16,2",
             osName = "iPhone",
             osVersion = "18.3.2.22D82",
-            preferHls = true
-        ),
-        ClientProfile(
-            label = "VISIONOS",
-            name = "VISIONOS",
-            version = "1.02",
-            clientId = "101",
-            userAgent = SAFARI_UA,
-            deviceMake = "Apple",
-            deviceModel = "RealityDevice14,1",
-            osName = "visionOS",
-            osVersion = "2.0",
             preferHls = true
         ),
         ClientProfile(
@@ -482,8 +477,7 @@ object InnerTubeFallback {
         }
         val audioProfiles = listOfNotNull(
             profiles.firstOrNull { it.label == "ANDROID_VR" },
-            profiles.firstOrNull { it.label == "TV_AUTH" && YouTubeAuthManager.isLoggedIn() },
-            profiles.firstOrNull { it.label == "TV_EMBED_AUTH" && YouTubeAuthManager.isLoggedIn() },
+            profiles.firstOrNull { it.label == "TV_AUTH" && YouTubeAuthManager.isLoggedIn() && !isTvAuthBroken() },
             profiles.firstOrNull { it.label == "IOS" }
         )
         return withTimeoutOrNull(5_500L) {
@@ -599,11 +593,12 @@ object InnerTubeFallback {
         val loggedIn = YouTubeAuthManager.isLoggedIn()
         val rawProfiles = profiles.filter { !it.supportsWebAuth || loggedIn }
         val skipAnon = !forDownload && isBotCheckActive()
-        val filteredProfiles = if (skipAnon && loggedIn) {
+        val baseProfiles = if (skipAnon && loggedIn) {
             rawProfiles.filter { it.supportsWebAuth }
         } else {
             rawProfiles
         }
+        val filteredProfiles = baseProfiles.filterNot { isProfileTemporarilyBroken(it.label) }.ifEmpty { baseProfiles }
         if (filteredProfiles.isEmpty()) {
             throw IllegalStateException("IP ограничен бот-проверкой YouTube")
         }
@@ -674,6 +669,9 @@ object InnerTubeFallback {
                     ) {
                         botCheckDetectedAtMs = System.currentTimeMillis()
                         botCheckSignal.complete(Unit)
+                    }
+                    if (rawErr.contains("HTTP 400", ignoreCase = true)) {
+                        brokenProfiles[profile.label] = System.currentTimeMillis()
                     }
                     if (profile.label == "TV_AUTH" && (
                             rawErr.contains("перезагрузить", ignoreCase = true) ||

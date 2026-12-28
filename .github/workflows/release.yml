@@ -65,6 +65,7 @@ jobs:
           NOTHINGTUBE_STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           NOTHINGTUBE_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           NOTHINGTUBE_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          DEV_PASS_HASH: ${{ secrets.DEV_PASS_HASH }}
         run: |
           sed -i '/android.aapt2FromMavenOverride/d' gradle.properties
           chmod +x gradlew

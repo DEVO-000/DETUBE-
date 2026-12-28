@@ -79,6 +79,9 @@ object NothingDpiProxy {
     @Volatile
     private var verifyJob: Job? = null
 
+    @Volatile
+    private var netRefreshJob: Job? = null
+
     private val consecutiveFailures = AtomicInteger(0)
     private val lastAutoHealAtMs = AtomicLong(0L)
 
@@ -173,7 +176,12 @@ object NothingDpiProxy {
 
     private val sniBypassHosts = listOf(
         "accounts.google.com",
-        "myaccount.google.com"
+        "myaccount.google.com",
+        "policies.google.com",
+        "consent.google.com",
+        "consent.youtube.com",
+        "ogs.google.com",
+        "apis.google.com"
     )
 
     private val sniTargetCache = LruCache<String, Boolean>(256)
@@ -543,10 +551,17 @@ object NothingDpiProxy {
         if (callbackRegistered) return
         try {
             val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+            val scheduleRefresh: (Boolean) -> Unit = { forceReset ->
+                netRefreshJob?.cancel()
+                netRefreshJob = autoScope.launch {
+                    delay(350L)
+                    refreshNetworkState(forceReset = forceReset)
+                }
+            }
             val cb = object : ConnectivityManager.NetworkCallback() {
-                override fun onAvailable(network: Network) = refreshNetworkState(forceReset = false)
-                override fun onLost(network: Network) = refreshNetworkState(forceReset = true)
-                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = refreshNetworkState(forceReset = false)
+                override fun onAvailable(network: Network) = scheduleRefresh(false)
+                override fun onLost(network: Network) = scheduleRefresh(true)
+                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = scheduleRefresh(false)
             }
             val req = NetworkRequest.Builder()
                 .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
@@ -639,6 +654,10 @@ object NothingDpiProxy {
                     .addBypassRule("<local>")
                     .addBypassRule("accounts.google.com")
                     .addBypassRule("myaccount.google.com")
+                    .addBypassRule("policies.google.com")
+                    .addBypassRule("consent.google.com")
+                    .addBypassRule("consent.youtube.com")
+                    .addBypassRule("ogs.google.com")
                     .build()
                 controller.setProxyOverride(cfg, { it.run() }, {})
             } catch (_: Throwable) {
@@ -684,8 +703,28 @@ object NothingDpiProxy {
         }
     }
 
+    private val strictHostRegex = Regex("^[a-zA-Z0-9.-]{1,253}$")
+
+    private fun isBlockedTargetHost(host: String): Boolean {
+        val clean = host.trim().trim('[', ']').lowercase(Locale.US)
+        if (clean.isEmpty() || clean == "localhost" || clean.endsWith(".local") || clean.endsWith(".internal")) return true
+        if (clean.contains(':') || !strictHostRegex.matches(clean)) return true
+        val parts = clean.split('.')
+        if (parts.size == 4 && parts.all { it.toIntOrNull() in 0..255 }) {
+            val b0 = parts[0].toInt()
+            val b1 = parts[1].toInt()
+            return b0 == 0 || b0 == 10 || b0 == 127 ||
+                (b0 == 169 && b1 == 254) ||
+                (b0 == 172 && b1 in 16..31) ||
+                (b0 == 192 && b1 == 168) ||
+                (b0 == 100 && (b1 and 0xC0) == 64)
+        }
+        return false
+    }
+
     private fun handleClient(client: Socket) {
         try {
+            if (client.inetAddress?.isLoopbackAddress != true) return
             client.tcpNoDelay = true
             client.receiveBufferSize = 524_288
             client.sendBufferSize = 524_288
@@ -705,6 +744,11 @@ object NothingDpiProxy {
                 val colon = target.lastIndexOf(':')
                 val host = if (colon > 0) target.substring(0, colon).trim('[', ']') else target
                 val port = if (colon > 0) target.substring(colon + 1).toIntOrNull() ?: 443 else 443
+                if ((port != 443 && port != 80) || isBlockedTargetHost(host)) {
+                    cOut.write("HTTP/1.1 403 Forbidden\r\n\r\n".toByteArray())
+                    cOut.flush()
+                    return
+                }
                 recordObservedMediaNode(host)
                 val isMediaHost = host.contains("googlevideo.com", ignoreCase = true) || host.contains("ytimg.com", ignoreCase = true)
                 val isTarget = isSniTargetHost(host)
@@ -767,6 +811,7 @@ object NothingDpiProxy {
                 val uri = try { URI(parts[1]) } catch (_: Throwable) { null }
                 val host = uri?.host ?: extractHostHeader(headerStr) ?: return
                 val port = if (uri != null && uri.port > 0) uri.port else 80
+                if ((port != 80 && port != 443) || isBlockedTargetHost(host)) return
                 val upstream = connectUpstream(host, port, false) ?: return
                 upstream.use { remote ->
                     remote.tcpNoDelay = true
@@ -811,6 +856,7 @@ object NothingDpiProxy {
     }
 
     private fun resolveViaDoh(host: String): InetAddress? {
+        if (!strictHostRegex.matches(host)) return null
         val endpoints = listOf(
             "https://94.140.14.14/resolve?name=$host&type=A",
             "https://8.8.8.8/resolve?name=$host&type=A",

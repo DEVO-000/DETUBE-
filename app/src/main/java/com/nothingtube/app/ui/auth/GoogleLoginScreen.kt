@@ -279,6 +279,7 @@ fun GoogleLoginScreen(
     var reloadNonce by remember { mutableIntStateOf(0) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var completed by remember { mutableStateOf(false) }
+    var autoTunnelFallbackTried by remember { mutableStateOf(false) }
     var compatUaMode by remember { mutableStateOf(Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) }
     val vpnActive by NothingDpiProxy.isVpnActive.collectAsState()
     val effDpiMode by NothingDpiProxy.effectiveMode.collectAsState()
@@ -600,6 +601,18 @@ fun GoogleLoginScreen(
                                 if (checkAndFinish()) return
                                 val desc = error?.description?.toString().orEmpty()
                                 val url = request.url?.toString().orEmpty()
+                                val isTunnelErr = desc.contains("TUNNEL", ignoreCase = true) ||
+                                    desc.contains("PROXY", ignoreCase = true)
+                                if (isTunnelErr && !NothingDpiProxy.isVpnActive.value && !NothingDpiProxy.isLoginDpiPaused.value && !autoTunnelFallbackTried) {
+                                    autoTunnelFallbackTried = true
+                                    NothingDpiProxy.setLoginBypassPaused(true)
+                                    errorText = null
+                                    failedUrl = null
+                                    statusHint = "Сбой прокси — переключаем вход напрямую..."
+                                    val target = url.ifBlank { LOGIN_URL }
+                                    view?.postDelayed({ view.loadUrl(target) }, 350L)
+                                    return
+                                }
                                 failedUrl = url
                                 errorText = if (desc.isBlank()) "Тайм-аут соединения при входе" else desc
                                 statusHint = "Ошибка загрузки страницы входа"
