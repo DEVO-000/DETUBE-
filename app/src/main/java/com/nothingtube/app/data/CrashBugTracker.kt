@@ -4,12 +4,14 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.os.Build
 import android.util.Log
+import com.nothingtube.app.BuildConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
@@ -17,8 +19,9 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 data class BugReportEntry(
@@ -41,11 +44,12 @@ object CrashBugTracker {
     private const val MAX_REPORTS = 30
     private const val MAX_BREADCRUMBS = 40
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
-    private val timeFmt = SimpleDateFormat("dd.MM HH:mm:ss", Locale.US)
+    private val timeFormatter = DateTimeFormatter.ofPattern("dd.MM HH:mm:ss", Locale.US)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val reportsLock = Any()
 
     @Volatile private var prefs: SharedPreferences? = null
-    @Volatile private var appVersionName: String = "2.0.3"
+    @Volatile private var appVersionName: String = BuildConfig.VERSION_NAME
     @Volatile private var lastIssueKey: String = ""
     @Volatile private var lastIssueMs: Long = 0L
     @Volatile private var installedHandler = false
@@ -58,27 +62,37 @@ object CrashBugTracker {
     private val _cloudSyncEnabled = MutableStateFlow(false)
     val cloudSyncEnabled: StateFlow<Boolean> = _cloudSyncEnabled.asStateFlow()
 
+    private fun formatTs(ms: Long): String {
+        return Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).format(timeFormatter)
+    }
+
     fun init(context: Context): String? {
         val appCtx = context.applicationContext
         appVersionName = try {
-            appCtx.packageManager.getPackageInfo(appCtx.packageName, 0).versionName ?: "2.0.3"
+            appCtx.packageManager.getPackageInfo(appCtx.packageName, 0).versionName ?: BuildConfig.VERSION_NAME
         } catch (_: Throwable) {
-            "2.0.3"
+            BuildConfig.VERSION_NAME
         }
         val sp = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs = sp
         _cloudSyncEnabled.value = sp.getBoolean(KEY_CLOUD_SYNC, false)
         val loaded = decodeReports(sp.getString(KEY_REPORTS, null))
-        _reports.value = loaded
+        synchronized(reportsLock) {
+            _reports.value = loaded
+        }
 
         var pendingCrashText: String? = null
         val crashFile = File(appCtx.filesDir, "last_crash.txt")
         if (crashFile.exists()) {
-            val raw = try { crashFile.readText() } catch (_: Throwable) { "" }
+            val raw = try { SecureStorage.redactSensitive(crashFile.readText()) } catch (_: Throwable) { "" }
             crashFile.delete()
             if (raw.isNotBlank()) {
                 pendingCrashText = raw
-                val alreadyLogged = loaded.any { it.level == "CRASH" && System.currentTimeMillis() - it.timestampMs < 60_000L && raw.startsWith(it.stackTrace.take(80)) }
+                val alreadyLogged = loaded.any {
+                    it.level == "CRASH" &&
+                        System.currentTimeMillis() - it.timestampMs < 60_000L &&
+                        raw.startsWith(it.stackTrace.take(80))
+                }
                 if (!alreadyLogged) {
                     val firstLine = raw.lineSequence().drop(1).firstOrNull()?.trim().orEmpty().ifBlank { "Необработанный вылет" }
                     addEntryInternal(
@@ -104,22 +118,26 @@ object CrashBugTracker {
         val prev = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
             try {
-                val trace = "Thread: ${thread.name}\n" + Log.getStackTraceString(throwable)
-                File(appCtx.filesDir, "last_crash.txt").writeText(trace)
+                val rawTrace = "Thread: ${thread.name}\n" + Log.getStackTraceString(throwable)
+                val safeTrace = SecureStorage.redactSensitive(rawTrace).take(4000)
+                val safeMsg = SecureStorage.redactSensitive(throwable.message ?: throwable.javaClass.simpleName).take(180)
+                File(appCtx.filesDir, "last_crash.txt").writeText(safeTrace)
                 val entry = BugReportEntry(
                     id = "cr_${System.currentTimeMillis()}",
                     timestampMs = System.currentTimeMillis(),
                     level = "CRASH",
                     tag = throwable.javaClass.simpleName,
-                    message = (throwable.message ?: throwable.javaClass.simpleName).take(180),
-                    stackTrace = trace.take(4000),
+                    message = safeMsg,
+                    stackTrace = safeTrace,
                     breadcrumbs = snapshotBreadcrumbs(),
                     deviceInfo = buildDeviceInfo(),
                     synced = false
                 )
-                val updated = (listOf(entry) + _reports.value).take(MAX_REPORTS)
-                _reports.value = updated
-                prefs?.edit()?.putString(KEY_REPORTS, encodeReports(updated))?.commit()
+                synchronized(reportsLock) {
+                    val updated = (listOf(entry) + _reports.value).take(MAX_REPORTS)
+                    _reports.value = updated
+                    prefs?.edit()?.putString(KEY_REPORTS, encodeReports(updated))?.commit()
+                }
             } catch (_: Throwable) {
             }
             prev?.uncaughtException(thread, throwable)
@@ -127,9 +145,9 @@ object CrashBugTracker {
     }
 
     fun breadcrumb(event: String) {
-        val clean = event.trim().take(120)
+        val clean = SecureStorage.redactSensitive(event).trim().take(120)
         if (clean.isBlank()) return
-        val ts = timeFmt.format(Date())
+        val ts = formatTs(System.currentTimeMillis())
         synchronized(crumbs) {
             crumbs.addLast("[$ts] $clean")
             while (crumbs.size > MAX_BREADCRUMBS) crumbs.removeFirst()
@@ -142,17 +160,24 @@ object CrashBugTracker {
             val m = throwable.message?.trim().orEmpty()
             if (m.isNotBlank()) append(": ").append(m)
             if (extra.isNotBlank()) append(" [").append(extra.take(60)).append("]")
-        }.take(200)
-        recordIssue(tag = tag, message = msg, level = "ERROR", stackTrace = Log.getStackTraceString(throwable).take(3200))
+        }
+        recordIssue(
+            tag = tag,
+            message = msg,
+            level = "ERROR",
+            stackTrace = Log.getStackTraceString(throwable)
+        )
     }
 
     fun recordIssue(tag: String, message: String, level: String = "WARN", stackTrace: String = "") {
         val now = System.currentTimeMillis()
-        val key = "$level|$tag|${message.take(70)}"
+        val safeMsg = SecureStorage.redactSensitive(message).take(200)
+        val safeTrace = SecureStorage.redactSensitive(stackTrace).take(3200)
+        val key = "$level|$tag|${safeMsg.take(70)}"
         if (key == lastIssueKey && now - lastIssueMs < 10_000L) return
         lastIssueKey = key
         lastIssueMs = now
-        addEntryInternal(level = level, tag = tag, message = message.take(200), stackTrace = stackTrace.take(3200), syncNow = level != "WARN")
+        addEntryInternal(level = level, tag = tag, message = safeMsg, stackTrace = safeTrace, syncNow = level != "WARN")
     }
 
     fun sendTestReport() {
@@ -173,23 +198,25 @@ object CrashBugTracker {
     }
 
     fun clearAll() {
-        _reports.value = emptyList()
-        prefs?.edit()?.remove(KEY_REPORTS)?.apply()
+        synchronized(reportsLock) {
+            _reports.value = emptyList()
+            prefs?.edit()?.remove(KEY_REPORTS)?.apply()
+        }
     }
 
     fun formatReportForCopy(e: BugReportEntry): String = buildString {
         appendLine("=== NothingTube Bug Report ===")
-        appendLine("Время: ${timeFmt.format(Date(e.timestampMs))}")
+        appendLine("Время: ${formatTs(e.timestampMs)}")
         appendLine("Уровень: ${e.level} | Модуль: ${e.tag}")
         appendLine("Устройство: ${e.deviceInfo}")
-        appendLine("Ошибка: ${e.message}")
+        appendLine("Ошибка: ${SecureStorage.redactSensitive(e.message)}")
         if (e.breadcrumbs.isNotEmpty()) {
             appendLine("--- Последние действия ---")
-            e.breadcrumbs.takeLast(15).forEach { appendLine(it) }
+            e.breadcrumbs.takeLast(15).forEach { appendLine(SecureStorage.redactSensitive(it)) }
         }
         if (e.stackTrace.isNotBlank()) {
             appendLine("--- Стектрейс ---")
-            appendLine(e.stackTrace)
+            appendLine(SecureStorage.redactSensitive(e.stackTrace))
         }
     }
 
@@ -200,20 +227,25 @@ object CrashBugTracker {
     }
 
     private fun addEntryInternal(level: String, tag: String, message: String, stackTrace: String, syncNow: Boolean) {
+        val safeMsg = SecureStorage.redactSensitive(message).take(200)
+        val safeTrace = SecureStorage.redactSensitive(stackTrace).take(4000)
+        val safeCrumbs = snapshotBreadcrumbs().map { SecureStorage.redactSensitive(it) }
         val entry = BugReportEntry(
             id = "bg_${System.currentTimeMillis()}_${(100..999).random()}",
             timestampMs = System.currentTimeMillis(),
             level = level,
             tag = tag,
-            message = message,
-            stackTrace = stackTrace,
-            breadcrumbs = snapshotBreadcrumbs(),
+            message = safeMsg,
+            stackTrace = safeTrace,
+            breadcrumbs = safeCrumbs,
             deviceInfo = buildDeviceInfo(),
             synced = false
         )
-        val updated = (listOf(entry) + _reports.value).take(MAX_REPORTS)
-        _reports.value = updated
-        prefs?.edit()?.putString(KEY_REPORTS, encodeReports(updated))?.apply()
+        synchronized(reportsLock) {
+            val updated = (listOf(entry) + _reports.value).take(MAX_REPORTS)
+            _reports.value = updated
+            prefs?.edit()?.putString(KEY_REPORTS, encodeReports(updated))?.apply()
+        }
         if (syncNow && _cloudSyncEnabled.value) {
             pushSingleToCloud(entry)
         }
@@ -228,15 +260,18 @@ object CrashBugTracker {
     private fun pushSingleToCloud(entry: BugReportEntry) {
         scope.launch {
             try {
+                val safeMsg = SecureStorage.redactSensitive(entry.message).take(200)
+                val safeStack = SecureStorage.redactSensitive(entry.stackTrace).take(2500)
+                val safeCrumbs = entry.breadcrumbs.takeLast(15).map { SecureStorage.redactSensitive(it) }
                 val body = JSONObject().apply {
                     put("id", entry.id)
                     put("ts", entry.timestampMs)
                     put("level", entry.level)
                     put("tag", entry.tag)
-                    put("message", entry.message)
+                    put("message", safeMsg)
                     put("device", entry.deviceInfo)
-                    put("stack", entry.stackTrace.take(2500))
-                    put("crumbs", JSONArray(entry.breadcrumbs.takeLast(15)))
+                    put("stack", safeStack)
+                    put("crumbs", JSONArray(safeCrumbs))
                 }
                 val req = Request.Builder()
                     .url("$DB_BASE_URL/rooms/NT_BUGS/${entry.id}.json")
@@ -246,9 +281,13 @@ object CrashBugTracker {
                     .build()
                 NetworkClient.probeHttpClient.newCall(req).execute().use { resp ->
                     if (resp.isSuccessful) {
-                        val updated = _reports.value.map { if (it.id == entry.id) it.copy(synced = true) else it }
-                        _reports.value = updated
-                        prefs?.edit()?.putString(KEY_REPORTS, encodeReports(updated))?.apply()
+                        synchronized(reportsLock) {
+                            _reports.update { cur ->
+                                val next = cur.map { if (it.id == entry.id) it.copy(synced = true) else it }
+                                prefs?.edit()?.putString(KEY_REPORTS, encodeReports(next))?.apply()
+                                next
+                            }
+                        }
                     }
                 }
             } catch (_: Throwable) {
@@ -294,7 +333,7 @@ object CrashBugTracker {
                 val cList = ArrayList<String>()
                 if (cArr != null) {
                     for (j in 0 until cArr.length()) {
-                        cArr.optString(j).takeIf { it.isNotBlank() }?.let { cList.add(it) }
+                        cArr.optString(j).takeIf { it.isNotBlank() }?.let { cList.add(SecureStorage.redactSensitive(it)) }
                     }
                 }
                 out.add(
@@ -303,8 +342,8 @@ object CrashBugTracker {
                         timestampMs = o.optLong("ts", 0L),
                         level = o.optString("level", "ERROR"),
                         tag = o.optString("tag", "App"),
-                        message = o.optString("msg", ""),
-                        stackTrace = o.optString("stack", ""),
+                        message = SecureStorage.redactSensitive(o.optString("msg", "")),
+                        stackTrace = SecureStorage.redactSensitive(o.optString("stack", "")),
                         breadcrumbs = cList,
                         deviceInfo = o.optString("dev", ""),
                         synced = o.optBoolean("synced", false)

@@ -13,6 +13,7 @@ import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.nothingtube.app.MainActivity
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -43,49 +44,65 @@ class DownloadForegroundService : Service() {
         )
         startForegroundCompat(initial)
 
-        if (observerJob == null) {
+        if (observerJob?.isActive != true) {
             observerJob = serviceScope.launch {
                 val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                VideoDownloadManager.tasks.collect { tasks ->
-                    val active = tasks.filter { !it.isError && it.progress < 100 }
-                    val finished = tasks.filter { it.progress >= 100 || it.isError }
+                try {
+                    VideoDownloadManager.tasks.collect { tasks ->
+                        val active = tasks.filter { !it.isError && it.progress < 100 }
+                        val finished = tasks.filter { it.progress >= 100 || it.isError }
 
-                    for (doneTask in finished) {
-                        if (notifiedFinishedIds.add(doneTask.id)) {
-                            postResultNotification(nm, doneTask)
+                        if (notifiedFinishedIds.size > 120) notifiedFinishedIds.clear()
+                        for (doneTask in finished) {
+                            if (notifiedFinishedIds.add(doneTask.id)) {
+                                postResultNotification(nm, doneTask)
+                            }
                         }
-                    }
 
-                    if (active.isEmpty()) {
-                        stopForegroundCompat()
-                        stopSelf()
-                        return@collect
-                    }
-
-                    val primary = active.first()
-                    val title = if (active.size > 1) {
-                        "${primary.title} (+${active.size - 1})"
-                    } else {
-                        "${primary.title} [${primary.quality}]"
-                    }
-                    val text = buildString {
-                        append(primary.status)
-                        if (primary.etaText.isNotBlank()) {
-                            append(" • ")
-                            append(primary.etaText)
+                        if (active.isEmpty()) {
+                            throw CancellationException("No active downloads")
                         }
+
+                        val primary = active.first()
+                        val title = if (active.size > 1) {
+                            "${primary.title} (+${active.size - 1})"
+                        } else {
+                            "${primary.title} [${primary.quality}]"
+                        }
+                        val text = buildString {
+                            append(primary.status)
+                            if (primary.etaText.isNotBlank()) {
+                                append(" • ")
+                                append(primary.etaText)
+                            }
+                        }
+                        val notif = buildProgressNotification(
+                            title = title,
+                            text = text,
+                            progress = primary.progress.coerceIn(0, 100),
+                            indeterminate = primary.progress <= 1
+                        )
+                        nm.notify(PROGRESS_NOTIF_ID, notif)
                     }
-                    val notif = buildProgressNotification(
-                        title = title,
-                        text = text,
-                        progress = primary.progress.coerceIn(0, 100),
-                        indeterminate = primary.progress <= 1
-                    )
-                    nm.notify(PROGRESS_NOTIF_ID, notif)
+                } catch (_: CancellationException) {
+                } catch (t: Throwable) {
+                    NetworkClient.log("Сервис загрузки сбой: ${t.javaClass.simpleName}")
+                } finally {
+                    observerJob = null
+                    stopForegroundCompat()
+                    stopSelf()
                 }
             }
         }
         return START_NOT_STICKY
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        NetworkClient.log("Сервис загрузки: системный лимит dataSync — остановка")
+        observerJob?.cancel()
+        observerJob = null
+        stopForegroundCompat()
+        stopSelf(startId)
     }
 
     override fun onDestroy() {
@@ -108,11 +125,14 @@ class DownloadForegroundService : Service() {
     }
 
     private fun stopForegroundCompat() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-        } else {
-            @Suppress("DEPRECATION")
-            stopForeground(true)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            } else {
+                @Suppress("DEPRECATION")
+                stopForeground(true)
+            }
+        } catch (_: Throwable) {
         }
     }
 

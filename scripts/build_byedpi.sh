@@ -3,8 +3,10 @@ set -euo pipefail
 
 OUT_DIR="${1:-app/build/generated/byedpiJniLibs}"
 BYEDPI_COMMIT="7efde1b1296eaaa187b70e951894dde17527489c"
+BYEDPI_REPO="https://github.com/hufrea/byedpi.git"
 API_LEVEL=26
-ABIS="arm64-v8a armeabi-v7a"
+ABIS="arm64-v8a armeabi-v7a x86_64"
+STRICT_CI="${CI:-${GITHUB_ACTIONS:-${REQUIRE_BYEDPI:-}}}"
 
 mkdir -p "$OUT_DIR"
 
@@ -41,6 +43,10 @@ find_ndk() {
 
 NDK="$(find_ndk || true)"
 if [[ -z "$NDK" ]]; then
+  if [[ -n "$STRICT_CI" ]]; then
+    echo "[byedpi] ERROR: Android NDK not found in CI/release build" >&2
+    exit 1
+  fi
   echo "[byedpi] Android NDK not found (local build without NDK) - skipping native libbyedpi.so"
   exit 0
 fi
@@ -53,6 +59,10 @@ for host in linux-x86_64 darwin-x86_64 darwin-arm64; do
   fi
 done
 if [[ -z "$TOOLCHAIN" ]]; then
+  if [[ -n "$STRICT_CI" ]]; then
+    echo "[byedpi] ERROR: LLVM toolchain not found under $NDK" >&2
+    exit 1
+  fi
   echo "[byedpi] LLVM toolchain not found under $NDK - skipping"
   exit 0
 fi
@@ -60,14 +70,34 @@ fi
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
-echo "[byedpi] Downloading hufrea/byedpi ($BYEDPI_COMMIT)..."
-curl -sSfL --retry 3 -o "$WORK/byedpi.tar.gz" "https://github.com/hufrea/byedpi/archive/$BYEDPI_COMMIT.tar.gz"
+SRC_DIR="$WORK/src"
+mkdir -p "$SRC_DIR"
+
+if command -v git >/dev/null 2>&1; then
+  echo "[byedpi] Fetching verified git commit $BYEDPI_COMMIT..."
+  git -C "$SRC_DIR" init -q
+  git -C "$SRC_DIR" fetch -q --depth 1 "$BYEDPI_REPO" "$BYEDPI_COMMIT"
+  git -C "$SRC_DIR" checkout -q --detach FETCH_HEAD
+  ACTUAL_COMMIT="$(git -C "$SRC_DIR" rev-parse HEAD)"
+  if [[ "$ACTUAL_COMMIT" != "$BYEDPI_COMMIT" ]]; then
+    echo "[byedpi] ERROR: Commit mismatch ($ACTUAL_COMMIT != $BYEDPI_COMMIT)" >&2
+    exit 1
+  fi
+else
+  echo "[byedpi] Downloading archive $BYEDPI_COMMIT..."
+  curl -sSfL --retry 3 -o "$WORK/byedpi.tar.gz" "https://github.com/hufrea/byedpi/archive/$BYEDPI_COMMIT.tar.gz"
+  if [[ -n "${BYEDPI_TAR_SHA256:-}" ]]; then
+    echo "${BYEDPI_TAR_SHA256}  $WORK/byedpi.tar.gz" | sha256sum -c -
+  fi
+  tar xzf "$WORK/byedpi.tar.gz" -C "$SRC_DIR" --strip-components=1
+fi
 
 JOBS="$(nproc 2>/dev/null || echo 4)"
 for abi in $ABIS; do
   case "$abi" in
     arm64-v8a) CC_BIN="aarch64-linux-android${API_LEVEL}-clang" ;;
     armeabi-v7a) CC_BIN="armv7a-linux-androideabi${API_LEVEL}-clang" ;;
+    x86_64) CC_BIN="x86_64-linux-android${API_LEVEL}-clang" ;;
     *) continue ;;
   esac
   if [[ ! -x "$TOOLCHAIN/$CC_BIN" ]]; then
@@ -76,12 +106,8 @@ for abi in $ABIS; do
   fi
   echo "[byedpi] Compiling $abi with $CC_BIN..."
   BUILD_DIR="$WORK/build-$abi"
-  mkdir -p "$BUILD_DIR"
-  tar xzf "$WORK/byedpi.tar.gz" -C "$BUILD_DIR" --strip-components=1
-  make -C "$BUILD_DIR" -j"$JOBS" \
-    CC="$TOOLCHAIN/$CC_BIN" \
-    CFLAGS="-I. -std=c99 -O2 -fPIE -Wno-unused" \
-    LDFLAGS="-pie -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384"
+  cp -a "$SRC_DIR" "$BUILD_DIR"
+  make -C "$BUILD_DIR" -j"$JOBS" CC="$TOOLCHAIN/$CC_BIN" CFLAGS="-I. -std=c99 -O2 -fPIE -Wno-unused" LDFLAGS="-pie -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384"
   mkdir -p "$OUT_DIR/$abi"
   if [[ -x "$TOOLCHAIN/llvm-strip" ]]; then
     "$TOOLCHAIN/llvm-strip" -o "$OUT_DIR/$abi/libbyedpi.so" "$BUILD_DIR/ciadpi"

@@ -12,8 +12,9 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.net.Inet4Address
 import java.net.InetAddress
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
@@ -23,7 +24,7 @@ object NetworkClient {
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
     private val logBuffer = ArrayDeque<String>()
-    private val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.US)
+    private val timeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.US)
     private val totalRequests = AtomicLong(0L)
     private val failedRequests = AtomicLong(0L)
     private val totalLatencyMs = AtomicLong(0L)
@@ -31,6 +32,10 @@ object NetworkClient {
 
     private val dnsResultCache = java.util.concurrent.ConcurrentHashMap<String, Pair<List<InetAddress>, Long>>()
     private const val DNS_CACHE_TTL_MS = 180_000L
+
+    private fun matchesDomain(host: String, domain: String): Boolean {
+        return host == domain || host.endsWith(".$domain")
+    }
 
     private val ipv4FirstDns = object : Dns {
         override fun lookup(hostname: String): List<InetAddress> {
@@ -72,8 +77,11 @@ object NetworkClient {
                 val original = chain.request()
                 val isInternalProbe = original.header(DpiAutoReconnect.INTERNAL_PROBE_HEADER) != null
                 val host = original.url.host.lowercase(Locale.US)
-                val isYtHost = host.endsWith("youtube.com") || host.endsWith("youtubei.googleapis.com")
-                val isBypassHost = isYtHost || host.endsWith("ytimg.com") || host.endsWith("ggpht.com") || host.endsWith("googlevideo.com")
+                val isYtHost = matchesDomain(host, "youtube.com") || matchesDomain(host, "youtubei.googleapis.com")
+                val isBypassHost = isYtHost ||
+                    matchesDomain(host, "ytimg.com") ||
+                    matchesDomain(host, "ggpht.com") ||
+                    matchesDomain(host, "googlevideo.com")
                 val rb = original.newBuilder()
                 if (isInternalProbe) rb.removeHeader(DpiAutoReconnect.INTERNAL_PROBE_HEADER)
                 if (original.header("User-Agent") == null) {
@@ -81,11 +89,13 @@ object NetworkClient {
                 }
                 if (isYtHost) {
                     rb.header("Accept-Language", "ru-RU,ru;q=0.9")
+                    val reg = AppSettings.contentRegion.value.trim().uppercase(Locale.US)
+                        .takeIf { it.length == 2 && it.all { ch -> ch in 'A'..'Z' } } ?: "RU"
                     val curCookie = original.header("Cookie")
                     if (curCookie.isNullOrBlank()) {
-                        rb.header("Cookie", "PREF=hl=ru&gl=RU&f6=400")
+                        rb.header("Cookie", "PREF=hl=ru&gl=$reg&f6=400")
                     } else if (!curCookie.contains("PREF=", ignoreCase = true)) {
-                        rb.header("Cookie", "$curCookie; PREF=hl=ru&gl=RU&f6=400")
+                        rb.header("Cookie", "$curCookie; PREF=hl=ru&gl=$reg&f6=400")
                     }
                 }
                 val req = rb.build()
@@ -108,12 +118,12 @@ object NetworkClient {
                     if (isCanceled) throw t
                     val canRetryNet = !isInternalProbe &&
                         isBypassHost &&
+                        !chain.call().isCanceled() &&
                         !NothingDpiProxy.isVpnActive.value &&
                         AppSettings.dpiBypassMode.value != "off" &&
                         (req.body == null || !req.body!!.isOneShot()) &&
                         (t is javax.net.ssl.SSLException || t is java.net.SocketException || t is java.io.EOFException || (t is java.net.SocketTimeoutException && req.method.equals("GET", ignoreCase = true)))
                     if (canRetryNet) {
-                        try { Thread.sleep(120L) } catch (_: InterruptedException) {}
                         try {
                             val retryResp = chain.proceed(req)
                             val ms = (System.nanoTime() - started) / 1_000_000L
@@ -159,9 +169,10 @@ object NetworkClient {
     }
 
     fun log(message: String) {
+        val safe = SecureStorage.redactSensitive(message)
+        val ts = Instant.now().atZone(ZoneId.systemDefault()).format(timeFormatter)
         synchronized(logBuffer) {
-            val ts = timeFmt.format(Date())
-            logBuffer.addFirst("[$ts] $message")
+            logBuffer.addFirst("[$ts] $safe")
             while (logBuffer.size > 150) {
                 logBuffer.removeLast()
             }
@@ -266,7 +277,7 @@ object NetworkClient {
             try {
                 okHttpClient.dispatcher.executorService.execute {
                     try {
-                        val req = okhttp3.Request.Builder()
+                        val req = Request.Builder()
                             .url(target)
                             .header("User-Agent", USER_AGENT)
                             .get()

@@ -1,5 +1,7 @@
 package com.nothingtube.app.ui.components
 
+import android.content.Context
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -33,6 +35,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,45 +54,100 @@ import androidx.compose.ui.window.DialogProperties
 import com.nothingtube.app.data.AppSettings
 import com.nothingtube.app.data.NothingHaptics
 import com.nothingtube.app.ui.theme.NothingColors
-import java.text.SimpleDateFormat
-import java.util.Date
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
 import java.util.Locale
+
+private const val MAX_BACKUP_BYTES = 2 * 1024 * 1024
+private val BackupFileStampFormatter = DateTimeFormatter.ofPattern("yyyyMMdd_HHmm", Locale.US)
+
+private fun readLimitedUtf8(context: Context, uri: Uri, maxBytes: Int): String {
+    val ins = context.contentResolver.openInputStream(uri)
+        ?: throw IllegalStateException("Не удалось прочитать файл")
+    ins.use { stream ->
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(16_384)
+        var total = 0
+        while (true) {
+            val n = stream.read(buf)
+            if (n <= 0) break
+            total += n
+            if (total > maxBytes) {
+                throw IllegalArgumentException("Файл превышает лимит 2 МБ")
+            }
+            out.write(buf, 0, n)
+        }
+        return String(out.toByteArray(), Charsets.UTF_8)
+    }
+}
 
 @Composable
 fun SettingsBackupDialog(onDismiss: () -> Unit) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
     var statusText by remember { mutableStateOf<String?>(null) }
     var isError by remember { mutableStateOf(false) }
+    var isBusy by remember { mutableStateOf(false) }
     var includeLibrary by remember { mutableStateOf(true) }
 
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        try {
-            val json = AppSettings.exportToJson(includeLibrary = includeLibrary)
-            context.contentResolver.openOutputStream(uri)?.use { out ->
-                out.write(json.toByteArray(Charsets.UTF_8))
-                out.flush()
-            } ?: throw IllegalStateException("Не удалось открыть файл для записи")
-            isError = false
-            statusText = "Конфиг успешно сохранён в JSON-файл"
-            NothingHaptics.confirm()
-        } catch (t: Throwable) {
-            isError = true
-            statusText = "Ошибка экспорта: ${t.message ?: t.javaClass.simpleName}"
+        if (uri == null || isBusy) return@rememberLauncherForActivityResult
+        val appCtx = context.applicationContext
+        val incLib = includeLibrary
+        isBusy = true
+        isError = false
+        statusText = "Сохранение файла..."
+        scope.launch {
+            val err = withContext(Dispatchers.IO) {
+                try {
+                    val json = AppSettings.exportToJson(includeLibrary = incLib)
+                    appCtx.contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(json.toByteArray(Charsets.UTF_8))
+                        out.flush()
+                    } ?: throw IllegalStateException("Не удалось открыть файл для записи")
+                    null
+                } catch (t: Throwable) {
+                    t
+                }
+            }
+            isBusy = false
+            if (err == null) {
+                isError = false
+                statusText = "Конфиг успешно сохранён в JSON-файл"
+                NothingHaptics.confirm()
+            } else {
+                isError = true
+                statusText = "Ошибка экспорта: ${err.message ?: err.javaClass.simpleName}"
+            }
         }
     }
 
     val importLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        try {
-            val raw = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
-                ?: throw IllegalStateException("Не удалось прочитать файл")
-            val res = AppSettings.importFromJson(raw, includeLibrary = includeLibrary)
+        if (uri == null || isBusy) return@rememberLauncherForActivityResult
+        val appCtx = context.applicationContext
+        val incLib = includeLibrary
+        isBusy = true
+        isError = false
+        statusText = "Чтение и проверка файла..."
+        scope.launch {
+            val res = withContext(Dispatchers.IO) {
+                try {
+                    val raw = readLimitedUtf8(appCtx, uri, MAX_BACKUP_BYTES)
+                    AppSettings.importFromJson(raw, includeLibrary = incLib)
+                } catch (t: Throwable) {
+                    Result.failure(t)
+                }
+            }
+            isBusy = false
             res.onSuccess { count ->
                 isError = false
                 statusText = "Восстановлено записей: $count"
@@ -98,14 +156,11 @@ fun SettingsBackupDialog(onDismiss: () -> Unit) {
                 isError = true
                 statusText = "Ошибка импорта: ${err.message ?: "неверный файл"}"
             }
-        } catch (t: Throwable) {
-            isError = true
-            statusText = "Ошибка чтения: ${t.message ?: t.javaClass.simpleName}"
         }
     }
 
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isBusy) onDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
@@ -145,7 +200,7 @@ fun SettingsBackupDialog(onDismiss: () -> Unit) {
                             .size(32.dp)
                             .clip(CircleShape)
                             .background(NothingColors.SurfaceElevated)
-                            .clickable(onClick = onDismiss)
+                            .clickable(enabled = !isBusy, onClick = onDismiss)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
@@ -183,6 +238,7 @@ fun SettingsBackupDialog(onDismiss: () -> Unit) {
                     }
                     Switch(
                         checked = includeLibrary,
+                        enabled = !isBusy,
                         onCheckedChange = {
                             NothingHaptics.tick()
                             includeLibrary = it
@@ -206,17 +262,19 @@ fun SettingsBackupDialog(onDismiss: () -> Unit) {
                         subtitle = "Экспорт полного конфига в память телефона",
                         accent = true,
                         onClick = {
+                            if (isBusy) return@BackupActionCard
                             NothingHaptics.tap()
-                            val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
+                            val stamp = LocalDateTime.now().format(BackupFileStampFormatter)
                             exportLauncher.launch("nothingtube_backup_$stamp.json")
                         }
                     )
                     BackupActionCard(
                         icon = Icons.Rounded.Download,
                         title = "Восстановить из JSON-файла",
-                        subtitle = "Применит все сохранённые настройки мгновенно",
+                        subtitle = "Применит сохранённые настройки (до 2 МБ)",
                         accent = false,
                         onClick = {
+                            if (isBusy) return@BackupActionCard
                             NothingHaptics.tap()
                             importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
                         }
@@ -229,10 +287,17 @@ fun SettingsBackupDialog(onDismiss: () -> Unit) {
                             icon = Icons.Rounded.ContentCopy,
                             label = "КОПИРОВАТЬ JSON",
                             onClick = {
-                                clipboard.setText(AnnotatedString(AppSettings.exportToJson(includeLibrary = includeLibrary)))
-                                isError = false
-                                statusText = "JSON скопирован в буфер обмена"
-                                NothingHaptics.confirm()
+                                if (isBusy) return@BackupMiniAction
+                                val incLib = includeLibrary
+                                isBusy = true
+                                scope.launch {
+                                    val json = withContext(Dispatchers.IO) { AppSettings.exportToJson(includeLibrary = incLib) }
+                                    clipboard.setText(AnnotatedString(json))
+                                    isBusy = false
+                                    isError = false
+                                    statusText = "JSON скопирован в буфер обмена"
+                                    NothingHaptics.confirm()
+                                }
                             },
                             modifier = Modifier.weight(1f)
                         )
@@ -240,21 +305,35 @@ fun SettingsBackupDialog(onDismiss: () -> Unit) {
                             icon = Icons.Rounded.ContentPaste,
                             label = "ВСТАВИТЬ JSON",
                             onClick = {
+                                if (isBusy) return@BackupMiniAction
                                 val raw = clipboard.getText()?.text.orEmpty()
-                                if (raw.isBlank()) {
-                                    isError = true
-                                    statusText = "Буфер обмена пуст"
-                                } else {
-                                    AppSettings.importFromJson(raw, includeLibrary = includeLibrary)
-                                        .onSuccess { count ->
-                                            isError = false
-                                            statusText = "Восстановлено из буфера: $count"
-                                            NothingHaptics.confirm()
+                                when {
+                                    raw.isBlank() -> {
+                                        isError = true
+                                        statusText = "Буфер обмена пуст"
+                                    }
+                                    raw.length > MAX_BACKUP_BYTES -> {
+                                        isError = true
+                                        statusText = "Буфер превышает лимит 2 МБ"
+                                    }
+                                    else -> {
+                                        val incLib = includeLibrary
+                                        isBusy = true
+                                        scope.launch {
+                                            val res = withContext(Dispatchers.IO) {
+                                                AppSettings.importFromJson(raw, includeLibrary = incLib)
+                                            }
+                                            isBusy = false
+                                            res.onSuccess { count ->
+                                                isError = false
+                                                statusText = "Восстановлено из буфера: $count"
+                                                NothingHaptics.confirm()
+                                            }.onFailure { err ->
+                                                isError = true
+                                                statusText = "Ошибка: ${err.message ?: "неверный JSON"}"
+                                            }
                                         }
-                                        .onFailure { err ->
-                                            isError = true
-                                            statusText = "Ошибка: ${err.message ?: "неверный JSON"}"
-                                        }
+                                    }
                                 }
                             },
                             modifier = Modifier.weight(1f)
@@ -292,7 +371,7 @@ fun SettingsBackupDialog(onDismiss: () -> Unit) {
                         .fillMaxWidth()
                         .clip(CircleShape)
                         .background(NothingColors.Red)
-                        .clickable(onClick = onDismiss)
+                        .clickable(enabled = !isBusy, onClick = onDismiss)
                         .padding(vertical = 10.dp)
                 ) {
                     Text(
