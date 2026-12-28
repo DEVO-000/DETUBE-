@@ -142,18 +142,25 @@ fun CustomMainNavBar(
                     modifier = Modifier
                         .fillMaxWidth()
                         .then(if (!isTopBar) Modifier.navigationBarsPadding() else Modifier)
-                        .height(50.dp)
+                        .height(56.dp)
                         .padding(horizontal = 4.dp)
                 ) {
                     items.forEach { (id, rawLabel, icon) ->
                         val selected = id == activeTab
+                        val ytLabel = when (id) {
+                            "feed" -> "Главная"
+                            "profile" -> "Вы"
+                            "downloads" -> "Файлы"
+                            else -> rawLabel
+                        }
                         val fg by animateColorAsState(
                             targetValue = if (selected) activeFg else inactiveFg,
                             animationSpec = tween(150),
                             label = "ytNavFg"
                         )
-                        Box(
-                            contentAlignment = Alignment.Center,
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
@@ -164,7 +171,7 @@ fun CustomMainNavBar(
                         ) {
                             when (id) {
                                 "feed" -> {
-                                    Canvas(modifier = Modifier.size(23.dp)) {
+                                    Canvas(modifier = Modifier.size(22.dp)) {
                                         val w = size.width
                                         val h = size.height
                                         val house = androidx.compose.ui.graphics.Path().apply {
@@ -186,7 +193,7 @@ fun CustomMainNavBar(
                                                 house,
                                                 color = fg,
                                                 style = androidx.compose.ui.graphics.drawscope.Stroke(
-                                                    width = 1.9.dp.toPx(),
+                                                    width = 1.8.dp.toPx(),
                                                     cap = androidx.compose.ui.graphics.StrokeCap.Round,
                                                     join = androidx.compose.ui.graphics.StrokeJoin.Round
                                                 )
@@ -195,7 +202,7 @@ fun CustomMainNavBar(
                                     }
                                 }
                                 "shorts" -> {
-                                    Canvas(modifier = Modifier.size(23.dp)) {
+                                    Canvas(modifier = Modifier.size(22.dp)) {
                                         val w = size.width
                                         val h = size.height
                                         val bolt = androidx.compose.ui.graphics.Path().apply {
@@ -225,7 +232,7 @@ fun CustomMainNavBar(
                                                 bolt,
                                                 color = fg,
                                                 style = androidx.compose.ui.graphics.drawscope.Stroke(
-                                                    width = 1.8.dp.toPx(),
+                                                    width = 1.7.dp.toPx(),
                                                     cap = androidx.compose.ui.graphics.StrokeCap.Round,
                                                     join = androidx.compose.ui.graphics.StrokeJoin.Round
                                                 )
@@ -238,16 +245,16 @@ fun CustomMainNavBar(
                                     Box(
                                         contentAlignment = Alignment.Center,
                                         modifier = Modifier
-                                            .size(26.dp)
+                                            .size(24.dp)
                                             .clip(CircleShape)
-                                            .then(if (selected) Modifier.border(1.6.dp, activeFg, CircleShape).padding(2.dp) else Modifier)
+                                            .then(if (selected) Modifier.border(1.5.dp, activeFg, CircleShape).padding(1.8.dp) else Modifier)
                                             .clip(CircleShape)
                                             .background(Color(0xFF1A5A4A))
                                     ) {
                                         if (!avatarUrl.isNullOrBlank()) {
                                             coil.compose.AsyncImage(
                                                 model = avatarUrl,
-                                                contentDescription = "Профиль",
+                                                contentDescription = "Вы",
                                                 contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                                                 modifier = Modifier.matchParentSize()
                                             )
@@ -256,14 +263,14 @@ fun CustomMainNavBar(
                                                 text = avatarLetter,
                                                 color = Color.White,
                                                 fontWeight = FontWeight.SemiBold,
-                                                fontSize = 11.5.sp
+                                                fontSize = 10.5.sp
                                             )
                                         }
                                     }
                                 }
                                 else -> {
                                     Box {
-                                        Icon(icon, contentDescription = rawLabel, tint = fg, modifier = Modifier.size(23.dp))
+                                        Icon(icon, contentDescription = ytLabel, tint = fg, modifier = Modifier.size(22.dp))
                                         if (id == "chats" && chatsBadgeCount > 0) {
                                             Box(
                                                 modifier = Modifier
@@ -276,6 +283,15 @@ fun CustomMainNavBar(
                                     }
                                 }
                             }
+                            Spacer(modifier = Modifier.height(2.5.dp))
+                            Text(
+                                text = ytLabel,
+                                color = fg,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                fontSize = 10.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }

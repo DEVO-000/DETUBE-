@@ -1,16 +1,21 @@
 package com.nothingtube.app.ui.components
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,11 +25,20 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -36,6 +50,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -109,6 +124,115 @@ fun DotMatrixPlayEmblem(modifier: Modifier = Modifier) {
 }
 
 @Composable
+fun IosSwitch(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    checkedTrackColor: Color = Color(0xFF34C759)
+) {
+    val isLight = NothingColors.isLightTheme
+    val offTrack = if (isLight) Color(0xFFE5E5EA) else Color(0xFF39393D)
+    val trackColor by animateColorAsState(
+        targetValue = if (checked) checkedTrackColor else offTrack,
+        animationSpec = tween(210, easing = CalmEaseOut),
+        label = "iosSwTrack"
+    )
+    val thumbOffset by animateDpAsState(
+        targetValue = if (checked) 22.dp else 2.dp,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 540f),
+        label = "iosSwThumb"
+    )
+    val borderCol = if (checked) Color(0x28FFFFFF) else if (isLight) Color(0x14000000) else Color(0x20FFFFFF)
+    Box(
+        modifier = modifier
+            .size(width = 50.dp, height = 30.dp)
+            .graphicsLayer { alpha = if (enabled) 1f else 0.45f }
+            .clip(CircleShape)
+            .background(trackColor)
+            .border(0.6.dp, borderCol, CircleShape)
+            .clickable(
+                enabled = enabled,
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) { onCheckedChange(!checked) }
+    ) {
+        Box(
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .offset(x = thumbOffset)
+                .size(26.dp)
+                .shadow(elevation = 3.dp, shape = CircleShape, clip = false)
+                .clip(CircleShape)
+                .background(Color.White)
+        )
+    }
+}
+
+@Composable
+fun PremiumCommentBadge(
+    badgeSpec: String,
+    modifier: Modifier = Modifier
+) {
+    val aclSnapshot by com.nothingtube.app.data.DevModeManager.userAcl.collectAsState()
+    val visual = remember(badgeSpec, aclSnapshot) {
+        com.nothingtube.app.data.DevModeManager.resolveBadgeVisual(badgeSpec)
+    }
+    val startCol = remember(visual.startHex) {
+        try { Color(android.graphics.Color.parseColor(visual.startHex)) } catch (_: Throwable) { Color(0xFFFF1744) }
+    }
+    val endCol = remember(visual.endHex) {
+        try { Color(android.graphics.Color.parseColor(visual.endHex)) } catch (_: Throwable) { startCol }
+    }
+    val luma1 = 0.2126f * startCol.red + 0.7152f * startCol.green + 0.0722f * startCol.blue
+    val luma2 = 0.2126f * endCol.red + 0.7152f * endCol.green + 0.0722f * endCol.blue
+    val fgCol = if (((luma1 + luma2) * 0.5f) > 0.64f) Color(0xFF0E1015) else Color.White
+    val badgeIcon = when (visual.iconKey) {
+        "crown" -> Icons.Rounded.WorkspacePremium
+        "bolt" -> Icons.Rounded.Bolt
+        "check" -> Icons.Rounded.CheckCircle
+        "star" -> Icons.Rounded.Star
+        "fire" -> Icons.Rounded.LocalFireDepartment
+        "shield" -> Icons.Rounded.Shield
+        "spark" -> Icons.Rounded.AutoAwesome
+        else -> null
+    }
+    val badgeShape = RoundedCornerShape(7.dp)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        modifier = modifier
+            .shadow(elevation = 2.dp, shape = badgeShape, clip = false)
+            .clip(badgeShape)
+            .background(Brush.horizontalGradient(listOf(startCol, endCol)))
+            .border(
+                0.75.dp,
+                Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.48f), Color.White.copy(alpha = 0.10f))),
+                badgeShape
+            )
+            .padding(horizontal = 6.dp, vertical = 2.dp)
+    ) {
+        if (badgeIcon != null) {
+            Icon(
+                imageVector = badgeIcon,
+                contentDescription = null,
+                tint = fgCol,
+                modifier = Modifier.size(10.5.dp)
+            )
+        }
+        Text(
+            text = visual.label,
+            color = fgCol,
+            fontWeight = FontWeight.ExtraBold,
+            fontSize = 9.sp,
+            letterSpacing = 0.4.sp,
+            maxLines = 1,
+            softWrap = false
+        )
+    }
+}
+
+@Composable
 fun NothingPillTag(
     text: String,
     accent: Boolean = false,
@@ -118,40 +242,55 @@ fun NothingPillTag(
     val targetBg = if (accent) {
         NothingColors.Red
     } else {
-        if (isLight) Color(0xFFEDEEF2) else Color(0xE6171A23)
+        if (isLight) Color(0xF2FFFFFF) else Color(0xCC1B1E28)
     }
-    val bg by androidx.compose.animation.animateColorAsState(
+    val bg by animateColorAsState(
         targetValue = targetBg,
         animationSpec = tween(180, easing = CalmEaseOut),
         label = "pillBg"
     )
     val onAccentFg = if (NothingColors.Red.luminance() > 0.62f) Color(0xFF111318) else Color(0xFFF6F7F9)
-    val fg by androidx.compose.animation.animateColorAsState(
+    val fg by animateColorAsState(
         targetValue = if (accent) onAccentFg else NothingColors.TextPrimary,
         animationSpec = tween(160, easing = CalmEaseOut),
         label = "pillFg"
     )
-    val borderStroke = when {
-        accent -> null
-        isLight -> BorderStroke(0.7.dp, NothingColors.BorderSubtle)
-        else -> BorderStroke(0.7.dp, Color(0x1AFFFFFF))
+    val glassRim = remember(accent, isLight) {
+        when {
+            accent -> Brush.verticalGradient(listOf(Color(0x45FFFFFF), Color(0x0DFFFFFF)))
+            isLight -> Brush.verticalGradient(listOf(Color(0xFFD5DAE6), Color(0xFFE9ECF2)))
+            else -> Brush.verticalGradient(listOf(Color(0x2EFFFFFF), Color(0x0BFFFFFF)))
+        }
     }
-    Surface(
-        shape = CircleShape,
-        color = bg,
-        border = borderStroke,
-        modifier = if (onClick != null) Modifier.tvFocusOutline(shape = CircleShape, scaleOnFocus = 1.05f, borderWidth = 2.dp, accentColor = if (accent) Color.White else NothingColors.Red).clip(CircleShape).bounceClickable(scaleDown = 0.96f, haptic = false, onClick = onClick) else Modifier
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .then(
+                if (onClick != null) {
+                    Modifier
+                        .tvFocusOutline(shape = CircleShape, scaleOnFocus = 1.05f, borderWidth = 2.dp, accentColor = if (accent) Color.White else NothingColors.Red)
+                        .clip(CircleShape)
+                        .background(bg)
+                        .border(0.75.dp, glassRim, CircleShape)
+                        .bounceClickable(scaleDown = 0.95f, haptic = false, onClick = onClick)
+                } else {
+                    Modifier
+                        .clip(CircleShape)
+                        .background(bg)
+                        .border(0.75.dp, glassRim, CircleShape)
+                }
+            )
+            .padding(horizontal = 15.dp, vertical = 8.dp)
     ) {
         Text(
             text = text,
             color = fg,
-            fontWeight = if (accent) FontWeight.SemiBold else FontWeight.Medium,
+            fontWeight = FontWeight.SemiBold,
             fontSize = 13.sp,
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
-            style = TextStyle(fontFeatureSettings = "tnum"),
-            modifier = Modifier.padding(horizontal = 15.dp, vertical = 7.5.dp)
+            style = TextStyle(fontFeatureSettings = "tnum")
         )
     }
 }

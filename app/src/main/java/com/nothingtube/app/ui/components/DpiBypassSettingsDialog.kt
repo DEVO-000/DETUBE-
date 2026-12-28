@@ -2635,6 +2635,212 @@ fun DevConsoleDialog(
 }
 
 @Composable
+private fun DevBadgeColorStudio(
+    badgeLabel: String,
+    onBadgeLabelChange: (String) -> Unit,
+    iconKey: String,
+    onIconKeyChange: (String) -> Unit,
+    color1Hex: String,
+    color2Hex: String,
+    onColorsChange: (String, String) -> Unit,
+    previewAuthor: String
+) {
+    var activeStop by remember { mutableStateOf(1) }
+    var showPicker by remember { mutableStateOf(false) }
+    val gradientPresets = listOf(
+        Triple("TikTok", "#FE2C55", "#25F4EE"),
+        Triple("Gold", "#F59E0B", "#FDE047"),
+        Triple("Ruby", "#FF1744", "#FF6D00"),
+        Triple("Cyber", "#8B5CF6", "#EC4899"),
+        Triple("Mint", "#10B981", "#06B6D4"),
+        Triple("Ocean", "#2563EB", "#38BDF8"),
+        Triple("Dark", "#27272A", "#52525B"),
+        Triple("Pearl", "#F8FAFC", "#CBD5E1")
+    )
+    val iconChoices = listOf(
+        "none" to "Без",
+        "crown" to "VIP",
+        "bolt" to "Ток",
+        "check" to "Галочка",
+        "star" to "Звезда",
+        "fire" to "Огонь",
+        "shield" to "Щит",
+        "spark" to "Искра"
+    )
+    val colorSpec = "$color1Hex-$color2Hex"
+    val previewSpec = if (badgeLabel.isNotBlank()) "custom:$iconKey:${badgeLabel.trim()}|$colorSpec" else ""
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(NothingColors.SurfaceElevated)
+                .border(1.dp, NothingColors.Border, RoundedCornerShape(14.dp))
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+        ) {
+            YouTubeAvatar(name = previewAuthor.ifBlank { "U" }, avatarUrl = null, size = 30.dp, fontSize = 12.sp)
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text(
+                        text = previewAuthor.trim().ifBlank { "@username" },
+                        color = NothingColors.White,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.sp,
+                        maxLines = 1
+                    )
+                    if (previewSpec.isNotBlank()) {
+                        PremiumCommentBadge(badgeSpec = previewSpec)
+                    }
+                }
+                Text("Крутое видео! Превью бейджа в комментариях", color = NothingColors.TextSecondary, fontSize = 11.sp, maxLines = 1)
+            }
+        }
+        androidx.compose.material3.OutlinedTextField(
+            value = badgeLabel,
+            onValueChange = { onBadgeLabelChange(it.take(15)) },
+            singleLine = true,
+            placeholder = { Text("Текст бейджа (пусто = без бейджа)", color = NothingColors.TextMuted, fontSize = 12.sp) },
+            shape = RoundedCornerShape(12.dp),
+            colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = NothingColors.SurfaceElevated,
+                unfocusedContainerColor = NothingColors.SurfaceElevated,
+                focusedBorderColor = NothingColors.Red,
+                unfocusedBorderColor = NothingColors.Border,
+                focusedTextColor = NothingColors.White,
+                unfocusedTextColor = NothingColors.White,
+                cursorColor = NothingColors.Red
+            ),
+            modifier = Modifier.fillMaxWidth()
+        )
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+        ) {
+            iconChoices.forEach { (id, lbl) ->
+                val sel = iconKey == id
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(if (sel) NothingColors.Red else NothingColors.SurfaceElevated)
+                        .border(1.dp, if (sel) NothingColors.Red else NothingColors.Border, CircleShape)
+                        .clickable {
+                            com.nothingtube.app.data.NothingHaptics.tick()
+                            onIconKeyChange(id)
+                        }
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                ) {
+                    Text(lbl, color = if (sel) Color.White else NothingColors.White, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+        ) {
+            gradientPresets.forEach { (title, c1, c2) ->
+                val col1 = Color(android.graphics.Color.parseColor(c1))
+                val col2 = Color(android.graphics.Color.parseColor(c2))
+                val sel = color1Hex.equals(c1, true) && color2Hex.equals(c2, true)
+                val fg = if (((0.2126f * col1.red + 0.7152f * col1.green + 0.0722f * col1.blue) + (0.2126f * col2.red + 0.7152f * col2.green + 0.0722f * col2.blue)) * 0.5f > 0.64f) Color.Black else Color.White
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(col1, col2)))
+                        .border(if (sel) 2.dp else 1.dp, if (sel) Color.White else Color(0x33FFFFFF), RoundedCornerShape(9.dp))
+                        .clickable {
+                            com.nothingtube.app.data.NothingHaptics.tick()
+                            onColorsChange(c1, c2)
+                        }
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Text(title, color = fg, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+            val c1Val = try { Color(android.graphics.Color.parseColor(color1Hex)) } catch (_: Throwable) { Color(0xFFFE2C55) }
+            val c2Val = try { Color(android.graphics.Color.parseColor(color2Hex)) } catch (_: Throwable) { Color(0xFF25F4EE) }
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(NothingColors.SurfaceElevated)
+                    .border(1.dp, if (showPicker && activeStop == 1) NothingColors.Red else NothingColors.Border, RoundedCornerShape(10.dp))
+                    .clickable {
+                        activeStop = 1
+                        showPicker = if (showPicker && activeStop == 1) false else true
+                    }
+                    .padding(vertical = 7.dp, horizontal = 8.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(modifier = Modifier.size(12.dp).clip(CircleShape).background(c1Val).border(1.dp, Color.White, CircleShape))
+                    Text("Цвет 1", color = NothingColors.White, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(NothingColors.SurfaceElevated)
+                    .border(1.dp, if (showPicker && activeStop == 2) NothingColors.Red else NothingColors.Border, RoundedCornerShape(10.dp))
+                    .clickable {
+                        activeStop = 2
+                        showPicker = if (showPicker && activeStop == 2) false else true
+                    }
+                    .padding(vertical = 7.dp, horizontal = 8.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(modifier = Modifier.size(12.dp).clip(CircleShape).background(c2Val).border(1.dp, Color.White, CircleShape))
+                    Text("Цвет 2", color = NothingColors.White, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(NothingColors.SurfaceElevated)
+                    .border(1.dp, NothingColors.Border, RoundedCornerShape(10.dp))
+                    .clickable {
+                        com.nothingtube.app.data.NothingHaptics.tick()
+                        onColorsChange(color1Hex, color1Hex)
+                    }
+                    .padding(vertical = 7.dp, horizontal = 10.dp)
+            ) {
+                Text("Моно", color = NothingColors.TextSecondary, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+        if (showPicker) {
+            val curHex = if (activeStop == 1) color1Hex else color2Hex
+            val curArgb = try { (android.graphics.Color.parseColor(curHex).toLong() and 0x00FFFFFFL) or 0xFF000000L } catch (_: Throwable) { 0xFFFE2C55L }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(NothingColors.SurfaceElevated)
+                    .border(1.dp, NothingColors.Border, RoundedCornerShape(14.dp))
+                    .padding(10.dp)
+            ) {
+                FullColorPalettePicker(
+                    selectedAccentId = "custom",
+                    currentArgb = curArgb,
+                    liveColor = Color(curArgb),
+                    showPresets = false,
+                    onSelectPreset = {},
+                    onPickCustomArgb = { argb ->
+                        val hex = String.format(java.util.Locale.US, "#%06X", argb and 0x00FFFFFFL)
+                        if (activeStop == 1) onColorsChange(hex, color2Hex) else onColorsChange(color1Hex, hex)
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun DevAclTab(
     devAccent: Color,
     devBtnText: Color
@@ -2645,34 +2851,44 @@ private fun DevAclTab(
     val myFc by com.nothingtube.app.data.SocialFriendsManager.myFriendCode.collectAsState()
     val activeAcc by com.nothingtube.app.data.YouTubeAuthManager.activeAccount.collectAsState()
     val cloudProfStatus by com.nothingtube.app.data.CloudProfileManager.syncStatus.collectAsState()
+    var subMode by remember { mutableStateOf("users") }
     var aclTarget by remember { mutableStateOf("") }
-    var aclBadge by remember { mutableStateOf("VIP") }
-    var aclColor by remember { mutableStateOf("#D97706") }
+    var aclLabel by remember { mutableStateOf("VIP") }
+    var aclIcon by remember { mutableStateOf("crown") }
+    var aclColor1 by remember { mutableStateOf("#F59E0B") }
+    var aclColor2 by remember { mutableStateOf("#FDE047") }
     var aclBeta by remember { mutableStateOf(true) }
     var aclSearch by remember { mutableStateOf("") }
     var aclBusy by remember { mutableStateOf(false) }
     var aclNote by remember { mutableStateOf<String?>(null) }
-    val presets = listOf(
-        Triple("НЕТ", "", "#272B38"),
-        Triple("DEV", "DEV", "#D71921"),
-        Triple("ADMIN", "ADMIN", "#E11D48"),
-        Triple("MOD", "MOD", "#0284C7"),
-        Triple("VIP", "VIP", "#D97706"),
-        Triple("BETA", "BETA", "#7C3AED"),
-        Triple("NT", "NT", "#272B38")
-    )
-    val palette = listOf("#D71921", "#7C3AED", "#D97706", "#0284C7", "#16A34A", "#EC4899", "#F8FAFC")
-    val previewBg = try { Color(android.graphics.Color.parseColor(aclColor)) } catch (_: Throwable) { Color(0xFFD71921) }
-    val previewFg = if ((0.2126f * previewBg.red + 0.7152f * previewBg.green + 0.0722f * previewBg.blue) > 0.62f) Color.Black else Color.White
-    val filteredAcl = remember(aclEntries, aclSearch) {
+    var baseBadgeType by remember { mutableStateOf("dev") }
+    var baseLabel by remember { mutableStateOf("DEV") }
+    var baseIcon by remember { mutableStateOf("bolt") }
+    var baseColor1 by remember { mutableStateOf("#FF1744") }
+    var baseColor2 by remember { mutableStateOf("#FF6D00") }
+
+    fun loadBaseStyle(type: String) {
+        baseBadgeType = type
+        val v = com.nothingtube.app.data.DevModeManager.resolveBadgeVisual(type)
+        baseLabel = v.label
+        baseIcon = v.iconKey
+        baseColor1 = v.startHex
+        baseColor2 = v.endHex
+    }
+
+    val userEntries = remember(aclEntries) {
+        aclEntries.filterNot { com.nothingtube.app.data.DevModeManager.isSystemStyleTarget(it.rawTarget) }
+    }
+    val filteredAcl = remember(userEntries, aclSearch) {
         val q = aclSearch.trim()
-        if (q.isEmpty()) aclEntries else aclEntries.filter {
+        if (q.isEmpty()) userEntries else userEntries.filter {
             it.rawTarget.contains(q, true) || it.badge.contains(q, true)
         }
     }
+
     Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
         Column(
-            verticalArrangement = Arrangement.spacedBy(5.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
@@ -2685,13 +2901,7 @@ private fun DevAclTab(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text(
-                    text = "ЕДИНЫЙ ПРОФИЛЬ",
-                    color = devAccent,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 10.sp
-                )
+                Text("ЕДИНЫЙ ПРОФИЛЬ", color = devAccent, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp)
                 Text(
                     text = "СИНК",
                     color = Color(0xFF30D158),
@@ -2712,284 +2922,116 @@ private fun DevAclTab(
                 fontFamily = FontFamily.Monospace,
                 fontSize = 10.5.sp
             )
-            Text(
-                text = cloudProfStatus.ifBlank { "Локальный режим" },
-                color = Color(0xFF30D158),
-                fontFamily = FontFamily.Monospace,
-                fontSize = 10.sp
-            )
+            Text(cloudProfStatus.ifBlank { "Локальный режим" }, color = Color(0xFF30D158), fontFamily = FontFamily.Monospace, fontSize = 10.sp)
         }
-        Text(
-            text = "ВЫДАЧА БЕЙДЖЕЙ И БЕТА-ДОСТУПА",
-            color = NothingColors.White,
-            fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.Bold,
-            fontSize = 11.sp
+
+        SmoothSegmentedControl(
+            options = listOf("users" to "Пользователи", "base" to "Базовые (DEV/BETA/NT)"),
+            selectedId = subMode,
+            onSelect = {
+                subMode = it
+                if (it == "base") loadBaseStyle(baseBadgeType)
+            }
         )
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
-        ) {
-            val selfTarget = activeAcc?.handle?.takeIf { it.isNotBlank() } ?: myFc.takeIf { it.length == 6 }?.let { "USR$it" }.orEmpty()
-            if (selfTarget.isNotBlank()) {
-                Box(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(NothingColors.Red.copy(alpha = 0.2f))
-                        .border(1.dp, NothingColors.Red.copy(alpha = 0.6f), CircleShape)
-                        .clickable { aclTarget = selfTarget }
-                        .padding(horizontal = 10.dp, vertical = 5.dp)
-                ) {
-                    Text("Я: $selfTarget", color = NothingColors.White, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-            friendsList.take(8).forEach { fr ->
-                Box(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(NothingColors.SurfaceElevated)
-                        .border(1.dp, NothingColors.Border, CircleShape)
-                        .clickable { aclTarget = "USR${fr.code}" }
-                        .padding(horizontal = 10.dp, vertical = 5.dp)
-                ) {
-                    Text("${fr.name} (${fr.code})", color = NothingColors.White, fontSize = 10.5.sp)
-                }
-            }
-        }
-        androidx.compose.material3.OutlinedTextField(
-            value = aclTarget,
-            onValueChange = { aclTarget = it },
-            singleLine = true,
-            placeholder = {
-                Text("@ник, имя или USRxxxxxx", color = NothingColors.TextMuted, fontSize = 12.sp)
-            },
-            shape = RoundedCornerShape(12.dp),
-            colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = NothingColors.SurfaceElevated,
-                unfocusedContainerColor = NothingColors.SurfaceElevated,
-                focusedBorderColor = NothingColors.Red,
-                unfocusedBorderColor = NothingColors.Border,
-                focusedTextColor = NothingColors.White,
-                unfocusedTextColor = NothingColors.White,
-                cursorColor = NothingColors.Red
-            ),
-            modifier = Modifier.fillMaxWidth()
-        )
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(NothingColors.SurfaceElevated)
-                .border(1.dp, NothingColors.Border, RoundedCornerShape(12.dp))
-                .padding(horizontal = 12.dp, vertical = 9.dp)
-        ) {
-            Text("Превью:", color = NothingColors.TextMuted, fontSize = 11.sp)
-            Text(
-                text = aclTarget.trim().ifBlank { "@username" },
-                color = NothingColors.White,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 12.sp,
-                maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-            )
-            if (aclBadge.isNotBlank()) {
-                Box(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(previewBg)
-                        .padding(horizontal = 7.dp, vertical = 2.dp)
-                ) {
-                    Text(aclBadge.trim(), color = previewFg, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 9.sp)
-                }
-            }
-            if (aclBeta) {
-                Box(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(Color(0xFF7C3AED))
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                ) {
-                    Text("BETA", color = Color.White, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 8.5.sp)
-                }
-            }
-        }
-        presets.chunked(4).forEach { rowPresets ->
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                rowPresets.forEach { (title, value, hex) ->
-                    val sel = aclBadge.equals(value, ignoreCase = true)
-                    val chipBg = Color(android.graphics.Color.parseColor(hex))
-                    val chipFg = if (sel) {
-                        if ((0.2126f * chipBg.red + 0.7152f * chipBg.green + 0.0722f * chipBg.blue) > 0.62f) Color.Black else Color.White
-                    } else NothingColors.White
+
+        if (subMode == "base") {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                listOf("dev" to "DEV", "beta" to "BETA", "nt" to "NT").forEach { (id, lbl) ->
+                    val sel = baseBadgeType == id
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .weight(1f)
-                            .background(if (sel) chipBg else NothingColors.SurfaceElevated, CircleShape)
-                            .border(1.dp, if (sel) NothingColors.White else NothingColors.Border, CircleShape)
+                            .clip(CircleShape)
+                            .background(if (sel) NothingColors.Red else NothingColors.SurfaceElevated)
+                            .border(1.dp, if (sel) NothingColors.Red else NothingColors.Border, CircleShape)
                             .clickable {
                                 com.nothingtube.app.data.NothingHaptics.tick()
-                                aclBadge = value
-                                aclColor = hex
+                                loadBaseStyle(id)
                             }
                             .padding(vertical = 7.dp)
                     ) {
-                        Text(
-                            text = title,
-                            color = chipFg,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 10.sp
-                        )
+                        Text(lbl, color = if (sel) Color.White else NothingColors.White, fontWeight = FontWeight.Bold, fontSize = 11.sp)
                     }
                 }
             }
-        }
-        androidx.compose.material3.OutlinedTextField(
-            value = aclBadge,
-            onValueChange = { aclBadge = it.take(18) },
-            singleLine = true,
-            placeholder = {
-                Text("Свой текст бейджа (пусто = без бейджа)", color = NothingColors.TextMuted, fontSize = 12.sp)
-            },
-            shape = RoundedCornerShape(12.dp),
-            colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = NothingColors.SurfaceElevated,
-                unfocusedContainerColor = NothingColors.SurfaceElevated,
-                focusedBorderColor = NothingColors.Red,
-                unfocusedBorderColor = NothingColors.Border,
-                focusedTextColor = NothingColors.White,
-                unfocusedTextColor = NothingColors.White,
-                cursorColor = NothingColors.Red
-            ),
-            modifier = Modifier.fillMaxWidth()
-        )
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text("Цвет:", color = NothingColors.TextMuted, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
-            palette.forEach { hex ->
-                val c = Color(android.graphics.Color.parseColor(hex))
-                val sel = aclColor.equals(hex, ignoreCase = true)
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(24.dp)
-                        .background(c, CircleShape)
-                        .border(if (sel) 2.dp else 1.dp, if (sel) NothingColors.White else NothingColors.Border, CircleShape)
-                        .clickable {
-                            com.nothingtube.app.data.NothingHaptics.tick()
-                            aclColor = hex
-                        }
-                )
-            }
-        }
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(NothingColors.SurfaceElevated, RoundedCornerShape(12.dp))
-                .border(1.dp, if (aclBeta) Color(0xFF7C3AED) else NothingColors.Border, RoundedCornerShape(12.dp))
-                .clickable {
-                    com.nothingtube.app.data.NothingHaptics.tick()
-                    aclBeta = !aclBeta
-                }
-                .padding(horizontal = 12.dp, vertical = 10.dp)
-        ) {
-            Text(
-                text = "Разрешить бета-обновления",
-                color = NothingColors.White,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 11.sp
+            DevBadgeColorStudio(
+                badgeLabel = baseLabel,
+                onBadgeLabelChange = { baseLabel = it },
+                iconKey = baseIcon,
+                onIconKeyChange = { baseIcon = it },
+                color1Hex = baseColor1,
+                color2Hex = baseColor2,
+                onColorsChange = { c1, c2 -> baseColor1 = c1; baseColor2 = c2 },
+                previewAuthor = activeAcc?.handle?.ifBlank { activeAcc?.name } ?: "@NothingUser"
             )
-            Text(
-                text = if (aclBeta) "ВКЛ" else "ВЫКЛ",
-                color = if (aclBeta) Color(0xFFA78BFA) else NothingColors.TextMuted,
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.Bold,
-                fontSize = 11.sp
-            )
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .weight(1f)
-                    .background(if (aclBusy) NothingColors.Border else NothingColors.Red, RoundedCornerShape(12.dp))
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (aclBusy) NothingColors.Border else NothingColors.Red)
                     .clickable(enabled = !aclBusy) {
                         com.nothingtube.app.data.NothingHaptics.confirm()
                         aclBusy = true
                         aclNote = null
                         scope.launch {
-                            val res = com.nothingtube.app.data.DevModeManager.saveUserAclEntry(
-                                rawTarget = aclTarget,
-                                badge = aclBadge,
-                                colorHex = aclColor,
-                                beta = aclBeta
+                            val res = com.nothingtube.app.data.DevModeManager.saveGlobalBadgeStyle(
+                                badgeType = baseBadgeType,
+                                label = baseLabel,
+                                iconKey = baseIcon,
+                                colorSpec = "$baseColor1-$baseColor2"
                             )
                             aclBusy = false
-                            aclNote = res.fold(
-                                onSuccess = { msg ->
-                                    aclTarget = ""
-                                    msg
-                                },
-                                onFailure = { err -> "Ошибка: ${err.message ?: "не удалось сохранить"}" }
-                            )
+                            aclNote = res.fold({ "Стиль ${baseBadgeType.uppercase()} сохранён для всех!" }, { "Ошибка: ${it.message}" })
                         }
                     }
                     .padding(vertical = 10.dp)
             ) {
                 Text(
-                    text = if (aclBusy) "СОХРАНЕНИЕ..." else "СОХРАНИТЬ",
+                    text = if (aclBusy) "СОХРАНЕНИЕ..." else "ПРИМЕНИТЬ ДЛЯ ВСЕХ (${baseBadgeType.uppercase()})",
                     color = devBtnText,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 11.sp
+                    fontSize = 10.5.sp
                 )
             }
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .background(NothingColors.SurfaceElevated, RoundedCornerShape(12.dp))
-                    .border(1.dp, NothingColors.Border, RoundedCornerShape(12.dp))
-                    .clickable {
-                        com.nothingtube.app.data.NothingHaptics.tick()
-                        com.nothingtube.app.data.DevModeManager.syncUserAclAsync()
-                        aclNote = "Список обновлён"
-                    }
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
+        } else {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
             ) {
-                Text(
-                    text = "↻",
-                    color = NothingColors.White,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp
-                )
+                val selfTarget = activeAcc?.handle?.takeIf { it.isNotBlank() } ?: myFc.takeIf { it.length == 6 }?.let { "USR$it" }.orEmpty()
+                if (selfTarget.isNotBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(NothingColors.Red.copy(alpha = 0.2f))
+                            .border(1.dp, NothingColors.Red.copy(alpha = 0.6f), CircleShape)
+                            .clickable { aclTarget = selfTarget }
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                    ) {
+                        Text("Я: $selfTarget", color = NothingColors.White, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                friendsList.take(8).forEach { fr ->
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(NothingColors.SurfaceElevated)
+                            .border(1.dp, NothingColors.Border, CircleShape)
+                            .clickable { aclTarget = "USR${fr.code}" }
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                    ) {
+                        Text("${fr.name} (${fr.code})", color = NothingColors.White, fontSize = 10.5.sp)
+                    }
+                }
             }
-        }
-        if (aclNote != null) {
-            Text(
-                text = aclNote ?: "",
-                color = if (aclNote?.startsWith("Ошибка") == true) NothingColors.Red else Color(0xFF4ADE80),
-                fontFamily = FontFamily.Monospace,
-                fontSize = 10.sp
-            )
-        }
-        if (aclEntries.size > 3) {
             androidx.compose.material3.OutlinedTextField(
-                value = aclSearch,
-                onValueChange = { aclSearch = it },
+                value = aclTarget,
+                onValueChange = { aclTarget = it },
                 singleLine = true,
-                placeholder = { Text("Поиск по списку...", color = NothingColors.TextMuted, fontSize = 11.5.sp) },
+                placeholder = { Text("@ник, имя или USRxxxxxx", color = NothingColors.TextMuted, fontSize = 12.sp) },
                 shape = RoundedCornerShape(12.dp),
                 colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
                     focusedContainerColor = NothingColors.SurfaceElevated,
@@ -3002,107 +3044,168 @@ private fun DevAclTab(
                 ),
                 modifier = Modifier.fillMaxWidth()
             )
-        }
-        Text(
-            text = "СПИСОК (${filteredAcl.size}/${aclEntries.size})",
-            color = NothingColors.TextMuted,
-            fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.Bold,
-            fontSize = 10.sp
-        )
-        if (filteredAcl.isEmpty()) {
-            Text(
-                text = if (aclEntries.isEmpty()) "Пока никому не выдан бейдж или бета-доступ" else "Ничего не найдено",
-                color = NothingColors.TextMuted,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 11.sp
+            DevBadgeColorStudio(
+                badgeLabel = aclLabel,
+                onBadgeLabelChange = { aclLabel = it },
+                iconKey = aclIcon,
+                onIconKeyChange = { aclIcon = it },
+                color1Hex = aclColor1,
+                color2Hex = aclColor2,
+                onColorsChange = { c1, c2 -> aclColor1 = c1; aclColor2 = c2 },
+                previewAuthor = aclTarget.ifBlank { "@username" }
             )
-        } else {
-            filteredAcl.forEach { entry ->
-                val bgCol = try {
-                    if (entry.colorHex.isNotBlank()) Color(android.graphics.Color.parseColor(entry.colorHex))
-                    else Color(0xFFD71921)
-                } catch (_: Throwable) {
-                    Color(0xFFD71921)
-                }
-                val luma = 0.2126f * bgCol.red + 0.7152f * bgCol.green + 0.0722f * bgCol.blue
-                val fgCol = if (luma > 0.62f) Color.Black else Color.White
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(NothingColors.SurfaceElevated)
+                    .border(1.dp, if (aclBeta) Color(0xFF7C3AED) else NothingColors.Border, RoundedCornerShape(12.dp))
+                    .clickable { aclBeta = !aclBeta }
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                Text("Разрешить бета-обновления", color = NothingColors.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                IosSwitch(checked = aclBeta, onCheckedChange = { aclBeta = it }, checkedTrackColor = Color(0xFF7C3AED))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .background(NothingColors.SurfaceElevated, RoundedCornerShape(10.dp))
-                        .border(1.dp, NothingColors.Border, RoundedCornerShape(10.dp))
-                        .clickable {
-                            aclTarget = entry.rawTarget
-                            aclBadge = entry.badge
-                            if (entry.colorHex.isNotBlank()) aclColor = entry.colorHex
-                            aclBeta = entry.beta
-                        }
-                        .padding(horizontal = 10.dp, vertical = 8.dp)
-                ) {
-                    Text(
-                        text = entry.rawTarget,
-                        color = NothingColors.White,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp,
-                        maxLines = 1,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    if (entry.badge.isNotBlank()) {
-                        Box(
-                            modifier = Modifier
-                                .background(bgCol, CircleShape)
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                        ) {
-                            Text(
-                                text = entry.badge,
-                                color = fgCol,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 9.sp
-                            )
-                        }
-                    }
-                    if (entry.beta) {
-                        Box(
-                            modifier = Modifier
-                                .background(Color(0xFF7C3AED), CircleShape)
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                        ) {
-                            Text(
-                                text = "BETA",
-                                color = Color.White,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 9.sp
-                            )
-                        }
-                    }
-                    Box(
-                        modifier = Modifier
-                            .background(Color(0x33D71921), CircleShape)
-                            .clickable {
-                                com.nothingtube.app.data.NothingHaptics.tick()
-                                scope.launch {
-                                    val r = com.nothingtube.app.data.DevModeManager.deleteUserAclEntry(entry.key)
-                                    aclNote = r.fold({ it }, { "Ошибка: ${it.message}" })
-                                }
+                        .weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (aclBusy) NothingColors.Border else NothingColors.Red)
+                        .clickable(enabled = !aclBusy) {
+                            com.nothingtube.app.data.NothingHaptics.confirm()
+                            aclBusy = true
+                            aclNote = null
+                            val encodedBadge = if (aclLabel.trim().isNotBlank()) "$aclIcon:${aclLabel.trim()}" else ""
+                            scope.launch {
+                                val res = com.nothingtube.app.data.DevModeManager.saveUserAclEntry(
+                                    rawTarget = aclTarget,
+                                    badge = encodedBadge,
+                                    colorHex = "$aclColor1-$aclColor2",
+                                    beta = aclBeta
+                                )
+                                aclBusy = false
+                                aclNote = res.fold(
+                                    onSuccess = { msg -> aclTarget = ""; msg },
+                                    onFailure = { err -> "Ошибка: ${err.message ?: "не удалось сохранить"}" }
+                                )
                             }
-                            .padding(horizontal = 7.dp, vertical = 2.dp)
+                        }
+                        .padding(vertical = 10.dp)
+                ) {
+                    Text(if (aclBusy) "СОХРАНЕНИЕ..." else "СОХРАНИТЬ", color = devBtnText, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                }
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(NothingColors.SurfaceElevated)
+                        .border(1.dp, NothingColors.Border, RoundedCornerShape(12.dp))
+                        .clickable {
+                            com.nothingtube.app.data.NothingHaptics.tick()
+                            com.nothingtube.app.data.DevModeManager.syncUserAclAsync()
+                            aclNote = "Список обновлён"
+                        }
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                ) {
+                    Text("↻", color = NothingColors.White, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                }
+            }
+            if (userEntries.size > 3) {
+                androidx.compose.material3.OutlinedTextField(
+                    value = aclSearch,
+                    onValueChange = { aclSearch = it },
+                    singleLine = true,
+                    placeholder = { Text("Поиск по списку...", color = NothingColors.TextMuted, fontSize = 11.5.sp) },
+                    shape = RoundedCornerShape(12.dp),
+                    colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = NothingColors.SurfaceElevated,
+                        unfocusedContainerColor = NothingColors.SurfaceElevated,
+                        focusedBorderColor = NothingColors.Red,
+                        unfocusedBorderColor = NothingColors.Border,
+                        focusedTextColor = NothingColors.White,
+                        unfocusedTextColor = NothingColors.White,
+                        cursorColor = NothingColors.Red
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            Text("СПИСОК (${filteredAcl.size}/${userEntries.size})", color = NothingColors.TextMuted, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+            if (filteredAcl.isEmpty()) {
+                Text(
+                    text = if (userEntries.isEmpty()) "Пока никому не выдан бейдж или бета-доступ" else "Ничего не найдено",
+                    color = NothingColors.TextMuted,
+                    fontSize = 11.sp
+                )
+            } else {
+                filteredAcl.forEach { entry ->
+                    val badgeSpec = if (entry.badge.isNotBlank()) {
+                        if (entry.colorHex.isNotBlank()) "custom:${entry.badge}|${entry.colorHex}" else "custom:${entry.badge}"
+                    } else ""
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(NothingColors.SurfaceElevated)
+                            .border(1.dp, NothingColors.Border, RoundedCornerShape(11.dp))
+                            .clickable {
+                                aclTarget = entry.rawTarget
+                                val (ik, lb) = com.nothingtube.app.data.DevModeManager.splitBadgeIconAndLabel(entry.badge)
+                                aclIcon = ik
+                                aclLabel = lb
+                                val v = com.nothingtube.app.data.DevModeManager.resolveBadgeVisual(badgeSpec.ifBlank { "custom:VIP" })
+                                aclColor1 = v.startHex
+                                aclColor2 = v.endHex
+                                aclBeta = entry.beta
+                            }
+                            .padding(horizontal = 10.dp, vertical = 8.dp)
                     ) {
                         Text(
-                            text = "✕",
-                            color = NothingColors.Red,
+                            text = entry.rawTarget,
+                            color = NothingColors.White,
                             fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 10.sp
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
                         )
+                        if (badgeSpec.isNotBlank()) {
+                            PremiumCommentBadge(badgeSpec = badgeSpec)
+                        }
+                        if (entry.beta) {
+                            PremiumCommentBadge(badgeSpec = "beta")
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(Color(0x33D71921))
+                                .clickable {
+                                    com.nothingtube.app.data.NothingHaptics.tick()
+                                    scope.launch {
+                                        val r = com.nothingtube.app.data.DevModeManager.deleteUserAclEntry(entry.key)
+                                        aclNote = r.fold({ it }, { "Ошибка: ${it.message}" })
+                                    }
+                                }
+                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                        ) {
+                            Text("✕", color = NothingColors.Red, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                        }
                     }
                 }
             }
+        }
+        if (aclNote != null) {
+            Text(
+                text = aclNote ?: "",
+                color = if (aclNote?.startsWith("Ошибка") == true) NothingColors.Red else Color(0xFF4ADE80),
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.sp
+            )
         }
     }
 }
@@ -3307,19 +3410,13 @@ private fun DevToggleCard(
             Text(title, color = NothingColors.White, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
             Text(subtitle, color = NothingColors.TextSecondary, fontSize = 10.sp)
         }
-        Switch(
+        IosSwitch(
             checked = checked,
             onCheckedChange = {
                 com.nothingtube.app.data.NothingHaptics.tick()
                 onCheckedChange(it)
             },
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = Color.White,
-                checkedTrackColor = NothingColors.Red,
-                uncheckedThumbColor = NothingColors.TextSecondary,
-                uncheckedTrackColor = NothingColors.Surface,
-                uncheckedBorderColor = NothingColors.Border
-            )
+            checkedTrackColor = Color(0xFF34C759)
         )
     }
 }

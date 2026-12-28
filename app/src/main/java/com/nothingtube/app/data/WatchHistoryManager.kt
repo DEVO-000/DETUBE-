@@ -176,20 +176,51 @@ object WatchHistoryManager {
         return nowSubscribed
     }
 
+    private fun dedupeSubscriptions(list: List<SubscribedChannel>): List<SubscribedChannel> {
+        if (list.size <= 1) return list.map { it.copy(key = channelKey(it.url, it.name)) }
+        val out = ArrayList<SubscribedChannel>(list.size)
+        val indexByKey = HashMap<String, Int>(list.size)
+        val indexByUrl = HashMap<String, Int>(list.size)
+        for (raw in list) {
+            val normKey = channelKey(raw.url, raw.name)
+            val normUrl = raw.url?.trim()?.substringBefore('?')?.trimEnd('/')?.lowercase().orEmpty()
+            val existingIdx = indexByKey[normKey] ?: normUrl.takeIf { it.isNotBlank() }?.let { indexByUrl[it] }
+            if (existingIdx != null) {
+                val old = out[existingIdx]
+                out[existingIdx] = old.copy(
+                    key = normKey,
+                    url = old.url ?: raw.url,
+                    avatarUrl = old.avatarUrl ?: raw.avatarUrl,
+                    subscribersText = old.subscribersText.ifBlank { raw.subscribersText }
+                )
+            } else {
+                val pos = out.size
+                out.add(raw.copy(key = normKey))
+                indexByKey[normKey] = pos
+                if (normUrl.isNotBlank()) indexByUrl[normUrl] = pos
+            }
+        }
+        return out
+    }
+
     fun replaceCloudSubscriptions(cloud: List<SubscribedChannel>) {
         if (cloud.isEmpty()) return
-        val normalized = cloud.map { c -> c.copy(key = channelKey(c.url, c.name)) }
+        val normalized = dedupeSubscriptions(cloud)
         _subscriptions.value = normalized
         persistSubscriptions(normalized)
     }
 
     fun mergeCloudSubscriptions(cloud: List<SubscribedChannel>) {
         if (cloud.isEmpty()) return
-        val current = _subscriptions.value.toMutableList()
-        var changed = false
+        val current = dedupeSubscriptions(_subscriptions.value).toMutableList()
+        var changed = current.size != _subscriptions.value.size
         for (raw in cloud) {
             val c = raw.copy(key = channelKey(raw.url, raw.name))
-            val idx = current.indexOfFirst { isSameChannel(it, c.key, c.url, c.name) }
+            val normUrl = c.url?.trim()?.substringBefore('?')?.trimEnd('/')?.lowercase().orEmpty()
+            val idx = current.indexOfFirst { ex ->
+                isSameChannel(ex, c.key, c.url, c.name) ||
+                    (normUrl.isNotBlank() && ex.url?.trim()?.substringBefore('?')?.trimEnd('/')?.lowercase() == normUrl)
+            }
             if (idx >= 0) {
                 val old = current[idx]
                 val updated = old.copy(
@@ -208,8 +239,9 @@ object WatchHistoryManager {
             }
         }
         if (changed) {
-            _subscriptions.value = current
-            persistSubscriptions(current)
+            val finalClean = dedupeSubscriptions(current)
+            _subscriptions.value = finalClean
+            persistSubscriptions(finalClean)
         }
     }
 
@@ -569,7 +601,7 @@ object WatchHistoryManager {
                     )
                 )
             }
-            out
+            dedupeSubscriptions(out)
         } catch (_: Throwable) {
             emptyList()
         }

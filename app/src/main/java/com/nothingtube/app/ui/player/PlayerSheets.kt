@@ -457,10 +457,10 @@ internal fun YouTubePlayerSettingsSheet(
                                     modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp)
                                 ) {
                                     Text("Автопропуск SponsorBlock", color = NothingColors.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                                    Switch(
+                                    com.nothingtube.app.ui.components.IosSwitch(
                                         checked = sbOn,
                                         onCheckedChange = { AppSettings.setSbEnabled(it) },
-                                        colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = accent)
+                                        checkedTrackColor = Color(0xFF34C759)
                                     )
                                 }
                                 listOf(
@@ -566,16 +566,10 @@ internal fun YouTubePlayerSettingsSheet(
                                                 Text("SponsorBlock и интеграции", color = NothingColors.TextSecondary, fontSize = 11.sp)
                                             }
                                         }
-                                        Switch(
+                                        com.nothingtube.app.ui.components.IosSwitch(
                                             checked = autoSkipAds,
                                             onCheckedChange = onToggleAutoSkipAds,
-                                            colors = SwitchDefaults.colors(
-                                                checkedThumbColor = Color.White,
-                                                checkedTrackColor = accent,
-                                                uncheckedThumbColor = NothingColors.TextSecondary,
-                                                uncheckedTrackColor = NothingColors.SurfaceElevated,
-                                                uncheckedBorderColor = NothingColors.Border
-                                            )
+                                            checkedTrackColor = Color(0xFF34C759)
                                         )
                                     }
                                     YtMenuRow(Icons.Rounded.Download, "Скачать видео", "Сохранить в MP4 для офлайна", "", false, onOpenDownload)
@@ -1549,34 +1543,7 @@ private fun YtCommentItemView(
                     }
                 }
                 if (item.clientBadge.isNotBlank()) {
-                    val (badgeLbl, badgeBg, badgeFg) = when {
-                        item.clientBadge == "dev" -> Triple("DEV", Color(0xFFD71921), Color.White)
-                        item.clientBadge == "beta" -> Triple("BETA", Color(0xFF7C3AED), Color.White)
-                        item.clientBadge.startsWith("custom:") -> {
-                            val rawCustom = item.clientBadge.removePrefix("custom:")
-                            val parts = rawCustom.split("|")
-                            val lbl = parts[0].trim().take(18).ifBlank { "NT" }
-                            val hex = parts.getOrNull(1)?.trim().orEmpty()
-                            val bg = try {
-                                if (hex.isNotBlank()) Color(android.graphics.Color.parseColor(hex))
-                                else Color(0xFFD71921)
-                            } catch (_: Throwable) {
-                                Color(0xFFD71921)
-                            }
-                            val luma = 0.2126f * bg.red + 0.7152f * bg.green + 0.0722f * bg.blue
-                            val fg = if (luma > 0.62f) Color.Black else Color.White
-                            Triple(lbl, bg, fg)
-                        }
-                        else -> Triple("NT", if (isLightTheme) Color(0xFFE4E6EE) else Color(0xFF272B38), NothingColors.White)
-                    }
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(badgeBg)
-                            .padding(horizontal = 5.5.dp, vertical = 1.dp)
-                    ) {
-                        Text(badgeLbl, color = badgeFg, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 8.5.sp, maxLines = 1)
-                    }
+                    com.nothingtube.app.ui.components.PremiumCommentBadge(badgeSpec = item.clientBadge)
                 }
                 if (item.dateText.isNotBlank()) {
                     val ruDate = remember(item.dateText) { com.nothingtube.app.data.YouTubeRepository.localizeRelativeDateRu(item.dateText) }

@@ -190,8 +190,8 @@ fun NothingWatchedVideoCard(
     val cardBorder = when {
         isTvCard -> null
         isYtEdgeCard -> null
-        isLight -> BorderStroke(0.7.dp, NothingColors.BorderSubtle)
-        else -> BorderStroke(0.65.dp, Color(0x14FFFFFF))
+        isLight -> BorderStroke(0.75.dp, NothingColors.BorderSubtle)
+        else -> BorderStroke(0.75.dp, androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0x28FFFFFF), Color(0x0BFFFFFF))))
     }
     val resolvedQuickUrl = remember(videoUrl, thumbnailUrl) {
         videoUrl?.takeIf { it.isNotBlank() && !it.startsWith("file://") }
@@ -443,13 +443,15 @@ fun NothingWatchedVideoCard(
                             modifier = Modifier.fillMaxSize()
                         )
                     }
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .height(44.dp)
-                            .background(CardThumbBottomScrim)
-                    )
+                    if (!isYtEdgeCard) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .height(44.dp)
+                                .background(CardThumbBottomScrim)
+                        )
+                    }
                     if (isSavedLater) {
                         Box(
                             contentAlignment = Alignment.Center,

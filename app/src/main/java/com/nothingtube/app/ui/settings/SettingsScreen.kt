@@ -223,7 +223,12 @@ fun SettingsScreen(
     var showCodecTestDialog by remember { mutableStateOf(false) }
     var showCrashTracker by remember { mutableStateOf(false) }
     var showDevConsole by remember { mutableStateOf(false) }
-    var cacheMb by remember { mutableStateOf(NothingImageLoader.getDiskCacheSizeBytes(context) / (1024.0 * 1024.0)) }
+    var cacheMb by remember { mutableStateOf(0.0) }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        cacheMb = withContext(Dispatchers.IO) {
+            NothingImageLoader.getDiskCacheSizeBytes(context) / (1024.0 * 1024.0)
+        }
+    }
     var activeRadioDialog by remember { mutableStateOf<String?>(null) }
 
     BackHandler(enabled = activeRadioDialog != null || showAccountsDialog || page != "main" || searchQuery.isNotEmpty() || searchActive) {
@@ -1318,10 +1323,12 @@ fun SettingsScreen(
                         GroupLabel("Память и бэкап", sectionAccent, isYtMode)
                         AdaptiveGroupContainer(isYtMode, isLight) {
                             AdaptiveActionRow("Кэш обложек", String.format(Locale.US, "%.1f МБ", cacheMb), "Очистить", primaryFg, secondaryFg, isLight) {
-                                NothingImageLoader.clearAllCaches(context)
-                                cacheMb = 0.0
-                                NothingHaptics.confirm()
-                                statusNote = "Кэш обложек очищен"
+                                scope.launch {
+                                    withContext(Dispatchers.IO) { NothingImageLoader.clearAllCaches(context) }
+                                    cacheMb = 0.0
+                                    NothingHaptics.confirm()
+                                    statusNote = "Кэш обложек очищен"
+                                }
                             }
                             AdaptiveDivider(isYtMode, isLight, indented = false)
                             AdaptiveActionRow("Кэш потоков и DNS", "Сброс сетевых соединений и адресов", "Сбросить", primaryFg, secondaryFg, isLight) {
@@ -1384,7 +1391,7 @@ fun SettingsScreen(
                                     Spacer(modifier = Modifier.height(2.dp))
                                     Text(if (bedtimeOn) "Каждый день в ${String.format(Locale.US, "%02d:00", bedtimeHour)}" else "Отключено", color = secondaryFg, fontSize = 12.5.sp)
                                 }
-                                Switch(checked = bedtimeOn, onCheckedChange = { NothingHaptics.tick(); AppSettings.setBedtimeReminderEnabled(it) }, colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = switchAccent))
+                                com.nothingtube.app.ui.components.IosSwitch(checked = bedtimeOn, onCheckedChange = { NothingHaptics.tick(); AppSettings.setBedtimeReminderEnabled(it) }, checkedTrackColor = switchAccent)
                             }
                             AdaptiveDivider(isYtMode, isLight, indented = false)
                             Row(
@@ -1397,7 +1404,7 @@ fun SettingsScreen(
                                     Spacer(modifier = Modifier.height(2.dp))
                                     Text(if (breakMin > 0) "Каждые $breakMin мин" else "Отключено", color = secondaryFg, fontSize = 12.5.sp)
                                 }
-                                Switch(checked = breakMin > 0, onCheckedChange = { NothingHaptics.tick(); AppSettings.setBreakReminderMinutes(if (it) 30 else 0) }, colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = switchAccent))
+                                com.nothingtube.app.ui.components.IosSwitch(checked = breakMin > 0, onCheckedChange = { NothingHaptics.tick(); AppSettings.setBreakReminderMinutes(if (it) 30 else 0) }, checkedTrackColor = switchAccent)
                             }
                             AdaptiveDivider(isYtMode, isLight, indented = false)
                             Row(
@@ -1410,7 +1417,7 @@ fun SettingsScreen(
                                     Spacer(modifier = Modifier.height(2.dp))
                                     Text(if (shortsLimit > 0) "$shortsLimit мин в день" else "Отключено", color = secondaryFg, fontSize = 12.5.sp)
                                 }
-                                Switch(checked = shortsLimit > 0, onCheckedChange = { NothingHaptics.tick(); AppSettings.setShortsDailyLimitMinutes(if (it) 30 else 0) }, colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = switchAccent))
+                                com.nothingtube.app.ui.components.IosSwitch(checked = shortsLimit > 0, onCheckedChange = { NothingHaptics.tick(); AppSettings.setShortsDailyLimitMinutes(if (it) 30 else 0) }, checkedTrackColor = switchAccent)
                             }
                         }
                     }
@@ -2261,11 +2268,12 @@ private fun AdaptiveDivider(isYtMode: Boolean, isLight: Boolean, indented: Boole
 
 @Composable
 private fun InsetGroupCard(isLight: Boolean, content: @Composable ColumnScope.() -> Unit) {
-    val fill = if (isLight) Color(0xFAFFFFFF) else Color(0xF2141720)
+    val fill = if (isLight) Color(0xFAFFFFFF) else Color(0xEC141722)
+    val rim = if (isLight) BorderStroke(0.75.dp, NothingColors.BorderSubtle) else BorderStroke(0.75.dp, androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0x28FFFFFF), Color(0x0BFFFFFF))))
     Surface(
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(20.dp),
         color = fill,
-        border = if (isLight) BorderStroke(0.7.dp, NothingColors.BorderSubtle) else BorderStroke(0.65.dp, Color(0x14FFFFFF)),
+        border = rim,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.fillMaxWidth(), content = content)
@@ -2362,17 +2370,10 @@ private fun AdaptiveSwitchRow(
                 Text(subtitle, color = secondaryFg, fontSize = 12.5.sp, lineHeight = 16.5.sp)
             }
         }
-        Switch(
+        com.nothingtube.app.ui.components.IosSwitch(
             checked = checked,
             onCheckedChange = { NothingHaptics.tick(); onCheckedChange(it) },
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = if (accent.luminance() > 0.72f) Color(0xFF111116) else Color.White,
-                checkedTrackColor = accent,
-                checkedBorderColor = if (accent.luminance() < 0.16f) Color(0x70FFFFFF) else Color.Transparent,
-                uncheckedThumbColor = Color.White.copy(alpha = 0.85f),
-                uncheckedTrackColor = secondaryFg.copy(alpha = 0.25f),
-                uncheckedBorderColor = Color.Transparent
-            )
+            checkedTrackColor = Color(0xFF34C759)
         )
     }
 }

@@ -905,8 +905,15 @@ fun ProfileScreen(
                         }
                     }
                     Spacer(modifier = Modifier.height(10.dp))
+                    val uniqueSubs = remember(subscriptions) {
+                        val seen = HashSet<String>(subscriptions.size)
+                        subscriptions.filter { ch ->
+                            val k = ch.url?.trim()?.substringBefore('?')?.trimEnd('/')?.lowercase()?.ifBlank { null } ?: ch.key
+                            seen.add(k)
+                        }
+                    }
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        items(subscriptions, key = { it.url ?: it.name }) { ch ->
+                        items(uniqueSubs, key = { "sub_${it.key}_${it.url.orEmpty()}" }) { ch ->
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 modifier = Modifier

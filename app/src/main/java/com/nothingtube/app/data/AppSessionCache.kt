@@ -614,6 +614,106 @@ object DevModeManager {
 
     fun isBetaAccessAllowed(): Boolean = _isUnlocked.value || isUserInBetaWhitelist()
 
+    data class ResolvedBadgeVisual(
+        val label: String,
+        val iconKey: String,
+        val startHex: String,
+        val endHex: String
+    )
+
+    fun isSystemStyleTarget(raw: String): Boolean =
+        raw.trim().startsWith("__badge_style:", ignoreCase = true)
+
+    fun getSystemStyleEntry(badgeType: String): UserAclEntry? {
+        val target = "__badge_style:${badgeType.trim().lowercase(Locale.ROOT)}"
+        return _userAcl.value.firstOrNull { it.rawTarget.equals(target, ignoreCase = true) }
+    }
+
+    fun splitBadgeIconAndLabel(rawBadge: String): Pair<String, String> {
+        val trimmed = rawBadge.trim()
+        val colon = trimmed.indexOf(':')
+        if (colon in 2..8) {
+            val prefix = trimmed.substring(0, colon).lowercase(Locale.ROOT)
+            if (prefix in setOf("none", "crown", "bolt", "check", "star", "fire", "shield", "spark")) {
+                return prefix to trimmed.substring(colon + 1).trim()
+            }
+        }
+        val upper = trimmed.uppercase(Locale.ROOT)
+        val autoIcon = when {
+            upper == "DEV" || upper.contains("DEV") -> "bolt"
+            upper == "ADMIN" || upper.contains("OWNER") -> "shield"
+            upper == "MOD" -> "check"
+            upper == "VIP" || upper.contains("PRO") -> "crown"
+            upper == "BETA" -> "spark"
+            upper == "NT" -> "star"
+            else -> "spark"
+        }
+        return autoIcon to trimmed
+    }
+
+    private fun splitGradientHex(rawColor: String, defStart: String, defEnd: String): Pair<String, String> {
+        val clean = rawColor.trim()
+        if (clean.isEmpty()) return defStart to defEnd
+        val parts = clean.split('-').map { it.trim() }.filter { it.startsWith("#") && it.length == 7 }
+        return when {
+            parts.size >= 2 -> parts[0] to parts[1]
+            parts.size == 1 -> parts[0] to shiftHexForGradient(parts[0])
+            else -> defStart to defEnd
+        }
+    }
+
+    private fun shiftHexForGradient(hex: String): String = try {
+        val c = android.graphics.Color.parseColor(hex)
+        val hsv = FloatArray(3)
+        android.graphics.Color.colorToHSV(c, hsv)
+        hsv[0] = (hsv[0] + 22f) % 360f
+        hsv[2] = (hsv[2] * 0.86f).coerceIn(0.18f, 1f)
+        String.format(Locale.US, "#%06X", android.graphics.Color.HSVToColor(hsv) and 0x00FFFFFF)
+    } catch (_: Throwable) {
+        hex
+    }
+
+    fun resolveBadgeVisual(rawBadge: String): ResolvedBadgeVisual {
+        val clean = rawBadge.trim()
+        if (clean.startsWith("custom:")) {
+            val body = clean.removePrefix("custom:")
+            val parts = body.split("|")
+            val (iconKey, lbl) = splitBadgeIconAndLabel(parts.getOrNull(0).orEmpty())
+            val (sHex, eHex) = splitGradientHex(parts.getOrNull(1).orEmpty(), "#FE2C55", "#25F4EE")
+            return ResolvedBadgeVisual(lbl.take(18).ifBlank { "NT" }, iconKey, sHex, eHex)
+        }
+        val key = clean.lowercase(Locale.ROOT)
+        val override = getSystemStyleEntry(key)
+        val (defLabel, defIcon, defS, defE) = when (key) {
+            "dev" -> listOf("DEV", "bolt", "#FF1744", "#FF6D00")
+            "beta" -> listOf("BETA", "spark", "#7C3AED", "#06B6D4")
+            else -> listOf("NT", "check", "#2B3040", "#475569")
+        }
+        if (override != null) {
+            val (oIcon, oLbl) = if (override.badge.isNotBlank()) splitBadgeIconAndLabel(override.badge) else (defIcon to defLabel)
+            val (sHex, eHex) = splitGradientHex(override.colorHex, defS, defE)
+            return ResolvedBadgeVisual(oLbl.take(18).ifBlank { defLabel }, oIcon, sHex, eHex)
+        }
+        return ResolvedBadgeVisual(defLabel, defIcon, defS, defE)
+    }
+
+    suspend fun saveGlobalBadgeStyle(
+        badgeType: String,
+        label: String,
+        iconKey: String,
+        colorSpec: String
+    ): Result<String> {
+        val typeKey = badgeType.trim().lowercase(Locale.ROOT)
+        val safeLabel = label.trim().take(16).ifBlank { typeKey.uppercase(Locale.ROOT) }
+        val encodedBadge = "$iconKey:$safeLabel".take(24)
+        return saveUserAclEntry(
+            rawTarget = "__badge_style:$typeKey",
+            badge = encodedBadge,
+            colorHex = colorSpec.trim().take(16),
+            beta = false
+        )
+    }
+
     fun resolveCustomBadgeForAuthor(authorName: String, channelId: String = ""): String? {
         val list = _userAcl.value
         if (list.isEmpty()) return null
@@ -622,7 +722,9 @@ object DevModeManager {
         if (channelId.isNotBlank()) candidates.add(normalizeTarget(channelId))
         if (candidates.isEmpty()) return null
         val hit = list.firstOrNull { entry ->
-            entry.badge.isNotBlank() && normalizeTarget(entry.rawTarget) in candidates
+            !isSystemStyleTarget(entry.rawTarget) &&
+                entry.badge.isNotBlank() &&
+                normalizeTarget(entry.rawTarget) in candidates
         } ?: return null
         return if (hit.colorHex.isNotBlank()) "custom:${hit.badge}|${hit.colorHex}" else "custom:${hit.badge}"
     }
@@ -714,7 +816,7 @@ object DevModeManager {
         if (normalizeTarget(cleanTarget).length < 2) {
             return@withContext Result.failure(IllegalArgumentException("Укажи ник (@handle) или ID (USR...)"))
         }
-        val cleanBadge = badge.trim().take(18)
+        val cleanBadge = badge.trim().take(24)
         val cleanColor = colorHex.trim().take(16)
         if (cleanBadge.isEmpty() && !beta) {
             return@withContext Result.failure(IllegalArgumentException("Выбери бейдж или включи бета-доступ"))

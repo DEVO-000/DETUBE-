@@ -2625,9 +2625,9 @@ private fun NothingTubeApp() {
                                 Spacer(modifier = Modifier.width(7.dp))
                                 Text(
                                     text = if (isTvUi) "YouTube TV" else "YouTube",
-                                    color = Color.White,
+                                    color = if (isTvUi) Color.White else NothingColors.TextPrimary,
                                     fontWeight = FontWeight.ExtraBold,
-                                    fontSize = if (isTvUi) 21.sp else 19.sp,
+                                    fontSize = if (isTvUi) 21.sp else 19.5.sp,
                                     letterSpacing = (-0.8).sp,
                                     maxLines = 1,
                                     softWrap = false,
@@ -2874,22 +2874,30 @@ private fun NothingTubeApp() {
                                     if (effectiveFeedIsYt || isTvUi) {
                                         val sel = cat == selectedCategory
                                         val isLightT = !isTvUi && NothingColors.isLightTheme
+                                        val ytChipShape = RoundedCornerShape(8.dp)
+                                        val chipBg = when {
+                                            isTvUi && sel -> Color.White
+                                            isTvUi -> Color(0xFF222222)
+                                            sel && isLightT -> Color(0xFF0F0F0F)
+                                            sel -> Color.White
+                                            isLightT -> Color(0xFFF2F2F2)
+                                            else -> Color(0xFF272727)
+                                        }
+                                        val chipFg = when {
+                                            isTvUi && sel -> Color(0xFF0F0F0F)
+                                            isTvUi -> Color(0xFFEAEAEA)
+                                            sel && isLightT -> Color.White
+                                            sel -> Color(0xFF0F0F0F)
+                                            isLightT -> Color(0xFF0F0F0F)
+                                            else -> Color.White
+                                        }
                                         Box(
                                             modifier = Modifier
-                                                .background(
-                                                    when {
-                                                        isTvUi && sel -> Color.White
-                                                        isTvUi -> Color(0xFF222222)
-                                                        sel && isLightT -> Color(0xFFE8E8E8)
-                                                        sel -> Color(0xFF282828)
-                                                        else -> Color.Transparent
-                                                    },
-                                                    CircleShape
-                                                )
+                                                .background(chipBg, ytChipShape)
                                                 .tvClickable(
-                                                    shape = CircleShape,
-                                                    scaleOnFocus = 1.06f,
-                                                    borderWidth = 2.2.dp,
+                                                    shape = ytChipShape,
+                                                    scaleOnFocus = 1.05f,
+                                                    borderWidth = 2.dp,
                                                     accentColor = if (isTvUi) Color.White else NothingColors.Red
                                                 ) {
                                                     if (selectedCategory != cat) {
@@ -2897,18 +2905,13 @@ private fun NothingTubeApp() {
                                                         selectedCategory = cat
                                                     }
                                                 }
-                                                .padding(horizontal = if (isTvUi) 18.dp else 14.dp, vertical = if (isTvUi) 8.dp else 6.dp)
+                                                .padding(horizontal = if (isTvUi) 18.dp else 13.dp, vertical = if (isTvUi) 8.dp else 7.dp)
                                         ) {
                                             Text(
                                                 text = niceLabel,
-                                                color = when {
-                                                    isTvUi && sel -> Color(0xFF0F0F0F)
-                                                    isTvUi -> Color(0xFFEAEAEA)
-                                                    sel -> NothingColors.White
-                                                    else -> NothingColors.White.copy(alpha = 0.85f)
-                                                },
-                                                fontWeight = if (sel) FontWeight.Bold else FontWeight.SemiBold,
-                                                fontSize = if (isTvUi) 14.sp else 14.5.sp
+                                                color = chipFg,
+                                                fontWeight = FontWeight.Medium,
+                                                fontSize = 13.5.sp
                                             )
                                         }
                                     } else {

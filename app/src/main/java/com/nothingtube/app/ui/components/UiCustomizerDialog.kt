@@ -93,6 +93,7 @@ fun UiCustomizerDialog(
     val tabTitles = remember {
         mapOf(
             "feed" to "Лента",
+            "chats" to "Чаты",
             "shorts" to "Shorts",
             "downloads" to "Файлы",
             "profile" to "Профиль",
@@ -1151,16 +1152,10 @@ private fun CustomizerToggleRow(
             fontWeight = FontWeight.Medium,
             modifier = Modifier.weight(1f)
         )
-        Switch(
+        IosSwitch(
             checked = checked,
             onCheckedChange = onToggle,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = Color.White,
-                checkedTrackColor = NothingColors.Red,
-                uncheckedThumbColor = NothingColors.TextSecondary,
-                uncheckedTrackColor = NothingColors.Surface,
-                uncheckedBorderColor = NothingColors.Border
-            )
+            checkedTrackColor = Color(0xFF34C759)
         )
     }
 }
