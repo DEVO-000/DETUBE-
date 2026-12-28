@@ -59,9 +59,25 @@
           "$other": { ".validate": false }
         }
       },
+      "NT_BADGES": {
+        ".read": false,
+        "$videoId": {
+          ".read": "$videoId.matches(/^[a-zA-Z0-9_-]{11}$/)",
+          "$entryKey": {
+            ".write": "!data.exists()",
+            ".validate": "$entryKey.matches(/^[0-9a-f]{16}$/) && newData.hasChildren(['b', 'ts'])",
+            "cid": { ".validate": "newData.isString() && newData.val().length <= 80" },
+            "ak": { ".validate": "newData.isString() && newData.val().length <= 16" },
+            "th": { ".validate": "newData.isString() && newData.val().length <= 16" },
+            "b": { ".validate": "newData.isString() && (newData.val() == 'dev' || newData.val() == 'beta' || newData.val() == 'nt')" },
+            "ts": { ".validate": "newData.isNumber()" },
+            "$other": { ".validate": false }
+          }
+        }
+      },
       "$roomId": {
-        ".read": "$roomId != 'NT_CONFIG' && $roomId != 'NT_DEV_CFG' && $roomId != 'NT_DPI_REPORTS' && $roomId != 'NT_TV_PAIR' && $roomId != 'NT_BUGS' && $roomId.matches(/^[A-Za-z0-9_]{6,24}$/)",
-        ".write": "$roomId != 'NT_CONFIG' && $roomId != 'NT_DEV_CFG' && $roomId != 'NT_DPI_REPORTS' && $roomId != 'NT_TV_PAIR' && $roomId != 'NT_BUGS' && $roomId.matches(/^[A-Za-z0-9_]{6,24}$/)"
+        ".read": "$roomId != 'NT_CONFIG' && $roomId != 'NT_DEV_CFG' && $roomId != 'NT_DPI_REPORTS' && $roomId != 'NT_TV_PAIR' && $roomId != 'NT_BUGS' && $roomId != 'NT_BADGES' && $roomId.matches(/^[A-Za-z0-9_]{6,24}$/)",
+        ".write": "$roomId != 'NT_CONFIG' && $roomId != 'NT_DEV_CFG' && $roomId != 'NT_DPI_REPORTS' && $roomId != 'NT_TV_PAIR' && $roomId != 'NT_BUGS' && $roomId != 'NT_BADGES' && $roomId.matches(/^[A-Za-z0-9_]{6,24}$/)"
       }
     }
   }

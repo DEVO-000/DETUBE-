@@ -107,6 +107,8 @@ object YouTubeAccountApi {
         }
     }
 
+    fun resolveChannelId(channelUrl: String): String? = resolveChannelBrowseId(channelUrl)
+
     private fun resolveChannelBrowseId(channelUrl: String): String? {
         val direct = Regex("/channel/(UC[a-zA-Z0-9_-]{20,})").find(channelUrl)?.groupValues?.getOrNull(1)
         if (!direct.isNullOrBlank()) return direct

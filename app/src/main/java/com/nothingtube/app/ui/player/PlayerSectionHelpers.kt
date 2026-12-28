@@ -270,6 +270,19 @@ internal fun rememberPlayerMetaAndCommentsState(
                 val v = YouTubeInteractionsApi.fetchVideoVotes(videoId)
                 if (v.likes >= 0L || v.dislikes >= 0L) holder.fetchedVotes = v
             }
+            if (com.nothingtube.app.data.YouTubeAuthManager.isLoggedIn()) {
+                launch {
+                    delay(900L)
+                    val st = YouTubeInteractionsApi.fetchAuthenticatedVideoState(videoId)
+                    if (st != null) {
+                        val vKey = WatchHistoryManager.canonicalKey(videoUrl)
+                        WatchHistoryManager.setVideoReaction(vKey, st.userReaction)
+                        if (st.likeCount >= 0L && holder.fetchedVotes.likes < 0L) {
+                            holder.fetchedVotes = holder.fetchedVotes.copy(likes = st.likeCount)
+                        }
+                    }
+                }
+            }
             launch {
                 delay(2_100L)
                 val hm = YouTubeInteractionsApi.fetchVideoHeatmap(videoId)
@@ -517,7 +530,12 @@ internal fun PlayerPortraitFeedSection(
                             next == 1
                         )
                         if (!data.videoId.isNullOrBlank()) {
-                            scope.launch { YouTubeInteractionsApi.sendVideoReaction(data.videoId, next) }
+                            scope.launch {
+                                val ok = YouTubeInteractionsApi.sendVideoReaction(data.videoId, next)
+                                if (!ok && com.nothingtube.app.data.YouTubeAuthManager.isLoggedIn()) {
+                                    actions.onDownloadBanner("Не удалось синхронизировать лайк с YouTube — проверь аккаунт")
+                                }
+                            }
                         }
                     }
                 }

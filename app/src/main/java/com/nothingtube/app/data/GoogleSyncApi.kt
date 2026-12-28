@@ -153,11 +153,12 @@ object GoogleSyncApi {
 
     suspend fun sendSubscriptionAction(channelUrl: String?, subscribe: Boolean): Boolean {
         if (!YouTubeAuthManager.isLoggedIn() || channelUrl.isNullOrBlank()) return false
-        val channelId = Regex("channel/(UC[a-zA-Z0-9_-]+)").find(channelUrl)?.groupValues?.get(1)
-            ?: return false
         return try {
-            withTimeout(8_000L) {
+            withTimeout(10_000L) {
                 withContext(Dispatchers.IO) {
+                    val channelId = Regex("channel/(UC[a-zA-Z0-9_-]+)").find(channelUrl)?.groupValues?.get(1)
+                        ?: YouTubeAccountApi.resolveChannelId(channelUrl)
+                        ?: return@withContext false
                     val cookie = YouTubeAuthManager.getCookieString() ?: return@withContext false
                     val hash = YouTubeAuthManager.buildSapisidHash("https://www.youtube.com") ?: return@withContext false
                     val endpoint = if (subscribe) {
@@ -194,8 +195,10 @@ object GoogleSyncApi {
                         .header("X-YouTube-Client-Version", WEB_CLIENT_VERSION)
                         .build()
                     NetworkClient.probeHttpClient.newCall(req).execute().use { resp ->
-                        NetworkClient.log("Подписка ($subscribe) $channelId: HTTP ${resp.code}")
-                        resp.isSuccessful
+                        val body = resp.body?.string().orEmpty()
+                        val ok = resp.isSuccessful && !body.contains("\"error\"", ignoreCase = true)
+                        NetworkClient.log("Подписка ($subscribe) $channelId: HTTP ${resp.code} ok=$ok")
+                        ok
                     }
                 }
             }

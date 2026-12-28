@@ -58,7 +58,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Reply
+import androidx.compose.material.icons.rounded.Send
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ClosedCaption
 import androidx.compose.material.icons.rounded.DarkMode
@@ -799,9 +807,18 @@ internal fun YouTubeCommentsSheet(
     var replyNextPages by remember(videoUrl) { mutableStateOf(emptyMap<String, Page?>()) }
     var loadingReplies by remember(videoUrl) { mutableStateOf(emptySet<String>()) }
     var openReplyIds by remember(videoUrl) { mutableStateOf(emptySet<String>()) }
+    var localPostedComments by remember(videoUrl) { mutableStateOf(emptyList<CommentItem>()) }
+    var draftComment by remember(videoUrl) { mutableStateOf("") }
+    var replyTarget by remember(videoUrl) { mutableStateOf<CommentItem?>(null) }
+    var postingComment by remember(videoUrl) { mutableStateOf(false) }
+    var postStatusText by remember(videoUrl) { mutableStateOf<String?>(null) }
+    var postStatusError by remember(videoUrl) { mutableStateOf(false) }
 
-    val displayedComments = remember(comments, sortMode) {
-        if (sortMode == "popular") comments.sortedByDescending { it.likeCount } else comments
+    val allComments = remember(localPostedComments, comments) {
+        localPostedComments + comments.filter { c -> localPostedComments.none { it.id == c.id } }
+    }
+    val displayedComments = remember(allComments, sortMode) {
+        if (sortMode == "popular") allComments.sortedByDescending { it.likeCount } else allComments
     }
 
     val isYtComments = com.nothingtube.app.data.UiStyleManager.uiPreset.collectAsState().value == "youtube"
@@ -969,6 +986,7 @@ internal fun YouTubeCommentsSheet(
                 }
 
 
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 when {
                     isDisabled -> {
                         Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize().padding(24.dp)) {
@@ -1018,8 +1036,8 @@ internal fun YouTubeCommentsSheet(
                             modifier = Modifier.fillMaxSize()
                         ) { activeSort ->
                             val tabListState = rememberLazyListState()
-                            val tabComments = remember(comments, activeSort) {
-                                if (activeSort == "popular") comments.sortedByDescending { it.likeCount } else comments
+                            val tabComments = remember(allComments, activeSort) {
+                                if (activeSort == "popular") allComments.sortedByDescending { it.likeCount } else allComments
                             }
                             LazyColumn(
                                 state = tabListState,
@@ -1042,11 +1060,14 @@ internal fun YouTubeCommentsSheet(
                                 ) {
                                     YtCommentItemView(
                                         item = item,
-                                        reaction = commentReactions[item.id] ?: 0,
+                                        reaction = commentReactions[item.id] ?: item.myReaction,
                                         isReply = false,
                                         videoAuthorAvatarUrl = videoAuthorAvatarUrl,
                                         videoAuthorName = videoAuthorName,
                                         onReact = { r -> onReactComment(item.id, r) },
+                                        onReplyClick = if (!item.replyParams.isNullOrBlank()) {
+                                            { replyTarget = item; postStatusText = null }
+                                        } else null,
                                         onAuthorClick = {
                                             if (!item.authorUrl.isNullOrBlank()) {
                                                 onOpenAuthorChannel(item.authorUrl, item.author, item.avatarUrl)
@@ -1124,7 +1145,7 @@ internal fun YouTubeCommentsSheet(
                                                     repList.forEach { rep ->
                                                         YtCommentItemView(
                                                             item = rep,
-                                                            reaction = commentReactions[rep.id] ?: 0,
+                                                            reaction = commentReactions[rep.id] ?: rep.myReaction,
                                                             isReply = true,
                                                             videoAuthorAvatarUrl = videoAuthorAvatarUrl,
                                                             videoAuthorName = videoAuthorName,
@@ -1188,6 +1209,146 @@ internal fun YouTubeCommentsSheet(
                         }
                     }
                 }
+                }
+                if (!isDisabled) {
+                    val activeAcc by com.nothingtube.app.data.YouTubeAuthManager.activeAccount.collectAsState()
+                    val canPostNow = com.nothingtube.app.data.YouTubeAuthManager.isLoggedIn()
+                    val submitComment: () -> Unit = {
+                        if (!postingComment && draftComment.isNotBlank()) {
+                            if (!canPostNow) {
+                                postStatusError = true
+                                postStatusText = "Войдите в аккаунт Google, чтобы писать комментарии"
+                            } else {
+                                val textToSend = draftComment.trim()
+                                val targetRep = replyTarget
+                                postingComment = true
+                                postStatusText = null
+                                scope.launch {
+                                    val res = YouTubeInteractionsApi.postComment(videoUrl, textToSend, targetRep)
+                                    res.onSuccess { posted ->
+                                        draftComment = ""
+                                        replyTarget = null
+                                        postStatusError = false
+                                        postStatusText = "Опубликовано на YouTube"
+                                        NothingHaptics.confirm()
+                                        if (targetRep != null) {
+                                            val prevReps = expandedReplies[targetRep.id].orEmpty()
+                                            expandedReplies = expandedReplies + (targetRep.id to (prevReps + posted))
+                                            openReplyIds = openReplyIds + targetRep.id
+                                        } else {
+                                            localPostedComments = listOf(posted) + localPostedComments
+                                        }
+                                    }.onFailure { err ->
+                                        postStatusError = true
+                                        postStatusText = err.message ?: "Не удалось отправить комментарий"
+                                    }
+                                    postingComment = false
+                                }
+                            }
+                        }
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(if (isLight) Color(0xFFF6F7FB) else Color(0xFF14161E))
+                            .border(0.6.dp, if (isLight) Color(0xFFE4E6EE) else Color(0x18FFFFFF))
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        if (replyTarget != null) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth().padding(bottom = 5.dp)
+                            ) {
+                                Text(
+                                    text = "Ответ для ${replyTarget!!.author}",
+                                    color = accent,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Отмена ответа",
+                                    tint = NothingColors.TextSecondary,
+                                    modifier = Modifier.size(16.dp).clickable { replyTarget = null }
+                                )
+                            }
+                        }
+                        if (!postStatusText.isNullOrBlank()) {
+                            Text(
+                                text = postStatusText.orEmpty(),
+                                color = if (postStatusError) NothingColors.Red else YtGreen,
+                                fontSize = 11.sp,
+                                modifier = Modifier.padding(bottom = 5.dp)
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            YouTubeAvatar(
+                                name = activeAcc?.name ?: "Вы",
+                                avatarUrl = activeAcc?.avatarUrl,
+                                size = 30.dp,
+                                fontSize = 12.sp
+                            )
+                            OutlinedTextField(
+                                value = draftComment,
+                                onValueChange = { draftComment = it.take(1000); postStatusText = null },
+                                placeholder = {
+                                    Text(
+                                        text = when {
+                                            !canPostNow -> "Войдите в Google для комментариев"
+                                            replyTarget != null -> "Написать ответ..."
+                                            else -> "Написать комментарий..."
+                                        },
+                                        color = NothingColors.TextMuted,
+                                        fontSize = 13.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                singleLine = true,
+                                enabled = !postingComment,
+                                shape = CircleShape,
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                                keyboardActions = KeyboardActions(onSend = { submitComment() }),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedContainerColor = if (isLight) Color.White else Color(0xFF1D202B),
+                                    unfocusedContainerColor = if (isLight) Color.White else Color(0xFF1D202B),
+                                    focusedBorderColor = accent,
+                                    unfocusedBorderColor = Color.Transparent,
+                                    focusedTextColor = NothingColors.White,
+                                    unfocusedTextColor = NothingColors.White,
+                                    cursorColor = accent
+                                ),
+                                modifier = Modifier.weight(1f)
+                            )
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(if (draftComment.isNotBlank() && canPostNow && !postingComment) accent else NothingColors.SurfaceElevated)
+                                    .clickable(enabled = draftComment.isNotBlank() && !postingComment, onClick = submitComment)
+                            ) {
+                                if (postingComment) {
+                                    CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Send,
+                                        contentDescription = "Отправить",
+                                        tint = if (draftComment.isNotBlank() && canPostNow) Color.White else NothingColors.TextMuted,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -1201,6 +1362,7 @@ private fun YtCommentItemView(
     videoAuthorAvatarUrl: String?,
     videoAuthorName: String,
     onReact: (Int) -> Unit,
+    onReplyClick: (() -> Unit)? = null,
     onAuthorClick: () -> Unit,
     onSeekTimestamp: ((Float) -> Unit)? = null
 ) {
@@ -1249,7 +1411,8 @@ private fun YtCommentItemView(
         )
         Spacer(modifier = Modifier.width(11.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            val isChannelAuthor = item.isUploader || (videoAuthorName.isNotBlank() && item.author.removePrefix("@").equals(videoAuthorName.removePrefix("@"), ignoreCase = true))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 if (item.isPinned) {
                     Icon(
                         imageVector = Icons.Rounded.PushPin,
@@ -1257,20 +1420,70 @@ private fun YtCommentItemView(
                         tint = accent,
                         modifier = Modifier.size(12.dp)
                     )
-                    Spacer(modifier = Modifier.width(4.dp))
                 }
-                Text(
-                    text = item.author,
-                    color = NothingColors.TextSecondary,
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.clickable(onClick = onAuthorClick)
-                )
+                if (isChannelAuthor) {
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(if (isLightTheme) Color(0xFF222530) else Color(0xFFE6E8F0))
+                            .clickable(onClick = onAuthorClick)
+                            .padding(horizontal = 7.dp, vertical = 1.5.dp)
+                    ) {
+                        Text(
+                            text = item.author,
+                            color = if (isLightTheme) Color.White else Color(0xFF111318),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                } else {
+                    Text(
+                        text = item.author,
+                        color = NothingColors.TextSecondary,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false).clickable(onClick = onAuthorClick)
+                    )
+                }
+                if (item.isVerified) {
+                    Icon(
+                        imageVector = Icons.Rounded.CheckCircle,
+                        contentDescription = "Подтверждён",
+                        tint = NothingColors.TextSecondary,
+                        modifier = Modifier.size(12.5.dp)
+                    )
+                }
+                if (item.isMember) {
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color(0x2430D158))
+                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                    ) {
+                        Text("Спонсор", color = YtGreen, fontWeight = FontWeight.Bold, fontSize = 9.sp, maxLines = 1)
+                    }
+                }
+                if (item.clientBadge.isNotBlank()) {
+                    val (badgeLbl, badgeBg, badgeFg) = when (item.clientBadge) {
+                        "dev" -> Triple("DEV", Color(0xFFD71921), Color.White)
+                        "beta" -> Triple("BETA", Color(0xFF7C3AED), Color.White)
+                        else -> Triple("NT", if (isLightTheme) Color(0xFFE4E6EE) else Color(0xFF272B38), NothingColors.White)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(badgeBg)
+                            .padding(horizontal = 5.5.dp, vertical = 1.dp)
+                    ) {
+                        Text(badgeLbl, color = badgeFg, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 8.5.sp, maxLines = 1)
+                    }
+                }
                 if (item.dateText.isNotBlank()) {
                     val ruDate = remember(item.dateText) { com.nothingtube.app.data.YouTubeRepository.localizeRelativeDateRu(item.dateText) }
-                    Spacer(modifier = Modifier.width(6.dp))
                     Text(text = "• $ruDate", color = NothingColors.TextMuted, fontSize = 11.sp, maxLines = 1)
                 }
             }
@@ -1312,7 +1525,11 @@ private fun YtCommentItemView(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .clip(CircleShape)
-                        .bounceClickable(scaleDown = 0.90f) { onReact(if (reaction == 1) 0 else 1) }
+                        .bounceClickable(scaleDown = 0.90f) {
+                            val next = if (reaction == 1) 0 else 1
+                            onReact(next)
+                            scope.launch { YouTubeInteractionsApi.sendCommentReaction(item, next) }
+                        }
                         .padding(horizontal = 4.dp, vertical = 2.dp)
                 ) {
                     Icon(
@@ -1335,10 +1552,27 @@ private fun YtCommentItemView(
                 Box(
                     modifier = Modifier
                         .clip(CircleShape)
-                        .bounceClickable(scaleDown = 0.90f) { onReact(if (reaction == -1) 0 else -1) }
+                        .bounceClickable(scaleDown = 0.90f) {
+                            val next = if (reaction == -1) 0 else -1
+                            onReact(next)
+                            scope.launch { YouTubeInteractionsApi.sendCommentReaction(item, next) }
+                        }
                         .padding(4.dp)
                 ) {
                     Icon(imageVector = Icons.Rounded.ThumbDown, contentDescription = "Дизлайк", tint = dislikeColor, modifier = Modifier.size(15.dp))
+                }
+                if (!isReply && onReplyClick != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .bounceClickable(scaleDown = 0.92f, onClick = onReplyClick)
+                            .padding(horizontal = 5.dp, vertical = 2.dp)
+                    ) {
+                        Icon(Icons.Rounded.Reply, contentDescription = "Ответить", tint = NothingColors.TextSecondary, modifier = Modifier.size(14.dp))
+                        Spacer(modifier = Modifier.width(3.dp))
+                        Text("Ответить", color = NothingColors.TextSecondary, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+                    }
                 }
                 if (canTranslate) {
                     Row(

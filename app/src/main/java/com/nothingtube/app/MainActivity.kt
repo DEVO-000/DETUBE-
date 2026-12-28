@@ -641,7 +641,11 @@ class MainActivity : ComponentActivity() {
         )
         setContent {
             NothingTubeTheme {
-                NothingTubeApp()
+                if (com.nothingtube.app.ui.components.isTvBuildOnPhoneOrTablet(this@MainActivity)) {
+                    com.nothingtube.app.ui.components.TvWrongDeviceGuardScreen()
+                } else {
+                    NothingTubeApp()
+                }
             }
         }
     }
