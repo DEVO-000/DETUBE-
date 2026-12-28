@@ -30,8 +30,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -90,6 +93,7 @@ import com.nothingtube.app.data.SocialFriendsManager
 import com.nothingtube.app.data.UserLibraryManager
 import com.nothingtube.app.data.VideoCardItem
 import com.nothingtube.app.data.WatchHistoryManager
+import com.nothingtube.app.ui.components.YouTubeAvatar
 import com.nothingtube.app.ui.components.bounceClickable
 import com.nothingtube.app.ui.theme.NothingColors
 import kotlinx.coroutines.delay
@@ -166,7 +170,10 @@ fun FriendsChatScreen(
         }
     }
 
-    val bottomPad = if (hasMiniPlayer) 184.dp else 108.dp
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val imeOpen = WindowInsets.ime.getBottom(density) > 0
+    val bottomPad = if (hasMiniPlayer) 238.dp else 108.dp
+    val chatBottomPad = if (imeOpen) 10.dp else bottomPad
     val glassCardBg = if (isLight) NothingColors.Surface else Color(0xE8111118)
     val glassBorder = remember(isLight) {
         Brush.verticalGradient(
@@ -209,7 +216,8 @@ fun FriendsChatScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = bottomPad)
+                    .imePadding()
+                    .padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = chatBottomPad)
             ) {
                 Surface(
                     shape = RoundedCornerShape(20.dp),
@@ -235,21 +243,13 @@ fun FriendsChatScreen(
                         ) {
                             Icon(Icons.Rounded.ArrowBack, contentDescription = "Назад", tint = NothingColors.White, modifier = Modifier.size(18.dp))
                         }
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(NothingColors.Red.copy(alpha = 0.22f))
-                                .border(1.2.dp, if (activeFriend.isOnline) Color(0xFF30D158) else NothingColors.Border, CircleShape)
-                        ) {
-                            Text(
-                                text = activeFriend.name.take(1).uppercase(),
-                                color = NothingColors.White,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 15.sp
-                            )
-                        }
+                        YouTubeAvatar(
+                            name = activeFriend.name,
+                            avatarUrl = activeFriend.avatarUrl,
+                            size = 38.dp,
+                            fontSize = 15.sp,
+                            borderColor = if (activeFriend.isOnline) Color(0xFF30D158) else NothingColors.Border
+                        )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = activeFriend.name,
@@ -279,19 +279,27 @@ fun FriendsChatScreen(
                                     .background(if (activeFriend.currentRoomCode.isNotBlank()) Color(0xFF30D158) else NothingColors.Red)
                                     .bounceClickable(enabled = !busy, scaleDown = 0.94f, haptic = false) {
                                         if (activeFriend.currentRoomCode.isNotBlank()) {
-                                            NothingHaptics.confirm()
-                                            val placeholder = VideoCardItem(
-                                                id = "room_${activeFriend.currentRoomCode}",
-                                                url = "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-                                                title = activeFriend.currentVideoTitle.ifBlank { "Комната ${activeFriend.currentRoomCode}" },
-                                                channel = activeFriend.name,
-                                                avatarUrl = null,
-                                                thumbnailUrl = null,
-                                                durationText = "",
-                                                metaText = "ВМЕСТЕ",
-                                                isLive = false
-                                            )
-                                            onJoinRoom(activeFriend.currentRoomCode, placeholder)
+                                            busy = true
+                                            scope.launch {
+                                                val res = com.nothingtube.app.data.WatchPartyManager.joinRoom(activeFriend.currentRoomCode)
+                                                res.onSuccess { st ->
+                                                    NothingHaptics.confirm()
+                                                    val realUrl = st.videoUrl.ifBlank { "https://www.youtube.com/watch?v=${st.videoId}" }
+                                                    val roomCard = VideoCardItem(
+                                                        id = realUrl,
+                                                        url = realUrl,
+                                                        title = st.title.ifBlank { activeFriend.currentVideoTitle.ifBlank { "Комната ${activeFriend.currentRoomCode}" } },
+                                                        channel = st.channel.ifBlank { activeFriend.name },
+                                                        avatarUrl = activeFriend.avatarUrl,
+                                                        thumbnailUrl = st.thumbnailUrl.takeIf { it.isNotBlank() },
+                                                        durationText = "",
+                                                        metaText = "ВМЕСТЕ",
+                                                        isLive = false
+                                                    )
+                                                    onJoinRoom(activeFriend.currentRoomCode, roomCard)
+                                                }
+                                                busy = false
+                                            }
                                         } else if (currentVideo != null) {
                                             busy = true
                                             scope.launch {
@@ -893,29 +901,17 @@ fun FriendsChatScreen(
                                         }
                                 ) {
                                     Box(contentAlignment = Alignment.Center, modifier = Modifier.size(56.dp)) {
-                                        Box(
-                                            contentAlignment = Alignment.Center,
-                                            modifier = Modifier
-                                                .size(54.dp)
-                                                .clip(CircleShape)
-                                                .background(if (f.currentRoomCode.isNotBlank()) Color(0x2830D158) else NothingColors.SurfaceElevated)
-                                                .border(
-                                                    2.dp,
-                                                    when {
-                                                        f.currentRoomCode.isNotBlank() -> Color(0xFF30D158)
-                                                        f.isOnline -> NothingColors.Red
-                                                        else -> NothingColors.Border
-                                                    },
-                                                    CircleShape
-                                                )
-                                        ) {
-                                            Text(
-                                                text = f.name.take(1).uppercase(),
-                                                color = NothingColors.White,
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 18.sp
-                                            )
-                                        }
+                                        YouTubeAvatar(
+                                            name = f.name,
+                                            avatarUrl = f.avatarUrl,
+                                            size = 54.dp,
+                                            fontSize = 18.sp,
+                                            borderColor = when {
+                                                f.currentRoomCode.isNotBlank() -> Color(0xFF30D158)
+                                                f.isOnline -> NothingColors.Red
+                                                else -> NothingColors.Border
+                                            }
+                                        )
                                         if (f.isOnline) {
                                             Box(
                                                 modifier = Modifier
@@ -1021,21 +1017,13 @@ fun FriendsChatScreen(
                                 modifier = Modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = 12.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center, modifier = Modifier.size(46.dp)) {
-                                    Box(
-                                        contentAlignment = Alignment.Center,
-                                        modifier = Modifier
-                                            .size(44.dp)
-                                            .clip(CircleShape)
-                                            .background(NothingColors.SurfaceElevated)
-                                            .border(1.2.dp, if (friend.isOnline) Color(0xFF30D158) else NothingColors.Border, CircleShape)
-                                    ) {
-                                        Text(
-                                            text = friend.name.take(1).uppercase(),
-                                            color = NothingColors.White,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 16.sp
-                                        )
-                                    }
+                                    YouTubeAvatar(
+                                        name = friend.name,
+                                        avatarUrl = friend.avatarUrl,
+                                        size = 44.dp,
+                                        fontSize = 16.sp,
+                                        borderColor = if (friend.isOnline) Color(0xFF30D158) else NothingColors.Border
+                                    )
                                     if (friend.isOnline) {
                                         Box(
                                             modifier = Modifier

@@ -295,27 +295,19 @@ fun NewYearSnowDriftsOverlay(
         animationSpec = tween(220),
         label = "snowDriftIntensity"
     )
-    var accumSec by remember(instantPreview) {
+    val accumState = remember(instantPreview) {
         mutableFloatStateOf(if (instantPreview) 220f else SnowDriftSessionState.accumulatedSec)
     }
     LaunchedEffect(instantPreview) {
         if (instantPreview) return@LaunchedEffect
-        var lastNs = 0L
-        while (accumSec < 360f) {
-            withFrameNanos { frameNs ->
-                if (lastNs != 0L) {
-                    val dt = ((frameNs - lastNs) / 1_000_000_000f).coerceIn(0f, 0.05f)
-                    val rate = curSpeed * (0.55f + curIntensity * 0.65f)
-                    val next = (SnowDriftSessionState.accumulatedSec + dt * rate).coerceAtMost(360f)
-                    SnowDriftSessionState.accumulatedSec = next
-                    accumSec = next
-                }
-                lastNs = frameNs
-            }
+        while (accumState.floatValue < 360f) {
+            kotlinx.coroutines.delay(250L)
+            val rate = curSpeed * (0.55f + curIntensity * 0.65f)
+            val next = (SnowDriftSessionState.accumulatedSec + 0.25f * rate).coerceAtMost(360f)
+            SnowDriftSessionState.accumulatedSec = next
+            accumState.floatValue = next
         }
     }
-    val norm = (accumSec / 360f).coerceIn(0f, 1f)
-    val growth = if (instantPreview) 0.80f else (0.08f + 0.92f * sqrt(norm)).coerceIn(0.08f, 1f)
     val maxBoxDp = if (instantPreview) 54.dp else if (liteMode) 88.dp else 132.dp
     val targetPeakDp = if (instantPreview) {
         (10f + animIntensity * 28f).dp
@@ -324,12 +316,23 @@ fun NewYearSnowDriftsOverlay(
     } else {
         (20f + animIntensity * 72f).dp
     }
+    val backPath = remember { Path() }
+    val frontTop = remember { Path() }
+    val frontFill = remember { Path() }
     Canvas(
         modifier = modifier
             .fillMaxWidth()
             .height(maxBoxDp)
     ) {
-        drawSnowDrifts(growth = growth, maxPeakPx = targetPeakDp.toPx().coerceAtMost(size.height * 0.95f))
+        val norm = (accumState.floatValue / 360f).coerceIn(0f, 1f)
+        val growth = if (instantPreview) 0.80f else (0.08f + 0.92f * sqrt(norm)).coerceIn(0.08f, 1f)
+        drawSnowDrifts(
+            growth = growth,
+            maxPeakPx = targetPeakDp.toPx().coerceAtMost(size.height * 0.95f),
+            backPath = backPath,
+            frontTop = frontTop,
+            frontFill = frontFill
+        )
     }
 }
 
@@ -460,19 +463,24 @@ fun SnowSettingsPreviewCard(
     }
 }
 
-private fun DrawScope.drawSnowDrifts(growth: Float, maxPeakPx: Float) {
+private fun DrawScope.drawSnowDrifts(
+    growth: Float,
+    maxPeakPx: Float,
+    backPath: Path = Path(),
+    frontTop: Path = Path(),
+    frontFill: Path = Path()
+) {
     val w = size.width
     val h = size.height
     if (w <= 1f || h <= 1f) return
     val peak = maxPeakPx * growth
-    val backPath = Path().apply {
-        moveTo(0f, h)
-        lineTo(0f, h - peak * 0.58f)
-        cubicTo(w * 0.16f, h - peak * 1.05f, w * 0.34f, h - peak * 0.36f, w * 0.52f, h - peak * 0.72f)
-        cubicTo(w * 0.70f, h - peak * 1.08f, w * 0.86f, h - peak * 0.45f, w, h - peak * 0.82f)
-        lineTo(w, h)
-        close()
-    }
+    backPath.reset()
+    backPath.moveTo(0f, h)
+    backPath.lineTo(0f, h - peak * 0.58f)
+    backPath.cubicTo(w * 0.16f, h - peak * 1.05f, w * 0.34f, h - peak * 0.36f, w * 0.52f, h - peak * 0.72f)
+    backPath.cubicTo(w * 0.70f, h - peak * 1.08f, w * 0.86f, h - peak * 0.45f, w, h - peak * 0.82f)
+    backPath.lineTo(w, h)
+    backPath.close()
     drawPath(
         path = backPath,
         brush = Brush.verticalGradient(
@@ -481,17 +489,15 @@ private fun DrawScope.drawSnowDrifts(growth: Float, maxPeakPx: Float) {
             endY = h
         )
     )
-    val frontTop = Path().apply {
-        moveTo(0f, h - peak * 0.42f)
-        cubicTo(w * 0.12f, h - peak * 0.78f, w * 0.26f, h - peak * 0.22f, w * 0.44f, h - peak * 0.56f)
-        cubicTo(w * 0.60f, h - peak * 0.86f, w * 0.78f, h - peak * 0.28f, w, h - peak * 0.62f)
-    }
-    val frontFill = Path().apply {
-        addPath(frontTop)
-        lineTo(w, h)
-        lineTo(0f, h)
-        close()
-    }
+    frontTop.reset()
+    frontTop.moveTo(0f, h - peak * 0.42f)
+    frontTop.cubicTo(w * 0.12f, h - peak * 0.78f, w * 0.26f, h - peak * 0.22f, w * 0.44f, h - peak * 0.56f)
+    frontTop.cubicTo(w * 0.60f, h - peak * 0.86f, w * 0.78f, h - peak * 0.28f, w, h - peak * 0.62f)
+    frontFill.reset()
+    frontFill.addPath(frontTop)
+    frontFill.lineTo(w, h)
+    frontFill.lineTo(0f, h)
+    frontFill.close()
     drawPath(
         path = frontFill,
         brush = Brush.verticalGradient(

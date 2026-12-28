@@ -113,11 +113,17 @@ fun ProfileScreen(
     val historyListState = rememberLazyListState()
     val watchLaterList by UserLibraryManager.watchLater.collectAsState()
     val likedList by UserLibraryManager.likedVideos.collectAsState()
-    var cloudItems by remember(isLoggedIn) { mutableStateOf(emptyList<VideoCardItem>()) }
-    var cloudContinuation by remember(isLoggedIn) { mutableStateOf<String?>(null) }
-    var cloudLoading by remember(isLoggedIn) { mutableStateOf(isLoggedIn) }
-    var cloudLoadingMore by remember(isLoggedIn) { mutableStateOf(false) }
-    var subsSyncing by remember(isLoggedIn) { mutableStateOf(false) }
+    val activeAccount by com.nothingtube.app.data.YouTubeAuthManager.activeAccount.collectAsState()
+    val myFriendCode by com.nothingtube.app.data.SocialFriendsManager.myFriendCode.collectAsState()
+    val cloudProfileStatus by com.nothingtube.app.data.CloudProfileManager.syncStatus.collectAsState()
+    val cloudProfileSyncing by com.nothingtube.app.data.CloudProfileManager.isSyncing.collectAsState()
+    val accKey = activeAccount?.id
+    val hasCachedCloud = isLoggedIn && com.nothingtube.app.data.AppSessionCache.cachedProfileHistoryAccountId == accKey && com.nothingtube.app.data.AppSessionCache.profileCloudHistory.isNotEmpty()
+    var cloudItems by remember(isLoggedIn, accKey) { mutableStateOf(if (hasCachedCloud) com.nothingtube.app.data.AppSessionCache.profileCloudHistory else emptyList()) }
+    var cloudContinuation by remember(isLoggedIn, accKey) { mutableStateOf(if (hasCachedCloud) com.nothingtube.app.data.AppSessionCache.profileCloudHistoryCont else null) }
+    var cloudLoading by remember(isLoggedIn, accKey) { mutableStateOf(isLoggedIn && !hasCachedCloud) }
+    var cloudLoadingMore by remember(isLoggedIn, accKey) { mutableStateOf(false) }
+    var subsSyncing by remember(isLoggedIn, accKey) { mutableStateOf(false) }
     var refreshNonce by remember { mutableStateOf(0) }
     var profileSection by remember { mutableStateOf("overview") }
     var historySearch by remember { mutableStateOf("") }
@@ -128,7 +134,7 @@ fun ProfileScreen(
     var handoffBusy by remember { mutableStateOf(false) }
     var handoffErr by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(isLoggedIn, refreshNonce) {
+    LaunchedEffect(isLoggedIn, accKey, refreshNonce) {
         if (!isLoggedIn) {
             cloudItems = emptyList()
             cloudContinuation = null
@@ -136,23 +142,40 @@ fun ProfileScreen(
             subsSyncing = false
             return@LaunchedEffect
         }
-        launch {
-            subsSyncing = true
-            try {
-                val googleSubs = GoogleSyncApi.fetchGoogleSubscriptions()
-                if (googleSubs.isNotEmpty()) {
-                    WatchHistoryManager.mergeCloudSubscriptions(googleSubs)
-                }
-            } catch (_: Throwable) {
-            } finally {
-                subsSyncing = false
+        if (refreshNonce > 0) {
+            activeAccount?.let { acc ->
+                com.nothingtube.app.data.CloudProfileManager.syncForGoogleAccountAsync(acc.name, acc.handle, acc.avatarUrl, force = true)
             }
+        }
+        if (refreshNonce > 0 || com.nothingtube.app.data.AppSessionCache.cachedSubsSyncedAccountId != accKey) {
+            launch {
+                subsSyncing = true
+                try {
+                    val googleSubs = GoogleSyncApi.fetchGoogleSubscriptions()
+                    if (googleSubs.isNotEmpty()) {
+                        WatchHistoryManager.mergeCloudSubscriptions(googleSubs)
+                        com.nothingtube.app.data.AppSessionCache.cachedSubsSyncedAccountId = accKey
+                    }
+                } catch (_: Throwable) {
+                } finally {
+                    subsSyncing = false
+                }
+            }
+        }
+        if (refreshNonce == 0 && com.nothingtube.app.data.AppSessionCache.cachedProfileHistoryAccountId == accKey && com.nothingtube.app.data.AppSessionCache.profileCloudHistory.isNotEmpty()) {
+            cloudItems = com.nothingtube.app.data.AppSessionCache.profileCloudHistory
+            cloudContinuation = com.nothingtube.app.data.AppSessionCache.profileCloudHistoryCont
+            cloudLoading = false
+            return@LaunchedEffect
         }
         cloudLoading = true
         try {
             val page = YouTubeAccountApi.fetchHistoryFeed()
             cloudItems = page.items
             cloudContinuation = page.continuation
+            com.nothingtube.app.data.AppSessionCache.profileCloudHistory = page.items
+            com.nothingtube.app.data.AppSessionCache.profileCloudHistoryCont = page.continuation
+            com.nothingtube.app.data.AppSessionCache.cachedProfileHistoryAccountId = accKey
         } catch (ce: CancellationException) {
             throw ce
         } catch (_: Throwable) {
@@ -458,22 +481,28 @@ fun ProfileScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Box(modifier = Modifier.size(56.dp)) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .clip(CircleShape)
-                                    .background(NothingColors.SurfaceElevated)
-                                    .border(1.5.dp, NothingColors.Border, CircleShape)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Person,
-                                    contentDescription = "Профиль",
-                                    tint = NothingColors.White,
-                                    modifier = Modifier.size(28.dp)
-                                )
+                        val profileName = activeAccount?.name?.takeIf { it.isNotBlank() } ?: if (isLoggedIn) "Мой профиль" else "Гость"
+                        val profileSub = if (isLoggedIn) {
+                            val handlePart = activeAccount?.handle?.takeIf { it.isNotBlank() }
+                            val idPart = myFriendCode.takeIf { it.length == 6 }?.let { "ID: $it" }
+                            when {
+                                cloudProfileSyncing || subsSyncing || cloudLoading -> "Синхронизация…"
+                                !handlePart.isNullOrBlank() && !idPart.isNullOrBlank() -> "$handlePart • $idPart"
+                                cloudProfileStatus.isNotBlank() && !idPart.isNullOrBlank() -> "$cloudProfileStatus • $idPart"
+                                !idPart.isNullOrBlank() -> "Единый профиль • $idPart"
+                                else -> "Google подключён"
                             }
+                        } else {
+                            "Локальный режим • ID: ${myFriendCode.ifBlank { "—" }}"
+                        }
+                        Box(modifier = Modifier.size(56.dp)) {
+                            YouTubeAvatar(
+                                name = profileName,
+                                avatarUrl = activeAccount?.avatarUrl,
+                                size = 56.dp,
+                                fontSize = 22.sp,
+                                borderColor = NothingColors.Border
+                            )
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.BottomEnd)
@@ -490,7 +519,7 @@ fun ProfileScreen(
 
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = if (isLoggedIn) "Мой профиль" else "Гость",
+                                text = profileName,
                                 color = NothingColors.White,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 19.sp,
@@ -499,11 +528,7 @@ fun ProfileScreen(
                             )
                             Spacer(modifier = Modifier.height(3.dp))
                             Text(
-                                text = if (isLoggedIn) {
-                                    if (subsSyncing || cloudLoading) "Синхронизация…" else "Google подключён"
-                                } else {
-                                    "Локальный режим • без аккаунта"
-                                },
+                                text = profileSub,
                                 color = NothingColors.TextSecondary,
                                 fontSize = 12.sp,
                                 maxLines = 1,
@@ -521,7 +546,7 @@ fun ProfileScreen(
                                     .border(1.dp, NothingColors.Border, CircleShape)
                                     .clickable { refreshNonce++ }
                             ) {
-                                if (subsSyncing || cloudLoading) {
+                                if (cloudProfileSyncing || subsSyncing || cloudLoading) {
                                     CircularProgressIndicator(
                                         color = NothingColors.Red,
                                         strokeWidth = 2.dp,
@@ -1117,7 +1142,7 @@ private fun ProfileUsageStatsCard(modifier: Modifier = Modifier) {
     LaunchedEffect(Unit) {
         while (true) {
             com.nothingtube.app.data.UsageStatsManager.flushActiveSession()
-            kotlinx.coroutines.delay(5_000L)
+            kotlinx.coroutines.delay(30_000L)
         }
     }
     val totalMediaSec = stats.totalWatchSec + stats.sponsorSavedSec

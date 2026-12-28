@@ -27,6 +27,9 @@ object NativeVpnEngine {
 
     @Volatile private var process: Process? = null
     @Volatile private var activeConfigFile: File? = null
+    @Volatile private var activeKeySnapshot: String = ""
+    @Volatile private var activeInsecureSnapshot: Boolean = false
+    @Volatile private var activeNodeIdxSnapshot: Int = -1
     @Volatile var activePort: Int = 0
         private set
     @Volatile var sessionUser: String = ""
@@ -202,6 +205,14 @@ object NativeVpnEngine {
     @Synchronized
     fun start(context: Context, rawKeyOrBundle: String, allowInsecureTls: Boolean, selectedIndex: Int = CustomProxyEngine.selectedVpnNodeIndex.value): Int {
         val appCtx = context.applicationContext
+        val curProc = process
+        if (curProc != null && curProc.isAlive && activePort > 0 &&
+            activeKeySnapshot == rawKeyOrBundle &&
+            activeInsecureSnapshot == allowInsecureTls &&
+            activeNodeIdxSnapshot == selectedIndex
+        ) {
+            return activePort
+        }
         stop()
         lastError = null
         synchronized(recentLogs) { recentLogs.clear() }
@@ -241,6 +252,9 @@ object NativeVpnEngine {
         }
         process = proc
         activeConfigFile = cfgFile
+        activeKeySnapshot = rawKeyOrBundle
+        activeInsecureSnapshot = allowInsecureTls
+        activeNodeIdxSnapshot = selectedIndex
         activePort = port
         sessionUser = user
         sessionPass = pass
@@ -259,6 +273,7 @@ object NativeVpnEngine {
         val cur = process
         process = null
         activePort = 0
+        activeKeySnapshot = ""
         sessionUser = ""
         sessionPass = ""
         if (cur != null) killProcess(cur)

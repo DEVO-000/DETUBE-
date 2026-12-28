@@ -102,8 +102,10 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
     var sendingDpiReport by remember { mutableStateOf(false) }
     var dpiReportStatus by remember { mutableStateOf<String?>(null) }
     var proxyInput by remember { mutableStateOf("") }
+    var showProxySecret by remember { mutableStateOf(false) }
     var proxyDefType by remember { mutableStateOf(com.nothingtube.app.data.CustomProxyType.SOCKS5) }
     var vpnKeyInput by remember { mutableStateOf("") }
+    var showVpnSecret by remember { mutableStateOf(false) }
     var customStatus by remember { mutableStateOf<String?>(null) }
     var customStatusErr by remember { mutableStateOf(false) }
     var customTesting by remember { mutableStateOf(false) }
@@ -299,7 +301,17 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
                                 onValueChange = { proxyInput = it; customStatus = null },
                                 placeholder = { Text("socks5://user:pass@host:port или host:port", color = NothingColors.TextMuted, fontSize = 11.sp) },
                                 singleLine = true,
-                                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                                visualTransformation = if (showProxySecret) androidx.compose.ui.text.input.VisualTransformation.None else androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                                trailingIcon = {
+                                    Text(
+                                        text = if (showProxySecret) "СКР" else "ПОК",
+                                        color = NothingColors.TextSecondary,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 9.sp,
+                                        modifier = Modifier.clickable { showProxySecret = !showProxySecret }.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                },
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.fillMaxWidth()
                             )
@@ -366,7 +378,17 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
                                 onValueChange = { vpnKeyInput = it; customStatus = null },
                                 placeholder = { Text("Ключ (vless/vmess/hy2/ss/trojan) или https:// подписка", color = NothingColors.TextMuted, fontSize = 10.5.sp) },
                                 singleLine = true,
-                                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                                visualTransformation = if (showVpnSecret) androidx.compose.ui.text.input.VisualTransformation.None else androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                                trailingIcon = {
+                                    Text(
+                                        text = if (showVpnSecret) "СКР" else "ПОК",
+                                        color = NothingColors.TextSecondary,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 9.sp,
+                                        modifier = Modifier.clickable { showVpnSecret = !showVpnSecret }.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                },
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.fillMaxWidth()
                             )
@@ -464,7 +486,10 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
                                 }
                             }
                             if (showNodePicker && vpnNodeLabels.size > 1) {
-                                Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.fillMaxWidth().heightIn(max = 220.dp).verticalScroll(rememberScrollState())
+                                ) {
                                     val autoSel = selectedNodeIdx < 0
                                     Box(
                                         modifier = Modifier.fillMaxWidth()
@@ -479,7 +504,7 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
                                     ) {
                                         Text("Авто (urltest — лучший живой узел)", color = if (autoSel) Color(0xFF30D158) else NothingColors.White, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
                                     }
-                                    vpnNodeLabels.take(15).forEachIndexed { idx, lbl ->
+                                    vpnNodeLabels.forEachIndexed { idx, lbl ->
                                         val sel = selectedNodeIdx == idx
                                         Box(
                                             modifier = Modifier.fillMaxWidth()
@@ -1140,7 +1165,9 @@ fun DevConsoleDialog(
     var diagRunning by remember { mutableStateOf(false) }
     var diagLines by remember { mutableStateOf<List<String>>(emptyList()) }
     var logs by remember { mutableStateOf<List<String>>(emptyList()) }
+    var logSearch by remember { mutableStateOf("") }
     var statusNote by remember { mutableStateOf<String?>(null) }
+    var statusIsError by remember { mutableStateOf(false) }
     var showPassChange by remember { mutableStateOf(false) }
     var newPassInput by remember { mutableStateOf("") }
     var confirmResetStats by remember { mutableStateOf(false) }
@@ -1154,15 +1181,26 @@ fun DevConsoleDialog(
 
     fun fmtMb(bytes: Long): String = String.format(java.util.Locale.US, "%.1f МБ", bytes / (1024.0 * 1024.0))
 
+    fun setStatus(msg: String, isErr: Boolean = false) {
+        statusNote = msg
+        statusIsError = isErr
+    }
+
     fun refreshMetrics() {
         com.nothingtube.app.data.UsageStatsManager.flushActiveSession()
         logs = com.nothingtube.app.data.NetworkClient.getLogs()
-        thumbCacheBytes = NothingImageLoader.getDiskCacheSizeBytes(context)
-        apkCacheBytes = try {
-            val d = java.io.File(context.cacheDir, "updates")
-            if (!d.exists()) 0L else d.listFiles()?.filter { it.isFile }?.sumOf { it.length() } ?: 0L
-        } catch (_: Throwable) { 0L }
         memTick++
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val thumbSz = NothingImageLoader.getDiskCacheSizeBytes(context)
+            val apkSz = try {
+                val d = java.io.File(context.cacheDir, "updates")
+                if (!d.exists()) 0L else d.listFiles()?.filter { it.isFile }?.sumOf { it.length() } ?: 0L
+            } catch (_: Throwable) { 0L }
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                thumbCacheBytes = thumbSz
+                apkCacheBytes = apkSz
+            }
+        }
     }
 
     LaunchedEffect(lockSeconds) {
@@ -1196,7 +1234,7 @@ fun DevConsoleDialog(
     }
 
     val isTvDev = remember { com.nothingtube.app.ui.theme.isTvModeActive(context) }
-    val devMaxH = (LocalConfiguration.current.screenHeightDp * 0.82f).coerceIn(380f, 760f).dp
+    val devMaxH = (LocalConfiguration.current.screenHeightDp * 0.92f).coerceIn(440f, 880f).dp
     val devAccent = readableDevAccent(NothingColors.Red, NothingColors.isLightTheme)
     val devBtnText = if (NothingColors.Red.luminance() > 0.62f) Color.Black else Color.White
     Dialog(
@@ -1300,7 +1338,7 @@ fun DevConsoleDialog(
                         kbController?.show()
                         try {
                             val imm = context.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager
-                            imm?.showSoftInput(localView, android.view.inputmethod.InputMethodManager.SHOW_FORCED)
+                            imm?.showSoftInput(localView, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
                         } catch (_: Throwable) {}
                     }
                     fun attemptUnlock() {
@@ -1484,10 +1522,15 @@ fun DevConsoleDialog(
                     when (activeTab) {
                         "acl" -> {
                             val aclEntries by com.nothingtube.app.data.DevModeManager.userAcl.collectAsState()
+                            val friendsList by com.nothingtube.app.data.SocialFriendsManager.friends.collectAsState()
+                            val myFc by com.nothingtube.app.data.SocialFriendsManager.myFriendCode.collectAsState()
+                            val activeAcc by com.nothingtube.app.data.YouTubeAuthManager.activeAccount.collectAsState()
+                            val cloudProfStatus by com.nothingtube.app.data.CloudProfileManager.syncStatus.collectAsState()
                             var aclTarget by remember { mutableStateOf("") }
                             var aclBadge by remember { mutableStateOf("VIP") }
                             var aclColor by remember { mutableStateOf("#D97706") }
                             var aclBeta by remember { mutableStateOf(true) }
+                            var aclSearch by remember { mutableStateOf("") }
                             var aclBusy by remember { mutableStateOf(false) }
                             var aclNote by remember { mutableStateOf<String?>(null) }
                             val presets = listOf(
@@ -1500,7 +1543,63 @@ fun DevConsoleDialog(
                                 Triple("NT", "NT", "#272B38")
                             )
                             val palette = listOf("#D71921", "#7C3AED", "#D97706", "#0284C7", "#16A34A", "#EC4899", "#F8FAFC")
+                            val previewBg = try { Color(android.graphics.Color.parseColor(aclColor)) } catch (_: Throwable) { Color(0xFFD71921) }
+                            val previewFg = if ((0.2126f * previewBg.red + 0.7152f * previewBg.green + 0.0722f * previewBg.blue) > 0.62f) Color.Black else Color.White
+                            val filteredAcl = remember(aclEntries, aclSearch) {
+                                val q = aclSearch.trim()
+                                if (q.isEmpty()) aclEntries else aclEntries.filter {
+                                    it.rawTarget.contains(q, true) || it.badge.contains(q, true)
+                                }
+                            }
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(NothingColors.SurfaceElevated)
+                                        .border(1.dp, NothingColors.Border, RoundedCornerShape(14.dp))
+                                        .padding(11.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = "ЕДИНЫЙ ПРОФИЛЬ",
+                                            color = devAccent,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 10.sp
+                                        )
+                                        Text(
+                                            text = "СИНК",
+                                            color = Color(0xFF30D158),
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 10.sp,
+                                            modifier = Modifier.clickable {
+                                                activeAcc?.let { a ->
+                                                    com.nothingtube.app.data.CloudProfileManager.syncForGoogleAccountAsync(a.name, a.handle, a.avatarUrl, force = true)
+                                                    aclNote = "Синхронизация профиля запущена"
+                                                }
+                                            }
+                                        )
+                                    }
+                                    Text(
+                                        text = "Твой ID: ${com.nothingtube.app.data.DevModeManager.getCurrentUserIdentifiersSummary()}",
+                                        color = NothingColors.White,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 10.5.sp
+                                    )
+                                    Text(
+                                        text = cloudProfStatus.ifBlank { "Локальный режим" },
+                                        color = Color(0xFF30D158),
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 10.sp
+                                    )
+                                }
                                 Text(
                                     text = "ВЫДАЧА БЕЙДЖЕЙ И БЕТА-ДОСТУПА",
                                     color = NothingColors.White,
@@ -1508,12 +1607,36 @@ fun DevConsoleDialog(
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 11.sp
                                 )
-                                Text(
-                                    text = "Твой ID: ${com.nothingtube.app.data.DevModeManager.getCurrentUserIdentifiersSummary()}",
-                                    color = NothingColors.TextMuted,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 10.sp
-                                )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                                ) {
+                                    val selfTarget = activeAcc?.handle?.takeIf { it.isNotBlank() } ?: myFc.takeIf { it.length == 6 }?.let { "USR$it" }.orEmpty()
+                                    if (selfTarget.isNotBlank()) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(NothingColors.Red.copy(alpha = 0.2f))
+                                                .border(1.dp, NothingColors.Red.copy(alpha = 0.6f), CircleShape)
+                                                .clickable { aclTarget = selfTarget }
+                                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                                        ) {
+                                            Text("Я: $selfTarget", color = NothingColors.White, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                    friendsList.take(8).forEach { fr ->
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(NothingColors.SurfaceElevated)
+                                                .border(1.dp, NothingColors.Border, CircleShape)
+                                                .clickable { aclTarget = "USR${fr.code}" }
+                                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                                        ) {
+                                            Text("${fr.name} (${fr.code})", color = NothingColors.White, fontSize = 10.5.sp)
+                                        }
+                                    }
+                                }
                                 androidx.compose.material3.OutlinedTextField(
                                     value = aclTarget,
                                     onValueChange = { aclTarget = it },
@@ -1533,6 +1656,46 @@ fun DevConsoleDialog(
                                     ),
                                     modifier = Modifier.fillMaxWidth()
                                 )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(NothingColors.SurfaceElevated)
+                                        .border(1.dp, NothingColors.Border, RoundedCornerShape(12.dp))
+                                        .padding(horizontal = 12.dp, vertical = 9.dp)
+                                ) {
+                                    Text("Превью:", color = NothingColors.TextMuted, fontSize = 11.sp)
+                                    Text(
+                                        text = aclTarget.trim().ifBlank { "@username" },
+                                        color = NothingColors.White,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                    )
+                                    if (aclBadge.isNotBlank()) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(previewBg)
+                                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                                        ) {
+                                            Text(aclBadge.trim(), color = previewFg, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 9.sp)
+                                        }
+                                    }
+                                    if (aclBeta) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(Color(0xFF7C3AED))
+                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                        ) {
+                                            Text("BETA", color = Color.White, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 8.5.sp)
+                                        }
+                                    }
+                                }
                                 presets.chunked(4).forEach { rowPresets ->
                                     Row(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1540,22 +1703,26 @@ fun DevConsoleDialog(
                                     ) {
                                         rowPresets.forEach { (title, value, hex) ->
                                             val sel = aclBadge.equals(value, ignoreCase = true)
+                                            val chipBg = Color(android.graphics.Color.parseColor(hex))
+                                            val chipFg = if (sel) {
+                                                if ((0.2126f * chipBg.red + 0.7152f * chipBg.green + 0.0722f * chipBg.blue) > 0.62f) Color.Black else Color.White
+                                            } else NothingColors.White
                                             Box(
                                                 contentAlignment = Alignment.Center,
                                                 modifier = Modifier
                                                     .weight(1f)
-                                                    .background(if (sel) Color(android.graphics.Color.parseColor(hex)) else NothingColors.SurfaceElevated, CircleShape)
+                                                    .background(if (sel) chipBg else NothingColors.SurfaceElevated, CircleShape)
                                                     .border(1.dp, if (sel) NothingColors.White else NothingColors.Border, CircleShape)
                                                     .clickable {
                                                         com.nothingtube.app.data.NothingHaptics.tick()
                                                         aclBadge = value
                                                         aclColor = hex
                                                     }
-                                                    .padding(vertical = 6.dp)
+                                                    .padding(vertical = 7.dp)
                                             ) {
                                                 Text(
                                                     text = title,
-                                                    color = NothingColors.White,
+                                                    color = chipFg,
                                                     fontFamily = FontFamily.Monospace,
                                                     fontWeight = FontWeight.Bold,
                                                     fontSize = 10.sp
@@ -1595,7 +1762,7 @@ fun DevConsoleDialog(
                                         Box(
                                             modifier = Modifier
                                                 .weight(1f)
-                                                .height(22.dp)
+                                                .height(24.dp)
                                                 .background(c, CircleShape)
                                                 .border(if (sel) 2.dp else 1.dp, if (sel) NothingColors.White else NothingColors.Border, CircleShape)
                                                 .clickable {
@@ -1663,7 +1830,7 @@ fun DevConsoleDialog(
                                     ) {
                                         Text(
                                             text = if (aclBusy) "СОХРАНЕНИЕ..." else "СОХРАНИТЬ",
-                                            color = NothingColors.White,
+                                            color = devBtnText,
                                             fontFamily = FontFamily.Monospace,
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 11.sp
@@ -1698,22 +1865,41 @@ fun DevConsoleDialog(
                                         fontSize = 10.sp
                                     )
                                 }
+                                if (aclEntries.size > 3) {
+                                    androidx.compose.material3.OutlinedTextField(
+                                        value = aclSearch,
+                                        onValueChange = { aclSearch = it },
+                                        singleLine = true,
+                                        placeholder = { Text("Поиск по списку...", color = NothingColors.TextMuted, fontSize = 11.5.sp) },
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                                            focusedContainerColor = NothingColors.SurfaceElevated,
+                                            unfocusedContainerColor = NothingColors.SurfaceElevated,
+                                            focusedBorderColor = NothingColors.Red,
+                                            unfocusedBorderColor = NothingColors.Border,
+                                            focusedTextColor = NothingColors.White,
+                                            unfocusedTextColor = NothingColors.White,
+                                            cursorColor = NothingColors.Red
+                                        ),
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
                                 Text(
-                                    text = "СПИСОК (${aclEntries.size})",
+                                    text = "СПИСОК (${filteredAcl.size}/${aclEntries.size})",
                                     color = NothingColors.TextMuted,
                                     fontFamily = FontFamily.Monospace,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 10.sp
                                 )
-                                if (aclEntries.isEmpty()) {
+                                if (filteredAcl.isEmpty()) {
                                     Text(
-                                        text = "Пока никому не выдан бейдж или бета-доступ",
+                                        text = if (aclEntries.isEmpty()) "Пока никому не выдан бейдж или бета-доступ" else "Ничего не найдено",
                                         color = NothingColors.TextMuted,
                                         fontFamily = FontFamily.Monospace,
                                         fontSize = 11.sp
                                     )
                                 } else {
-                                    aclEntries.forEach { entry ->
+                                    filteredAcl.forEach { entry ->
                                         val bgCol = try {
                                             if (entry.colorHex.isNotBlank()) Color(android.graphics.Color.parseColor(entry.colorHex))
                                             else Color(0xFFD71921)
@@ -1874,8 +2060,9 @@ fun DevConsoleDialog(
                                     checked = betaChannel,
                                     onCheckedChange = {
                                         com.nothingtube.app.data.DevModeManager.setBetaChannelEnabled(it)
+                                        AppSettings.setBetaUpdatesEnabled(it)
                                         com.nothingtube.app.data.AppUpdater.clearSkippedRelease(context)
-                                        statusNote = if (it) "Включён BETA-канал • проверяю сборки..." else "Переключено на STABLE-канал"
+                                        setStatus(if (it) "Включён BETA-канал • проверяю сборки..." else "Переключено на STABLE-канал")
                                         if (it) com.nothingtube.app.data.AppUpdater.checkForUpdates(context, manual = true)
                                     }
                                 )
@@ -2008,9 +2195,14 @@ fun DevConsoleDialog(
                                         .background(NothingColors.SurfaceElevated)
                                         .border(1.dp, NothingColors.Border, RoundedCornerShape(12.dp))
                                         .clickable {
-                                            clipboard.setText(androidx.compose.ui.text.AnnotatedString(AppSettings.exportToJson(true)))
-                                            com.nothingtube.app.data.NothingHaptics.confirm()
-                                            statusNote = "JSON-бэкап настроек скопирован в буфер"
+                                            scope.launch {
+                                                val json = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                    AppSettings.exportToJson(true)
+                                                }
+                                                clipboard.setText(androidx.compose.ui.text.AnnotatedString(json))
+                                                com.nothingtube.app.data.NothingHaptics.confirm()
+                                                setStatus("JSON-бэкап настроек скопирован в буфер")
+                                            }
                                         }
                                         .padding(vertical = 10.dp, horizontal = 6.dp)
                                 ) {
@@ -2613,10 +2805,14 @@ fun DevConsoleDialog(
                                         .background(NothingColors.SurfaceElevated)
                                         .border(1.dp, NothingColors.Border, RoundedCornerShape(12.dp))
                                         .clickable {
-                                            NothingImageLoader.clearAllCaches(context)
-                                            com.nothingtube.app.data.NothingHaptics.confirm()
-                                            statusNote = "Кэш обложек очищен"
-                                            refreshMetrics()
+                                            scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                                NothingImageLoader.clearAllCaches(context)
+                                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                                    com.nothingtube.app.data.NothingHaptics.confirm()
+                                                    setStatus("Кэш обложек очищен")
+                                                    refreshMetrics()
+                                                }
+                                            }
                                         }
                                         .padding(vertical = 10.dp, horizontal = 6.dp)
                                 ) {
@@ -2636,14 +2832,19 @@ fun DevConsoleDialog(
                                         .background(NothingColors.SurfaceElevated)
                                         .border(1.dp, NothingColors.Red.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
                                         .clickable {
-                                            NothingImageLoader.clearAllCaches(context)
-                                            com.nothingtube.app.data.SponsorBlockApi.clearCache()
-                                            com.nothingtube.app.data.YouTubeRepository.clearStreamCache()
-                                            NothingDpiProxy.clearDnsCache()
-                                            com.nothingtube.app.data.AppUpdater.cleanupOldApks(context)
-                                            com.nothingtube.app.data.NothingHaptics.confirm()
-                                            statusNote = "Все кэши (обложки, потоки, DNS, SB, APK) очищены"
-                                            refreshMetrics()
+                                            scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                                NothingImageLoader.clearAllCaches(context)
+                                                com.nothingtube.app.data.SponsorBlockApi.clearCache()
+                                                com.nothingtube.app.data.YouTubeRepository.clearStreamCache()
+                                                com.nothingtube.app.data.YouTubeInteractionsApi.clearSessionCaches()
+                                                NothingDpiProxy.clearDnsCache()
+                                                com.nothingtube.app.data.AppUpdater.cleanupOldApks(context)
+                                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                                    com.nothingtube.app.data.NothingHaptics.confirm()
+                                                    setStatus("Все кэши очищены")
+                                                    refreshMetrics()
+                                                }
+                                            }
                                         }
                                         .padding(vertical = 10.dp, horizontal = 6.dp)
                                 ) {
@@ -2668,15 +2869,22 @@ fun DevConsoleDialog(
                                         .background(NothingColors.SurfaceElevated)
                                         .border(1.dp, NothingColors.Border, RoundedCornerShape(12.dp))
                                         .clickable {
-                                            try {
-                                                android.webkit.WebView(context).apply {
-                                                    clearCache(true)
-                                                    destroy()
+                                            scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                                val ok = try {
+                                                    val wvCache = java.io.File(context.cacheDir, "WebView")
+                                                    if (wvCache.exists()) wvCache.deleteRecursively()
+                                                    true
+                                                } catch (_: Throwable) {
+                                                    false
                                                 }
-                                                com.nothingtube.app.data.NothingHaptics.confirm()
-                                                statusNote = "Кэш WebView очищен (вход Google сохранён)"
-                                            } catch (t: Throwable) {
-                                                statusNote = "Ошибка WebView: ${t.javaClass.simpleName}"
+                                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                                    if (ok) {
+                                                        com.nothingtube.app.data.NothingHaptics.confirm()
+                                                        setStatus("Кэш WebView очищен (вход Google сохранён)")
+                                                    } else {
+                                                        setStatus("Ошибка очистки кэша WebView", isErr = true)
+                                                    }
+                                                }
                                             }
                                         }
                                         .padding(vertical = 10.dp, horizontal = 6.dp)
@@ -2718,13 +2926,11 @@ fun DevConsoleDialog(
 
                             DevStreamTesterCard(
                                 onOpenVideo = { targetUrl ->
-                                    val ok = com.nothingtube.app.data.IncomingLinkHandler.handleIntent(
-                                        android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(targetUrl))
-                                    )
+                                    val ok = com.nothingtube.app.data.IncomingLinkHandler.openInternalUrl(targetUrl)
                                     if (ok) {
                                         onDismiss()
                                     } else {
-                                        statusNote = "Не удалось распознать ссылку YouTube"
+                                        setStatus("Не удалось распознать ссылку YouTube", isErr = true)
                                     }
                                 },
                                 onLogUpdate = { refreshMetrics() }
@@ -2808,8 +3014,8 @@ fun DevConsoleDialog(
                             }
                         }
                         else -> {
-                            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.fillMaxWidth()) {
-                                listOf("all" to "ВСЕ", "err" to "ОШИБКИ", "net" to "СЕТЬ", "player" to "ПЛЕЕР").forEach { (id, lbl) ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+                                listOf("all" to "ВСЕ", "err" to "ОШИБКИ", "net" to "СЕТЬ", "player" to "ПЛЕЕР", "crash" to "КРАШИ").forEach { (id, lbl) ->
                                     val sel = logFilter == id
                                     Box(
                                         contentAlignment = Alignment.Center,
@@ -2819,94 +3025,154 @@ fun DevConsoleDialog(
                                             .background(if (sel) NothingColors.Red else NothingColors.SurfaceElevated)
                                             .border(1.dp, if (sel) NothingColors.Red else NothingColors.Border, CircleShape)
                                             .clickable { logFilter = id }
-                                            .padding(vertical = 5.dp)
+                                            .padding(vertical = 6.dp)
                                     ) {
                                         Text(
                                             text = lbl,
-                                            color = if (sel) Color.White else NothingColors.White,
+                                            color = if (sel) devBtnText else NothingColors.White,
                                             fontFamily = FontFamily.Monospace,
                                             fontWeight = FontWeight.Bold,
-                                            fontSize = 8.sp
+                                            fontSize = 8.5.sp
                                         )
                                     }
                                 }
                             }
                             Spacer(modifier = Modifier.height(8.dp))
-                            val filteredLogs = remember(logs, logFilter) {
-                                when (logFilter) {
-                                    "err" -> logs.filter { it.contains("ERR", true) || it.contains("ОШИБКА", true) || it.contains("сбой", true) || it.contains("403") }
-                                    "net" -> logs.filter { it.contains("HTTP") || it.contains("DPI") || it.contains("VPN") || it.contains("GET") || it.contains("POST") }
-                                    "player" -> logs.filter { it.contains("EXO", true) || it.contains("WebView", true) || it.contains("HLS") || it.contains("MP4") || it.contains("Invidious") || it.contains("NewPipe") || it.contains("SponsorBlock") }
-                                    else -> logs
-                                }
-                            }
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    text = "ЗАПИСЕЙ: ${filteredLogs.size}",
-                                    color = NothingColors.TextMuted,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 9.sp
-                                )
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Text(
-                                        text = "ОБНОВИТЬ",
-                                        color = NothingColors.White,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 9.sp,
-                                        modifier = Modifier.clickable { refreshMetrics() }
-                                    )
-                                    Text(
-                                        text = "КОПИРОВАТЬ",
-                                        color = Color(0xFF30D158),
-                                        fontFamily = FontFamily.Monospace,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 9.sp,
-                                        modifier = Modifier.clickable {
-                                            clipboard.setText(androidx.compose.ui.text.AnnotatedString(filteredLogs.joinToString("\n")))
-                                            statusNote = "Скопировано строк: ${filteredLogs.size}"
+                            if (logFilter == "crash") {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("ОТЧЁТОВ: ${bugReports.size}", color = NothingColors.TextMuted, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 9.5.sp)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        Text("ОТКРЫТЬ ТРЕКЕР", color = Color(0xFF30D158), fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 9.5.sp, modifier = Modifier.clickable { showBugTracker = true })
+                                        if (bugReports.isNotEmpty()) {
+                                            Text("ОЧИСТИТЬ", color = NothingColors.Red, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 9.5.sp, modifier = Modifier.clickable { com.nothingtube.app.data.CrashBugTracker.clearAll(); setStatus("Краши очищены") })
                                         }
-                                    )
-                                    Text(
-                                        text = "ОЧИСТИТЬ",
-                                        color = NothingColors.Red,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 9.sp,
-                                        modifier = Modifier.clickable {
-                                            com.nothingtube.app.data.NetworkClient.clearLogs()
-                                            refreshMetrics()
-                                            statusNote = "Журнал очищен"
-                                        }
-                                    )
+                                    }
                                 }
-                            }
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Column(
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(NothingColors.SurfaceElevated)
-                                    .border(1.dp, NothingColors.Border, RoundedCornerShape(12.dp))
-                                    .padding(9.dp)
-                            ) {
-                                if (filteredLogs.isEmpty()) {
-                                    Text("Записей по фильтру нет", color = NothingColors.TextMuted, fontFamily = FontFamily.Monospace, fontSize = 9.sp)
+                                Spacer(modifier = Modifier.height(6.dp))
+                                if (bugReports.isEmpty()) {
+                                    Text("Ошибок и крашей не зафиксировано", color = NothingColors.TextMuted, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
                                 } else {
-                                    filteredLogs.take(45).forEach { l ->
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                        bugReports.take(15).forEach { rep ->
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(NothingColors.SurfaceElevated)
+                                                    .border(1.dp, NothingColors.Border, RoundedCornerShape(12.dp))
+                                                    .clickable {
+                                                        clipboard.setText(androidx.compose.ui.text.AnnotatedString(com.nothingtube.app.data.CrashBugTracker.formatReportForCopy(rep)))
+                                                        setStatus("Отчёт ${rep.tag} скопирован")
+                                                    }
+                                                    .padding(10.dp)
+                                            ) {
+                                                Text("[${rep.level}] ${rep.tag}", color = if (rep.level == "CRASH") NothingColors.Red else Color(0xFFFFB300), fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                                                Text(rep.message, color = NothingColors.White, fontSize = 11.sp, maxLines = 3)
+                                            }
+                                        }
+                                    }
+                                }
+                            } else {
+                                androidx.compose.material3.OutlinedTextField(
+                                    value = logSearch,
+                                    onValueChange = { logSearch = it },
+                                    singleLine = true,
+                                    placeholder = { Text("Поиск по логам...", color = NothingColors.TextMuted, fontSize = 11.5.sp) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                                        focusedContainerColor = NothingColors.SurfaceElevated,
+                                        unfocusedContainerColor = NothingColors.SurfaceElevated,
+                                        focusedBorderColor = NothingColors.Red,
+                                        unfocusedBorderColor = NothingColors.Border,
+                                        focusedTextColor = NothingColors.White,
+                                        unfocusedTextColor = NothingColors.White,
+                                        cursorColor = NothingColors.Red
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
+                                val filteredLogs = remember(logs, logFilter, logSearch) {
+                                    val base = when (logFilter) {
+                                        "err" -> logs.filter { it.contains("ERR", true) || it.contains("ОШИБКА", true) || it.contains("сбой", true) || it.contains("403") }
+                                        "net" -> logs.filter { it.contains("HTTP") || it.contains("DPI") || it.contains("VPN") || it.contains("GET") || it.contains("POST") || it.contains("Профиль") }
+                                        "player" -> logs.filter { it.contains("EXO", true) || it.contains("WebView", true) || it.contains("HLS") || it.contains("MP4") || it.contains("Invidious") || it.contains("NewPipe") || it.contains("SponsorBlock") || it.contains("Поток") }
+                                        else -> logs
+                                    }
+                                    val q = logSearch.trim()
+                                    if (q.isEmpty()) base else base.filter { it.contains(q, true) }
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "ЗАПИСЕЙ: ${filteredLogs.size}",
+                                        color = NothingColors.TextMuted,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 9.5.sp
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                         Text(
-                                            text = l,
-                                            color = if (l.contains("ERR", true) || l.contains("ОШИБКА", true) || l.contains("сбой", true)) devAccent else NothingColors.TextSecondary,
+                                            text = "ОБНОВИТЬ",
+                                            color = NothingColors.White,
                                             fontFamily = FontFamily.Monospace,
-                                            fontSize = 9.sp,
-                                            lineHeight = 13.sp
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 9.5.sp,
+                                            modifier = Modifier.clickable { refreshMetrics() }
                                         )
+                                        Text(
+                                            text = "КОПИРОВАТЬ",
+                                            color = Color(0xFF30D158),
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 9.5.sp,
+                                            modifier = Modifier.clickable {
+                                                clipboard.setText(androidx.compose.ui.text.AnnotatedString(filteredLogs.joinToString("\n")))
+                                                setStatus("Скопировано строк: ${filteredLogs.size}")
+                                            }
+                                        )
+                                        Text(
+                                            text = "ОЧИСТИТЬ",
+                                            color = NothingColors.Red,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 9.5.sp,
+                                            modifier = Modifier.clickable {
+                                                com.nothingtube.app.data.NetworkClient.clearLogs()
+                                                refreshMetrics()
+                                                setStatus("Журнал очищен")
+                                            }
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(NothingColors.SurfaceElevated)
+                                        .border(1.dp, NothingColors.Border, RoundedCornerShape(12.dp))
+                                        .padding(10.dp)
+                                ) {
+                                    if (filteredLogs.isEmpty()) {
+                                        Text("Записей по фильтру нет", color = NothingColors.TextMuted, fontFamily = FontFamily.Monospace, fontSize = 9.5.sp)
+                                    } else {
+                                        filteredLogs.take(150).forEach { l ->
+                                            Text(
+                                                text = l,
+                                                color = if (l.contains("ERR", true) || l.contains("ОШИБКА", true) || l.contains("сбой", true)) devAccent else NothingColors.TextSecondary,
+                                                fontFamily = FontFamily.Monospace,
+                                                fontSize = 9.5.sp,
+                                                lineHeight = 13.5.sp
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -2916,9 +3182,10 @@ fun DevConsoleDialog(
 
                     if (statusNote != null) {
                         Spacer(modifier = Modifier.height(8.dp))
+                        val looksErr = statusIsError || statusNote?.startsWith("Ошибка", ignoreCase = true) == true || statusNote?.startsWith("Не удалось", ignoreCase = true) == true
                         Text(
                             text = statusNote ?: "",
-                            color = Color(0xFF30D158),
+                            color = if (looksErr) NothingColors.Red else Color(0xFF30D158),
                             fontFamily = FontFamily.Monospace,
                             fontSize = 10.sp
                         )

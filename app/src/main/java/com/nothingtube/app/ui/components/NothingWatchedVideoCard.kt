@@ -71,6 +71,7 @@ private val CompactThumbShape = RoundedCornerShape(11.dp)
 private val DurationBadgeShape = RoundedCornerShape(6.dp)
 private val EdgeCardShape = RoundedCornerShape(0.dp)
 private val CardEaseOut = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+private val CardThumbBottomScrim = androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, Color(0x88000000)))
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -447,7 +448,7 @@ fun NothingWatchedVideoCard(
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
                             .height(44.dp)
-                            .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, Color(0x88000000))))
+                            .background(CardThumbBottomScrim)
                     )
                     if (isSavedLater) {
                         Box(

@@ -194,12 +194,26 @@ object YouTubeRepository {
                 put("qs", qArr)
                 put("ss", sArr)
             }
-            val all = sp.all
-            val ed = sp.edit()
-            if (all.size > 24) {
-                all.keys.take(all.size - 18).forEach { ed.remove(it) }
+            val encoded = obj.toString()
+            prefetchScope.launch {
+                try {
+                    val all = sp.all
+                    val ed = sp.edit()
+                    if (all.size > 24) {
+                        val orderedOldest = all.entries
+                            .map { (k, v) ->
+                                val ts = (v as? String)?.let {
+                                    try { org.json.JSONObject(it).optLong("ts", 0L) } catch (_: Throwable) { 0L }
+                                } ?: 0L
+                                k to ts
+                            }
+                            .sortedBy { it.second }
+                        orderedOldest.take(all.size - 18).forEach { ed.remove(it.first) }
+                    }
+                    ed.putString("s_$key", encoded).apply()
+                } catch (_: Throwable) {
+                }
             }
-            ed.putString("s_$key", obj.toString()).apply()
         } catch (_: Throwable) {
         }
     }

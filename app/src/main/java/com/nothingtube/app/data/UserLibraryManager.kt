@@ -142,6 +142,7 @@ object UserLibraryManager {
     private fun persist(key: String, list: List<VideoCardItem>) {
         val sp = prefs ?: return
         sp.edit().putString(key, encodeList(list).toString()).apply()
+        CloudProfileManager.pushCurrentProfileAsync()
     }
 
     private fun decodeList(raw: String?): List<VideoCardItem> {

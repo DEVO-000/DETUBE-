@@ -5,6 +5,9 @@ import android.content.SharedPreferences
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -106,18 +109,19 @@ object DpiCloudUpdater {
         _state.value = _state.value.copy(isSyncing = true)
         try {
             val urls = listOf(FIREBASE_URL, GITHUB_RAW_URL, JSDELIVR_URL)
-            var bestRev = -1
-            var bestRaw: String? = null
-            var bestList: List<ByeDpiPreset>? = null
-            for (u in urls) {
-                val body = fetchUrlSmart(u) ?: continue
-                val parsed = parsePresetsJson(body) ?: continue
-                if (parsed.second.isNotEmpty() && parsed.first > bestRev) {
-                    bestRev = parsed.first
-                    bestRaw = body
-                    bestList = parsed.second
-                }
+            val results = coroutineScope {
+                urls.map { u ->
+                    async(Dispatchers.IO) {
+                        val body = fetchUrlSmart(u) ?: return@async null
+                        val parsed = parsePresetsJson(body) ?: return@async null
+                        if (parsed.second.isEmpty()) null else Triple(parsed.first, body, parsed.second)
+                    }
+                }.awaitAll().filterNotNull()
             }
+            val best = results.maxByOrNull { it.first }
+            val bestRev = best?.first ?: -1
+            val bestRaw = best?.second
+            val bestList = best?.third
             val now = System.currentTimeMillis()
             if (bestList != null && bestRaw != null) {
                 val prevRev = prefs?.getInt(KEY_REV, 0) ?: 0

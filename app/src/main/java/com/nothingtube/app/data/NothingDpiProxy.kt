@@ -852,8 +852,8 @@ object NothingDpiProxy {
         try {
             if (client.inetAddress?.isLoopbackAddress != true) return
             client.tcpNoDelay = true
-            client.receiveBufferSize = 524_288
-            client.sendBufferSize = 524_288
+            client.receiveBufferSize = 262_144
+            client.sendBufferSize = 262_144
             client.soTimeout = 35_000
             val cIn = BufferedInputStream(client.getInputStream(), 32_768)
             val cOut = client.getOutputStream()
@@ -886,7 +886,7 @@ object NothingDpiProxy {
                 }
                 upstream.use { remote ->
                     remote.tcpNoDelay = true
-                    val sockBuf = if (isMediaHost) 524_288 else 262_144
+                    val sockBuf = if (isMediaHost) 262_144 else 131_072
                     remote.receiveBufferSize = sockBuf
                     remote.sendBufferSize = sockBuf
                     remote.soTimeout = 35_000
@@ -904,7 +904,7 @@ object NothingDpiProxy {
                     val isImageHost = host.contains("ytimg.com", ignoreCase = true) ||
                         host.contains("ggpht.com", ignoreCase = true) ||
                         host.contains("googleusercontent.com", ignoreCase = true)
-                    val pipeBufSize = if (isVideoHost) 131_072 else 65_536
+                    val pipeBufSize = if (isVideoHost) 65_536 else 32_768
                     val firstByteTimeout = when {
                         !isTarget -> 0
                         isImageHost -> 6_000
@@ -912,12 +912,13 @@ object NothingDpiProxy {
                         else -> 7_500
                     }
                     val ongoingTimeout = when {
-                        isImageHost -> 45_000
-                        isVideoHost -> 35_000
-                        else -> 35_000
+                        isImageHost -> 40_000
+                        isVideoHost -> 14_000
+                        else -> 32_000
                     }
+                    val stallFlag = if (isVideoHost) java.util.concurrent.atomic.AtomicBoolean(false) else null
                     val tDown = pool.submit<Long> {
-                        val down = pipeStreams(rIn, cOut, pipeBufSize, remote, firstByteTimeout, ongoingTimeout, null)
+                        val down = pipeStreams(rIn, cOut, pipeBufSize, remote, firstByteTimeout, ongoingTimeout, stallFlag)
                         try { client.shutdownOutput() } catch (_: Throwable) {}
                         down
                     }
@@ -926,7 +927,9 @@ object NothingDpiProxy {
                     val bytesDown = try { tDown.get() } catch (_: Throwable) { 0L }
 
                     if (isTarget) {
-                        if (bytesDown > 0L) {
+                        if (isVideoHost && stallFlag?.get() == true && bytesDown in 8_192L..65_536L) {
+                            reportVideo16kStall(host)
+                        } else if (bytesDown > 0L) {
                             onProxyConnectionSuccess()
                         } else if (bytesUp > 40L && !isVideoHost) {
                             onProxyConnectionFailure(host, immediate = false)
@@ -981,40 +984,57 @@ object NothingDpiProxy {
         return false
     }
 
+    private val dohHttpClient: okhttp3.OkHttpClient by lazy {
+        okhttp3.OkHttpClient.Builder()
+            .proxy(Proxy.NO_PROXY)
+            .connectionPool(okhttp3.ConnectionPool(8, 3, java.util.concurrent.TimeUnit.MINUTES))
+            .connectTimeout(1_600L, java.util.concurrent.TimeUnit.MILLISECONDS)
+            .readTimeout(1_800L, java.util.concurrent.TimeUnit.MILLISECONDS)
+            .callTimeout(2_200L, java.util.concurrent.TimeUnit.MILLISECONDS)
+            .retryOnConnectionFailure(false)
+            .build()
+    }
+    @Volatile private var preferredDohIdx: Int = 0
+
     private fun resolveViaDoh(host: String): InetAddress? {
         if (!strictHostRegex.matches(host)) return null
         val wantV6 = CustomProxyEngine.ipStrategy.value == "ipv6"
         val qTypes = if (wantV6) listOf("AAAA" to 28, "A" to 1) else listOf("A" to 1)
+        val templates = listOf(
+            "https://1.1.1.1/dns-query?name=%s&type=%s",
+            "https://8.8.8.8/resolve?name=%s&type=%s",
+            "https://9.9.9.9:5053/dns-query?name=%s&type=%s",
+            "https://94.140.14.14/resolve?name=%s&type=%s"
+        )
+        val startIdx = preferredDohIdx.coerceIn(0, templates.lastIndex)
+        val orderedIdx = (0 until templates.size).map { (startIdx + it) % templates.size }
         for ((qType, ansCode) in qTypes) {
-            val endpoints = listOf(
-                "https://94.140.14.14/resolve?name=$host&type=$qType",
-                "https://8.8.8.8/resolve?name=$host&type=$qType",
-                "https://9.9.9.9:5053/dns-query?name=$host&type=$qType",
-                "https://1.1.1.1/dns-query?name=$host&type=$qType"
-            )
-            for (ep in endpoints) {
+            for (idx in orderedIdx) {
+                val ep = String.format(Locale.US, templates[idx], host, qType)
                 try {
-                    val conn = java.net.URL(ep)
-                        .openConnection(Proxy.NO_PROXY) as javax.net.ssl.HttpsURLConnection
-                    conn.connectTimeout = 1_800
-                    conn.readTimeout = 1_800
-                    conn.setRequestProperty("Accept", "application/dns-json")
-                    try {
-                        if (conn.responseCode !in 200..299) continue
-                        val raw = conn.inputStream.bufferedReader().use { it.readText() }
-                        val answers = org.json.JSONObject(raw).optJSONArray("Answer") ?: continue
+                    val req = Request.Builder()
+                        .url(ep)
+                        .header("Accept", "application/dns-json")
+                        .get()
+                        .build()
+                    dohHttpClient.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) return@use
+                        val raw = resp.body?.string().orEmpty()
+                        if (!raw.startsWith("{")) return@use
+                        val answers = org.json.JSONObject(raw).optJSONArray("Answer") ?: return@use
                         for (i in 0 until answers.length()) {
                             val item = answers.optJSONObject(i) ?: continue
                             if (item.optInt("type", 0) == ansCode) {
                                 val ip = item.optString("data", "").trim()
                                 if (ip.isNotBlank()) {
                                     val parsed = InetAddress.getByName(ip)
-                                    if (!isBogusIpv4(parsed)) return parsed
+                                    if (!isBogusIpv4(parsed)) {
+                                        preferredDohIdx = idx
+                                        return parsed
+                                    }
                                 }
                             }
                         }
-                    } finally {
-                        conn.disconnect()
                     }
                 } catch (_: Throwable) {
                 }

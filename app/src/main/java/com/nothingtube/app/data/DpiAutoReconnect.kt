@@ -63,6 +63,7 @@ object DpiAutoReconnect {
     fun onYouTubeNetworkFailure(error: Throwable) {
         if (NothingDpiProxy.isVpnActive.value) return
         if (AppSettings.dpiBypassMode.value == "off") return
+        if (NothingDpiProxy.effectiveMode.value != "native_byedpi") return
         val isSslOrReset = error is SSLException ||
             error is SocketException ||
             error is EOFException ||
@@ -96,8 +97,8 @@ object DpiAutoReconnect {
         scope.launch {
             try {
                 NothingDpiProxy.refreshNetworkState()
-                if (NothingDpiProxy.isVpnActive.value) {
-                    _state.value = _state.value.copy(isReconnecting = false, statusText = "Активен VPN")
+                if (NothingDpiProxy.isVpnActive.value || NothingDpiProxy.effectiveMode.value != "native_byedpi") {
+                    _state.value = _state.value.copy(isReconnecting = false)
                     return@launch
                 }
                 val netType = NothingDpiProxy.currentNetType()

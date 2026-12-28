@@ -275,10 +275,12 @@ object VpnKeyParser {
                 })
             }
             "tls" -> {
+                val alpnArr = parseAlpnArray(q["alpn"])
                 outbound.put("tls", JSONObject().apply {
                     put("enabled", true)
                     put("server_name", sni)
-                    put("insecure", allowInsecureTls && reqInsecure)
+                    put("insecure", allowInsecureTls)
+                    if (alpnArr != null) put("alpn", alpnArr)
                     put("utls", JSONObject().put("enabled", true).put("fingerprint", fp))
                 })
             }
@@ -325,10 +327,12 @@ object VpnKeyParser {
                 put("security", sec)
                 put("alter_id", aid.coerceAtLeast(0))
                 if (tls == "tls") {
+                    val alpnArr = parseAlpnArray(o.optString("alpn", ""))
                     put("tls", JSONObject().apply {
                         put("enabled", true)
                         put("server_name", sni)
-                        put("insecure", allowInsecureTls && reqInsecure)
+                        put("insecure", allowInsecureTls)
+                        if (alpnArr != null) put("alpn", alpnArr)
                         put("utls", JSONObject().put("enabled", true).put("fingerprint", fp))
                     })
                 }
@@ -375,10 +379,12 @@ object VpnKeyParser {
             if (obfsType == "salamander" && obfsPass.isNotBlank()) {
                 put("obfs", JSONObject().put("type", "salamander").put("password", obfsPass))
             }
+            val alpnArr = parseAlpnArray(q["alpn"])
             put("tls", JSONObject().apply {
                 put("enabled", true)
                 put("server_name", sni)
-                put("insecure", allowInsecureTls && reqInsecure)
+                put("insecure", allowInsecureTls)
+                if (alpnArr != null) put("alpn", alpnArr)
             })
         }
         return Result.success(ParsedVpnProfile("Hysteria2", parts.host, parts.port, parts.remark, outbound, reqInsecure))
@@ -404,10 +410,12 @@ object VpnKeyParser {
             put("server", parts.host)
             put("server_port", parts.port)
             put("password", parts.userInfo)
+            val alpnArr = parseAlpnArray(q["alpn"])
             put("tls", JSONObject().apply {
                 put("enabled", true)
                 put("server_name", sni)
-                put("insecure", allowInsecureTls && reqInsecure)
+                put("insecure", allowInsecureTls)
+                if (alpnArr != null) put("alpn", alpnArr)
                 put("utls", JSONObject().put("enabled", true).put("fingerprint", fp))
             })
         }
@@ -536,6 +544,15 @@ object VpnKeyParser {
                 })
             }
         }
+    }
+
+    private fun parseAlpnArray(raw: String?): JSONArray? {
+        if (raw.isNullOrBlank()) return null
+        val items = raw.split(',').map { it.trim() }.filter { it.isNotEmpty() && it.length <= 24 }
+        if (items.isEmpty()) return null
+        val arr = JSONArray()
+        items.forEach { arr.put(it) }
+        return arr
     }
 
     private fun parseQuery(rawQuery: String?): Map<String, String> {

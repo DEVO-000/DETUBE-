@@ -1014,7 +1014,8 @@ object NativeByeDpiEngine {
                                 val n = doneCounter.incrementAndGet()
                                 emitStatus("Автопилот ($netLabel): $n/${candidates.size} (${preset.title})...")
                                 val passedAll = ytRes.ok && imgRes?.ok == true && gvRes?.ok == true && nodeRes?.ok == true
-                                CandidateEval(preset, null, ytRes, gvRes ?: imgRes, nodeRes, passedAll)
+                                val cleanFirstShot = passedAll && ytRes.attemptsUsed == 1 && (gvRes?.attemptsUsed ?: 1) == 1
+                                CandidateEval(preset, null, ytRes, gvRes ?: imgRes, nodeRes, cleanFirstShot)
                             } finally {
                                 killProcess(testProc)
                             }

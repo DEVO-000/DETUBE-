@@ -89,6 +89,7 @@ object WatchPartyManager {
     private const val DB_BASE_URL = "https://nothingtube-sync-default-rtdb.europe-west1.firebasedatabase.app"
     private const val PREFS_NAME = "nothingtube_watch_party_v1"
     private const val KEY_NICKNAME = "nickname"
+    private const val KEY_CUSTOM_NICK = "nickname_custom"
     private const val KEY_CLIENT_ID = "client_id"
     private const val CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
@@ -178,12 +179,41 @@ object WatchPartyManager {
     fun setNickname(raw: String) {
         val clean = raw.trim().take(20).ifBlank { "Зритель" }
         _nickname.value = clean
-        prefs?.edit()?.putString(KEY_NICKNAME, clean)?.apply()
+        prefs?.edit()?.putString(KEY_NICKNAME, clean)?.putBoolean(KEY_CUSTOM_NICK, true)?.apply()
         val code = _state.value.roomCode
         if (_state.value.isActive && code.isNotBlank()) {
             scope.launch { sendMemberHeartbeat(code) }
         }
         SocialFriendsManager.onProfileOrRoomChanged()
+        CloudProfileManager.pushCurrentProfileAsync()
+    }
+
+    fun syncDefaultNickname(googleName: String) {
+        val clean = googleName.trim().take(20)
+        if (clean.isBlank()) return
+        val sp = prefs
+        val isCustom = sp?.getBoolean(KEY_CUSTOM_NICK, false) == true
+        val cur = _nickname.value
+        if (!isCustom || cur.startsWith("Зритель ") || cur == "Зритель") {
+            if (cur != clean) {
+                _nickname.value = clean
+                sp?.edit()?.putString(KEY_NICKNAME, clean)?.apply()
+                SocialFriendsManager.onProfileOrRoomChanged()
+            }
+        }
+    }
+
+    fun adoptUnifiedIdentity(cloudClientId: String?, cloudName: String?) {
+        val safeCid = cloudClientId?.trim().orEmpty()
+        if (safeCid.length in 6..16 && safeCid.all { it.isLetterOrDigit() }) {
+            clientId = safeCid
+            prefs?.edit()?.putString(KEY_CLIENT_ID, safeCid)?.apply()
+        }
+        val cleanName = cloudName?.trim()?.take(20).orEmpty()
+        if (cleanName.isNotBlank() && !cleanName.startsWith("Зритель ")) {
+            _nickname.value = cleanName
+            prefs?.edit()?.putString(KEY_NICKNAME, cleanName)?.apply()
+        }
     }
 
     fun canControl(st: WatchPartyRoomState = _state.value): Boolean {
@@ -725,7 +755,9 @@ object WatchPartyManager {
         sseJob?.cancel()
         heartbeatJob?.cancel()
         sseJob = scope.launch {
+            var retryDelayMs = 1_000L
             while (isActive && _state.value.isActive && _state.value.roomCode == code) {
+                val startedAt = System.currentTimeMillis()
                 try {
                     listenSseOnce(code)
                 } catch (ce: CancellationException) {
@@ -735,7 +767,12 @@ object WatchPartyManager {
                         _state.value = _state.value.copy(isConnected = false)
                     }
                 }
-                delay(800L)
+                if (System.currentTimeMillis() - startedAt > 10_000L) {
+                    retryDelayMs = 1_000L
+                } else {
+                    retryDelayMs = (retryDelayMs * 2L).coerceAtMost(10_000L)
+                }
+                delay(retryDelayMs)
             }
         }
         heartbeatJob = scope.launch {

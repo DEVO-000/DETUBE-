@@ -124,8 +124,8 @@ object NetworkClient {
                         !chain.call().isCanceled() &&
                         !NothingDpiProxy.isVpnActive.value &&
                         AppSettings.dpiBypassMode.value != "off" &&
-                        (req.body == null || !req.body!!.isOneShot()) &&
-                        (t is javax.net.ssl.SSLException || t is java.net.SocketException || t is java.io.EOFException || (t is java.net.SocketTimeoutException && req.method.equals("GET", ignoreCase = true)))
+                        req.method.equals("GET", ignoreCase = true) &&
+                        (t is javax.net.ssl.SSLException || t is java.net.SocketException || t is java.io.EOFException || t is java.net.SocketTimeoutException)
                     if (canRetryNet) {
                         try {
                             val retryResp = chain.proceed(req)

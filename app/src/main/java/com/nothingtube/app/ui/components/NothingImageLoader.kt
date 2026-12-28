@@ -97,8 +97,9 @@ object NothingImageLoader {
         try {
             val appCtx = context.applicationContext
             val loader = Coil.imageLoader(appCtx)
-            val w = 720
-            val h = if (portrait) 1280 else 405
+            val compact = AppSettings.compactFeedCards.value
+            val w = if (portrait) 720 else if (compact) 320 else 640
+            val h = if (portrait) 1280 else if (compact) 180 else 360
             urls.distinct().forEach { url ->
                 if (url.isNotBlank()) {
                     val req = coil.request.ImageRequest.Builder(appCtx)

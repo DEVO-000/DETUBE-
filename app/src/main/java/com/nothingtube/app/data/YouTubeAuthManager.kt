@@ -159,6 +159,7 @@ object YouTubeAuthManager {
                 _activeAccount.value = updated
                 persistAccounts()
                 syncLegacyCookiePref(merged)
+                YouTubeInteractionsApi.clearSessionCaches()
                 NetworkClient.log("Google аккаунт подключён (${map.size} cookies, всего: ${currentList.size})")
             }
             hasAuth
@@ -205,6 +206,7 @@ object YouTubeAuthManager {
         persistAccounts()
         syncLegacyCookiePref(cleanCookie)
         applyCookiesToWebView(cleanCookie)
+        YouTubeInteractionsApi.clearSessionCaches()
         NetworkClient.log("ТВ-вход: аккаунт ${updated.name} подключён")
         return true
     }
@@ -242,6 +244,7 @@ object YouTubeAuthManager {
             _activeAccount.value = null
             prefs?.edit()?.putString(KEY_ACTIVE_ID, "__guest__")?.remove(KEY_COOKIE)?.apply()
             applyCookiesToWebView(null)
+            YouTubeInteractionsApi.clearSessionCaches()
             NetworkClient.log("Переключено на гостевой режим")
             return true
         }
@@ -251,6 +254,7 @@ object YouTubeAuthManager {
         persistAccounts()
         syncLegacyCookiePref(target.cookie)
         applyCookiesToWebView(target.cookie)
+        YouTubeInteractionsApi.clearSessionCaches()
         NetworkClient.log("Активный аккаунт: ${target.name}")
         return true
     }
@@ -267,6 +271,7 @@ object YouTubeAuthManager {
             applyCookiesToWebView(fallback?.cookie)
         }
         persistAccounts()
+        YouTubeInteractionsApi.clearSessionCaches()
         NetworkClient.log("Аккаунт удалён (осталось: ${remaining.size})")
     }
 

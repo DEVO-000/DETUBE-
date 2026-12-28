@@ -500,6 +500,7 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         com.nothingtube.app.ui.components.FeedPreviewPlayerManager.stop()
         com.nothingtube.app.data.UsageStatsManager.onAppBackground()
+        com.nothingtube.app.data.CloudProfileManager.pushCurrentProfileAsync()
         com.nothingtube.app.data.SocialFriendsManager.onAppBackground()
         super.onPause()
     }
@@ -1534,16 +1535,38 @@ private fun NothingTubeApp() {
     }
 
     LaunchedEffect(isLoggedIn, activeAccountId) {
-        if (isLoggedIn) {
-            launch {
-                val info = YouTubeAccountApi.fetchAccountProfile()
-                if (info != null) {
-                    YouTubeAuthManager.updateActiveAccountProfile(info.name, info.handle, info.avatarUrl)
-                }
+        if (!isLoggedIn) {
+            com.nothingtube.app.data.CloudProfileManager.onLoggedOut()
+            AppSessionCache.profileCloudHistory = emptyList()
+            AppSessionCache.profileCloudHistoryCont = null
+            AppSessionCache.cachedProfileHistoryAccountId = null
+            AppSessionCache.cachedSubsSyncedAccountId = null
+            return@LaunchedEffect
+        }
+        launch {
+            val cachedAcc = YouTubeAuthManager.activeAccount.value
+            if (cachedAcc != null && cachedAcc.handle.isNotBlank()) {
+                com.nothingtube.app.data.CloudProfileManager.syncForGoogleAccountAsync(
+                    cachedAcc.name,
+                    cachedAcc.handle,
+                    cachedAcc.avatarUrl
+                )
             }
+            val info = YouTubeAccountApi.fetchAccountProfile()
+            if (info != null) {
+                YouTubeAuthManager.updateActiveAccountProfile(info.name, info.handle, info.avatarUrl)
+                com.nothingtube.app.data.CloudProfileManager.syncForGoogleAccountAsync(
+                    info.name,
+                    info.handle,
+                    info.avatarUrl
+                )
+            }
+        }
+        if (AppSessionCache.cachedSubsSyncedAccountId != activeAccountId) {
             val googleSubs = GoogleSyncApi.fetchGoogleSubscriptions()
             if (googleSubs.isNotEmpty()) {
                 WatchHistoryManager.mergeCloudSubscriptions(googleSubs)
+                AppSessionCache.cachedSubsSyncedAccountId = activeAccountId
             }
         }
     }
@@ -1672,7 +1695,7 @@ private fun NothingTubeApp() {
     val isYoutubePreset = isTvUi || uiPreset == "youtube"
     val hasCustomWall = wallpaperPath.isNotBlank() && java.io.File(wallpaperPath).exists()
     val showWallNow = !isTvUi && hasCustomWall && selectedTab != "shorts" && !isYoutubePreset
-    val showNewYearNow = !isTvUi && newYearModeEnabled && selectedTab != "shorts" && !isYoutubePreset
+    val showNewYearNow = !isTvUi && newYearModeEnabled && selectedTab != "shorts" && !isYoutubePreset && !isPlayerFullscreenOverlayNow && activeShortsItems.isEmpty()
     val rootBgColor = when {
         isTvUi -> Color(0xFF0F0F0F)
         isYoutubePreset -> if (NothingColors.isLightTheme) Color.White else Color(0xFF0F0F0F)

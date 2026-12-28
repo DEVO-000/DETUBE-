@@ -36,7 +36,8 @@ data class FriendEntry(
     val isOnline: Boolean = false,
     val currentRoomCode: String = "",
     val currentVideoTitle: String = "",
-    val lastSeenMs: Long = 0L
+    val lastSeenMs: Long = 0L,
+    val avatarUrl: String? = null
 )
 
 data class FriendRequestEntry(
@@ -140,6 +141,8 @@ object SocialFriendsManager {
     private const val KEY_DM_READ_TS = "dm_read_ts_json"
     private const val KEY_LINKED_DEVICE_CODE = "linked_device_code"
     private const val KEY_HANDOFF_SHARING = "handoff_sharing_enabled"
+    private const val KEY_DM_CACHE_JSON = "dm_cache_json"
+    private const val KEY_MY_AVATAR = "my_avatar_url"
     private const val CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
     private val strictFriendCodeRegex = Regex("^[A-Z0-9]{6}$")
@@ -164,6 +167,9 @@ object SocialFriendsManager {
 
     private val _myFriendCode = MutableStateFlow("")
     val myFriendCode: StateFlow<String> = _myFriendCode.asStateFlow()
+
+    private val _myAvatarUrl = MutableStateFlow<String?>(null)
+    val myAvatarUrl: StateFlow<String?> = _myAvatarUrl.asStateFlow()
 
     private val _friends = MutableStateFlow<List<FriendEntry>>(emptyList())
     val friends: StateFlow<List<FriendEntry>> = _friends.asStateFlow()
@@ -307,6 +313,7 @@ object SocialFriendsManager {
         for ((k, v) in next) obj.put(k, v)
         prefs?.edit()?.putString(KEY_DM_READ_TS, obj.toString())?.apply()
         recomputeUnreadCount()
+        CloudProfileManager.pushCurrentProfileAsync()
 
         val prevPushed = lastPushedReadMsgTs[clean] ?: -1L
         if (prevPushed < 0L || latestMsgTs > prevPushed) {
@@ -352,6 +359,7 @@ object SocialFriendsManager {
                 sp.edit().putString(KEY_MY_CODE, savedCode).apply()
             }
             _myFriendCode.value = savedCode
+            _myAvatarUrl.value = sp.getString(KEY_MY_AVATAR, null)?.takeIf { it.startsWith("http") }
             val savedLinked = sp.getString(KEY_LINKED_DEVICE_CODE, "") ?: ""
             _linkedDeviceCode.value = savedLinked
             _handoffSharingEnabled.value = sp.getBoolean(KEY_HANDOFF_SHARING, savedLinked.length == 6)
@@ -369,6 +377,11 @@ object SocialFriendsManager {
                     _dmReadTs.value = m
                 } catch (_: Throwable) {
                 }
+            }
+            val cachedDm = decodeDmCache(sp.getString(KEY_DM_CACHE_JSON, null))
+            if (cachedDm.isNotEmpty()) {
+                _dmMessages.value = cachedDm
+                recomputeUnreadCount()
             }
         }
         onAppForeground()
@@ -499,6 +512,7 @@ object SocialFriendsManager {
             val map = _dmMessages.value.toMutableMap()
             map[cleanCode] = sorted
             _dmMessages.value = map
+            persistDmCache(map)
             recomputeUnreadCount()
             sorted
         } catch (_: Throwable) {
@@ -539,6 +553,7 @@ object SocialFriendsManager {
         val curMap = _dmMessages.value.toMutableMap()
         curMap[cleanCode] = (curMap[cleanCode].orEmpty() + localMsg).sortedBy { it.timestampMs }.takeLast(80)
         _dmMessages.value = curMap
+        persistDmCache(curMap)
         lastDmRoomRaw.remove(cleanCode)
         try {
             val body = JSONObject().apply {
@@ -571,6 +586,7 @@ object SocialFriendsManager {
             return@withContext Result.failure(IllegalArgumentException("Это твой собственный код друга"))
         }
         var friendName = "Друг $code"
+        var friendAvatar: String? = null
         var isOnline = false
         var roomCode = ""
         var videoTitle = ""
@@ -579,6 +595,7 @@ object SocialFriendsManager {
             val prof = fetchUserProfile(code)
             if (prof != null) {
                 friendName = prof.optString("name", "").trim().ifBlank { friendName }
+                friendAvatar = prof.optString("avatarUrl", "").trim().takeIf { it.startsWith("http") }
                 lastSeen = prof.optLong("lastSeenMs", 0L)
                 val nowSrv = WatchPartyManager.estimatedServerNowMs()
                 isOnline = lastSeen > 0L && kotlin.math.abs(nowSrv - lastSeen) < 95_000L
@@ -597,7 +614,8 @@ object SocialFriendsManager {
             isOnline = isOnline,
             currentRoomCode = roomCode,
             currentVideoTitle = videoTitle,
-            lastSeenMs = lastSeen
+            lastSeenMs = lastSeen,
+            avatarUrl = friendAvatar
         )
         upsertLocalFriend(entry)
 
@@ -653,6 +671,7 @@ object SocialFriendsManager {
         val updated = _friends.value.filterNot { it.code == code }
         _friends.value = updated
         persistFriends(updated)
+        CloudProfileManager.pushCurrentProfileAsync()
     }
 
     suspend fun sendWatchInvite(
@@ -742,6 +761,7 @@ object SocialFriendsManager {
         val body = JSONObject().apply {
             put("code", myCode)
             put("name", WatchPartyManager.nickname.value)
+            put("avatarUrl", _myAvatarUrl.value.orEmpty())
             put("roomCode", if (wp.isActive) wp.roomCode else "")
             put("videoTitle", if (wp.isActive) wp.title.take(80) else "")
             put("lastSeenMs", JSONObject().put(".sv", "timestamp"))
@@ -839,6 +859,7 @@ object SocialFriendsManager {
                 try {
                     val prof = fetchUserProfile(f.code) ?: return@async f.copy(isOnline = false, currentRoomCode = "")
                     val name = prof.optString("name", "").trim().ifBlank { f.name }
+                    val avatar = prof.optString("avatarUrl", "").trim().takeIf { it.startsWith("http") } ?: f.avatarUrl
                     val lastSeen = prof.optLong("lastSeenMs", 0L)
                     val online = lastSeen > 0L && kotlin.math.abs(nowServer - lastSeen) < 95_000L
                     val rCode = if (online) prof.optString("roomCode", "").trim() else ""
@@ -848,7 +869,8 @@ object SocialFriendsManager {
                         isOnline = online,
                         currentRoomCode = rCode,
                         currentVideoTitle = vTitle,
-                        lastSeenMs = lastSeen
+                        lastSeenMs = lastSeen,
+                        avatarUrl = avatar
                     )
                 } catch (_: Throwable) {
                     f
@@ -875,12 +897,169 @@ object SocialFriendsManager {
         }
     }
 
+    fun updateProfileAppearance(name: String, avatarUrl: String?) {
+        val cleanAv = avatarUrl?.trim()?.takeIf { it.startsWith("http") }
+        if (cleanAv != null && cleanAv != _myAvatarUrl.value) {
+            _myAvatarUrl.value = cleanAv
+            prefs?.edit()?.putString(KEY_MY_AVATAR, cleanAv)?.apply()
+        }
+        if (name.isNotBlank()) WatchPartyManager.syncDefaultNickname(name)
+        onProfileOrRoomChanged()
+    }
+
+    fun adoptUnifiedIdentity(
+        cloudCode: String,
+        displayName: String,
+        avatarUrl: String?,
+        cloudFriends: JSONArray?,
+        cloudDmRead: JSONObject?,
+        linkedDev: String?
+    ) {
+        val safeCode = cloudCode.trim().uppercase(Locale.US)
+        if (strictFriendCodeRegex.matches(safeCode) && safeCode != _myFriendCode.value) {
+            _myFriendCode.value = safeCode
+            prefs?.edit()?.putString(KEY_MY_CODE, safeCode)?.apply()
+            lastMailboxRaw = ""
+            lastDmRoomRaw.clear()
+        }
+        val cleanAv = avatarUrl?.trim()?.takeIf { it.startsWith("http") }
+        if (cleanAv != null) {
+            _myAvatarUrl.value = cleanAv
+            prefs?.edit()?.putString(KEY_MY_AVATAR, cleanAv)?.apply()
+        }
+        val cleanLinked = linkedDev?.trim()?.uppercase(Locale.US).orEmpty()
+        if (strictFriendCodeRegex.matches(cleanLinked) && _linkedDeviceCode.value.isBlank()) {
+            _linkedDeviceCode.value = cleanLinked
+            prefs?.edit()?.putString(KEY_LINKED_DEVICE_CODE, cleanLinked)?.apply()
+        }
+        if (cloudFriends != null && cloudFriends.length() > 0) {
+            val imported = decodeFriends(cloudFriends.toString())
+            val mergedMap = LinkedHashMap<String, FriendEntry>()
+            for (f in _friends.value) mergedMap[f.code] = f
+            for (f in imported) {
+                if (f.code == _myFriendCode.value) continue
+                val existing = mergedMap[f.code]
+                if (existing == null) {
+                    mergedMap[f.code] = f
+                } else {
+                    mergedMap[f.code] = existing.copy(
+                        name = existing.name.ifBlank { f.name },
+                        avatarUrl = existing.avatarUrl ?: f.avatarUrl
+                    )
+                }
+            }
+            val mergedList = mergedMap.values.toList()
+            _friends.value = mergedList
+            persistFriends(mergedList)
+        }
+        if (cloudDmRead != null) {
+            val nextRead = _dmReadTs.value.toMutableMap()
+            val ks = cloudDmRead.keys()
+            while (ks.hasNext()) {
+                val k = ks.next()
+                val v = cloudDmRead.optLong(k, 0L)
+                nextRead[k] = maxOf(nextRead[k] ?: 0L, v)
+            }
+            _dmReadTs.value = nextRead
+            val obj = JSONObject()
+            for ((k, v) in nextRead) obj.put(k, v)
+            prefs?.edit()?.putString(KEY_DM_READ_TS, obj.toString())?.apply()
+            recomputeUnreadCount()
+        }
+        onProfileOrRoomChanged()
+    }
+
+    fun exportFriendsJson(): JSONArray {
+        val arr = JSONArray()
+        for (f in _friends.value) {
+            arr.put(
+                JSONObject().apply {
+                    put("code", f.code)
+                    put("name", f.name)
+                    put("avatarUrl", f.avatarUrl ?: "")
+                    put("addedAtMs", f.addedAtMs)
+                }
+            )
+        }
+        return arr
+    }
+
+    fun exportDmReadJson(): JSONObject {
+        val obj = JSONObject()
+        for ((k, v) in _dmReadTs.value) obj.put(k, v)
+        return obj
+    }
+
+    private fun persistDmCache(map: DmThreadMap) {
+        val sp = prefs ?: return
+        try {
+            val root = JSONObject()
+            for ((code, msgs) in map.entries.take(20)) {
+                val arr = JSONArray()
+                for (m in msgs.takeLast(25)) {
+                    arr.put(JSONObject().apply {
+                        put("id", m.id)
+                        put("sc", m.senderCode)
+                        put("sn", m.senderName)
+                        put("t", m.text)
+                        if (m.videoId.length == 11) {
+                            put("vid", m.videoId)
+                            put("vt", m.videoTitle)
+                            put("vc", m.videoChannel)
+                        }
+                        put("ts", m.timestampMs)
+                    })
+                }
+                root.put(code, arr)
+            }
+            sp.edit().putString(KEY_DM_CACHE_JSON, root.toString()).apply()
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun decodeDmCache(raw: String?): DmThreadMap {
+        if (raw.isNullOrBlank() || !raw.startsWith("{")) return emptyMap()
+        return try {
+            val root = JSONObject(raw)
+            val out = LinkedHashMap<String, List<DirectMessage>>()
+            val ks = root.keys()
+            while (ks.hasNext()) {
+                val code = ks.next()
+                val arr = root.optJSONArray(code) ?: continue
+                val list = ArrayList<DirectMessage>(arr.length())
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val vid = o.optString("vid", "").trim().takeIf { strictVideoIdRegex.matches(it) }.orEmpty()
+                    list.add(
+                        DirectMessage(
+                            id = o.optString("id", "c_$i"),
+                            senderCode = o.optString("sc", ""),
+                            senderName = o.optString("sn", "Друг"),
+                            text = o.optString("t", ""),
+                            videoId = vid,
+                            videoUrl = if (vid.isNotEmpty()) safeYoutubeUrl(vid) else "",
+                            videoTitle = o.optString("vt", ""),
+                            videoChannel = o.optString("vc", ""),
+                            videoThumb = if (vid.isNotEmpty()) safeThumbUrl(vid) else "",
+                            timestampMs = o.optLong("ts", 0L)
+                        )
+                    )
+                }
+                if (list.isNotEmpty()) out[code] = list
+            }
+            out
+        } catch (_: Throwable) {
+            emptyMap()
+        }
+    }
+
     private fun upsertLocalFriend(entry: FriendEntry) {
         val cur = _friends.value.toMutableList()
         val idx = cur.indexOfFirst { it.code == entry.code }
         if (idx >= 0) cur[idx] = entry else cur.add(0, entry)
         _friends.value = cur
         persistFriends(cur)
+        CloudProfileManager.pushCurrentProfileAsync()
     }
 
     private fun persistFriends(list: List<FriendEntry>) {
@@ -891,6 +1070,7 @@ object SocialFriendsManager {
                 JSONObject().apply {
                     put("code", f.code)
                     put("name", f.name)
+                    put("avatarUrl", f.avatarUrl ?: "")
                     put("addedAtMs", f.addedAtMs)
                 }
             )
@@ -911,7 +1091,8 @@ object SocialFriendsManager {
                     FriendEntry(
                         code = code,
                         name = o.optString("name", "Друг $code").ifBlank { "Друг $code" },
-                        addedAtMs = o.optLong("addedAtMs", 0L)
+                        addedAtMs = o.optLong("addedAtMs", 0L),
+                        avatarUrl = o.optString("avatarUrl", "").trim().takeIf { it.startsWith("http") }
                     )
                 )
             }

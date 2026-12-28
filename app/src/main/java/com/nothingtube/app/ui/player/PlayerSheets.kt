@@ -37,6 +37,8 @@ import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -94,6 +96,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -803,6 +806,10 @@ internal fun YouTubeCommentsSheet(
     )
 
     var sortMode by remember(videoUrl) { mutableStateOf("top") }
+    var newestComments by remember(videoUrl) { mutableStateOf<List<CommentItem>?>(null) }
+    var newestNextPage by remember(videoUrl) { mutableStateOf<Page?>(null) }
+    var newestLoading by remember(videoUrl) { mutableStateOf(false) }
+    var newestLoadingMore by remember(videoUrl) { mutableStateOf(false) }
     var expandedReplies by remember(videoUrl) { mutableStateOf(emptyMap<String, List<CommentItem>>()) }
     var replyNextPages by remember(videoUrl) { mutableStateOf(emptyMap<String, Page?>()) }
     var loadingReplies by remember(videoUrl) { mutableStateOf(emptySet<String>()) }
@@ -810,18 +817,43 @@ internal fun YouTubeCommentsSheet(
     var localPostedComments by remember(videoUrl) { mutableStateOf(emptyList<CommentItem>()) }
     var draftComment by remember(videoUrl) { mutableStateOf("") }
     var replyTarget by remember(videoUrl) { mutableStateOf<CommentItem?>(null) }
+    var replyParentId by remember(videoUrl) { mutableStateOf<String?>(null) }
     var postingComment by remember(videoUrl) { mutableStateOf(false) }
     var postStatusText by remember(videoUrl) { mutableStateOf<String?>(null) }
     var postStatusError by remember(videoUrl) { mutableStateOf(false) }
 
+    LaunchedEffect(sortMode, videoUrl) {
+        if (sortMode == "newest" && newestComments == null && !newestLoading) {
+            newestLoading = true
+            try {
+                val res = YouTubeInteractionsApi.loadNewestComments(videoUrl)
+                newestComments = res?.items ?: emptyList()
+                newestNextPage = res?.nextPage
+            } catch (_: Throwable) {
+                newestComments = emptyList()
+            } finally {
+                newestLoading = false
+            }
+        }
+    }
+
     val allComments = remember(localPostedComments, comments) {
         localPostedComments + comments.filter { c -> localPostedComments.none { it.id == c.id } }
     }
-    val displayedComments = remember(allComments, sortMode) {
-        if (sortMode == "popular") allComments.sortedByDescending { it.likeCount } else allComments
+    val newestCombined = remember(localPostedComments, newestComments) {
+        val base = newestComments.orEmpty()
+        localPostedComments + base.filter { c -> localPostedComments.none { it.id == c.id } }
+    }
+    val displayedComments = remember(allComments, newestCombined, sortMode) {
+        when (sortMode) {
+            "newest" -> newestCombined
+            "popular" -> allComments.sortedByDescending { it.likeCount }
+            else -> allComments
+        }
     }
 
     val isYtComments = com.nothingtube.app.data.UiStyleManager.uiPreset.collectAsState().value == "youtube"
+    val imeOpen = WindowInsets.ime.getBottom(density) > 0
     val attachBelowVideo = !isFullscreen && belowVideoPortrait
     val sheetFill = when {
         isYtComments && isLight -> Color.White
@@ -841,7 +873,7 @@ internal fun YouTubeCommentsSheet(
                 if (attachBelowVideo) {
                     Modifier
                         .statusBarsPadding()
-                        .padding(top = videoHeightDp)
+                        .padding(top = if (imeOpen) 8.dp else videoHeightDp)
                         .navigationBarsPadding()
                         .imePadding()
                 } else {
@@ -978,7 +1010,7 @@ internal fun YouTubeCommentsSheet(
                 if (!isDisabled && comments.isNotEmpty()) {
                     Box(modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp)) {
                         SmoothSegmentedControl(
-                            options = listOf("top" to "Интересные", "popular" to "Популярные"),
+                            options = listOf("top" to "Интересные", "newest" to "Новые", "popular" to "Популярные"),
                             selectedId = sortMode,
                             onSelect = { sortMode = it }
                         )
@@ -993,7 +1025,7 @@ internal fun YouTubeCommentsSheet(
                             Text("Комментарии отключены автором", color = NothingColors.TextSecondary, fontSize = 14.sp)
                         }
                     }
-                    isLoading && comments.isEmpty() -> {
+                    (isLoading && comments.isEmpty()) || (sortMode == "newest" && newestLoading && newestCombined.isEmpty()) -> {
                         Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
                             CircularProgressIndicator(color = accent, strokeWidth = 2.5.dp, modifier = Modifier.size(30.dp))
                         }
@@ -1036,8 +1068,12 @@ internal fun YouTubeCommentsSheet(
                             modifier = Modifier.fillMaxSize()
                         ) { activeSort ->
                             val tabListState = rememberLazyListState()
-                            val tabComments = remember(allComments, activeSort) {
-                                if (activeSort == "popular") allComments.sortedByDescending { it.likeCount } else allComments
+                            val tabComments = remember(allComments, newestCombined, activeSort) {
+                                when (activeSort) {
+                                    "newest" -> newestCombined
+                                    "popular" -> allComments.sortedByDescending { it.likeCount }
+                                    else -> allComments
+                                }
                             }
                             LazyColumn(
                                 state = tabListState,
@@ -1066,7 +1102,7 @@ internal fun YouTubeCommentsSheet(
                                         videoAuthorName = videoAuthorName,
                                         onReact = { r -> onReactComment(item.id, r) },
                                         onReplyClick = if (!item.replyParams.isNullOrBlank()) {
-                                            { replyTarget = item; postStatusText = null }
+                                            { replyTarget = item; replyParentId = item.id; postStatusText = null }
                                         } else null,
                                         onAuthorClick = {
                                             if (!item.authorUrl.isNullOrBlank()) {
@@ -1144,6 +1180,11 @@ internal fun YouTubeCommentsSheet(
                                                     CircularProgressIndicator(color = accent, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
                                                 } else {
                                                     repList.forEach { rep ->
+                                                        val effReplyTarget = when {
+                                                            !rep.replyParams.isNullOrBlank() -> rep
+                                                            !item.replyParams.isNullOrBlank() -> item
+                                                            else -> null
+                                                        }
                                                         YtCommentItemView(
                                                             item = rep,
                                                             reaction = commentReactions[rep.id] ?: rep.myReaction,
@@ -1151,6 +1192,17 @@ internal fun YouTubeCommentsSheet(
                                                             videoAuthorAvatarUrl = videoAuthorAvatarUrl,
                                                             videoAuthorName = videoAuthorName,
                                                             onReact = { r -> onReactComment(rep.id, r) },
+                                                            onReplyClick = if (effReplyTarget != null) {
+                                                                {
+                                                                    replyTarget = effReplyTarget
+                                                                    replyParentId = item.id
+                                                                    val mention = "@${rep.author.removePrefix("@")} "
+                                                                    if (!draftComment.startsWith(mention)) {
+                                                                        draftComment = mention + draftComment.trimStart()
+                                                                    }
+                                                                    postStatusText = null
+                                                                }
+                                                            } else null,
                                                             onAuthorClick = {
                                                                 if (!rep.authorUrl.isNullOrBlank()) {
                                                                     onOpenAuthorChannel(rep.authorUrl, rep.author, rep.avatarUrl)
@@ -1193,16 +1245,40 @@ internal fun YouTubeCommentsSheet(
                                 }
                             }
 
-                            if (hasMore) {
+                            val tabHasMore = if (activeSort == "newest") newestNextPage != null else hasMore
+                            val tabLoadingMore = if (activeSort == "newest") newestLoadingMore else isLoadingMore
+                            if (tabHasMore) {
                                 item {
                                     Box(
                                         contentAlignment = Alignment.Center,
                                         modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
                                     ) {
-                                        if (isLoadingMore) {
+                                        if (tabLoadingMore) {
                                             CircularProgressIndicator(color = accent, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
                                         } else {
-                                            NothingPillTag(text = "Загрузить ещё", accent = false, onClick = onLoadMore)
+                                            NothingPillTag(text = "Загрузить ещё", accent = false, onClick = {
+                                                if (activeSort == "newest") {
+                                                    val np = newestNextPage
+                                                    if (np != null && !newestLoadingMore) {
+                                                        newestLoadingMore = true
+                                                        scope.launch {
+                                                            try {
+                                                                val more = YouTubeInteractionsApi.loadMoreComments(videoUrl, np)
+                                                                val prev = newestComments.orEmpty()
+                                                                val seen = prev.map { it.id }.toHashSet()
+                                                                newestComments = prev + more.items.filter { seen.add(it.id) }
+                                                                newestNextPage = more.nextPage
+                                                            } catch (_: Throwable) {
+                                                                newestNextPage = null
+                                                            } finally {
+                                                                newestLoadingMore = false
+                                                            }
+                                                        }
+                                                    }
+                                                } else {
+                                                    onLoadMore()
+                                                }
+                                            })
                                         }
                                     }
                                 }
@@ -1223,6 +1299,7 @@ internal fun YouTubeCommentsSheet(
                             } else {
                                 val textToSend = draftComment.trim()
                                 val targetRep = replyTarget
+                                val targetParent = replyParentId ?: targetRep?.id
                                 postingComment = true
                                 postStatusText = null
                                 scope.launch {
@@ -1230,13 +1307,14 @@ internal fun YouTubeCommentsSheet(
                                     res.onSuccess { posted ->
                                         draftComment = ""
                                         replyTarget = null
+                                        replyParentId = null
                                         postStatusError = false
                                         postStatusText = "Опубликовано на YouTube"
                                         NothingHaptics.confirm()
-                                        if (targetRep != null) {
-                                            val prevReps = expandedReplies[targetRep.id].orEmpty()
-                                            expandedReplies = expandedReplies + (targetRep.id to (prevReps + posted))
-                                            openReplyIds = openReplyIds + targetRep.id
+                                        if (targetRep != null && targetParent != null) {
+                                            val prevReps = expandedReplies[targetParent].orEmpty()
+                                            expandedReplies = expandedReplies + (targetParent to (prevReps + posted))
+                                            openReplyIds = openReplyIds + targetParent
                                         } else {
                                             localPostedComments = listOf(posted) + localPostedComments
                                         }
@@ -1313,11 +1391,11 @@ internal fun YouTubeCommentsSheet(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 },
-                                singleLine = true,
+                                singleLine = false,
+                                minLines = 1,
+                                maxLines = 4,
                                 enabled = !postingComment,
-                                shape = CircleShape,
-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                                keyboardActions = KeyboardActions(onSend = { submitComment() }),
+                                shape = RoundedCornerShape(22.dp),
                                 colors = OutlinedTextFieldDefaults.colors(
                                     focusedContainerColor = if (isLight) Color.White else Color(0xFF1D202B),
                                     unfocusedContainerColor = if (isLight) Color.White else Color(0xFF1D202B),
@@ -1561,10 +1639,12 @@ private fun YtCommentItemView(
                         tint = likeColor,
                         modifier = Modifier.size(15.dp).graphicsLayer { scaleX = likeScale; scaleY = likeScale }
                     )
+                    val likeDelta = (if (reaction == 1) 1 else 0) - (if (item.myReaction == 1) 1 else 0)
+                    val adjLikes = (item.likeCount + likeDelta).coerceAtLeast(0)
                     val displayLikes = when {
-                        reaction == 1 && item.likeCount == 0 -> "1"
-                        reaction == 1 && item.likeCount > 0 && item.likeCount < 1000 -> (item.likeCount + 1).toString()
+                        likeDelta != 0 && item.likeCount < 1000 -> if (adjLikes > 0) adjLikes.toString() else ""
                         item.likeCountText.isNotBlank() -> item.likeCountText
+                        adjLikes > 0 -> adjLikes.toString()
                         else -> ""
                     }
                     if (displayLikes.isNotBlank()) {
@@ -1584,7 +1664,7 @@ private fun YtCommentItemView(
                 ) {
                     Icon(imageVector = Icons.Rounded.ThumbDown, contentDescription = "Дизлайк", tint = dislikeColor, modifier = Modifier.size(15.dp))
                 }
-                if (!isReply && onReplyClick != null) {
+                if (onReplyClick != null) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier

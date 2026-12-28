@@ -1017,7 +1017,7 @@ object AppUpdater {
             var relCount = 0
             val recent = ArrayList<ReleaseDownloadStat>()
 
-            updaterApiClient.newCall(relReq).execute().use { resp ->
+            executeApiRequest(relReq).use { resp ->
                 val raw = resp.body?.string().orEmpty()
                 if (resp.code == 403 || resp.code == 429) {
                     throw IllegalStateException("Лимит GitHub API (60/час на IP VPN) — повтори позже или смени сервер")
@@ -1063,7 +1063,7 @@ object AppUpdater {
                     .header("User-Agent", "NothingTube-Android")
                     .get()
                     .build()
-                updaterApiClient.newCall(repoReq).execute().use { resp ->
+                executeApiRequest(repoReq).use { resp ->
                     val raw = resp.body?.string().orEmpty()
                     if (resp.isSuccessful && raw.startsWith("{")) {
                         val j = JSONObject(raw)
