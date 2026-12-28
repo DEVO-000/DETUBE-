@@ -75,9 +75,22 @@
           }
         }
       },
+      "NT_USER_ACL": {
+        ".read": true,
+        "$userKey": {
+          ".write": "!newData.exists() || (newData.hasChildren(['raw', 'ts']) && newData.child('raw').isString() && newData.child('raw').val().length <= 80 && newData.child('ts').isNumber())",
+          ".validate": "$userKey.matches(/^[0-9a-f]{16}$/)",
+          "raw": { ".validate": "newData.isString() && newData.val().length <= 80" },
+          "badge": { ".validate": "newData.isString() && newData.val().length <= 24" },
+          "color": { ".validate": "newData.isString() && newData.val().length <= 16" },
+          "beta": { ".validate": "newData.isBoolean()" },
+          "ts": { ".validate": "newData.isNumber()" },
+          "$other": { ".validate": false }
+        }
+      },
       "$roomId": {
-        ".read": "$roomId != 'NT_CONFIG' && $roomId != 'NT_DEV_CFG' && $roomId != 'NT_DPI_REPORTS' && $roomId != 'NT_TV_PAIR' && $roomId != 'NT_BUGS' && $roomId != 'NT_BADGES' && $roomId.matches(/^[A-Za-z0-9_]{6,24}$/)",
-        ".write": "$roomId != 'NT_CONFIG' && $roomId != 'NT_DEV_CFG' && $roomId != 'NT_DPI_REPORTS' && $roomId != 'NT_TV_PAIR' && $roomId != 'NT_BUGS' && $roomId != 'NT_BADGES' && $roomId.matches(/^[A-Za-z0-9_]{6,24}$/)"
+        ".read": "$roomId != 'NT_CONFIG' && $roomId != 'NT_DEV_CFG' && $roomId != 'NT_DPI_REPORTS' && $roomId != 'NT_TV_PAIR' && $roomId != 'NT_BUGS' && $roomId != 'NT_BADGES' && $roomId != 'NT_USER_ACL' && $roomId.matches(/^[A-Za-z0-9_]{6,24}$/)",
+        ".write": "$roomId != 'NT_CONFIG' && $roomId != 'NT_DEV_CFG' && $roomId != 'NT_DPI_REPORTS' && $roomId != 'NT_TV_PAIR' && $roomId != 'NT_BUGS' && $roomId != 'NT_BADGES' && $roomId != 'NT_USER_ACL' && $roomId.matches(/^[A-Za-z0-9_]{6,24}$/)"
       }
     }
   }

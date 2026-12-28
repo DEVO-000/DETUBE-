@@ -94,7 +94,7 @@ object YouTubeInteractionsApi {
 
     fun currentClientBadgeType(): String = when {
         DevModeManager.isUnlocked.value -> "dev"
-        AppUpdater.isBetaTag(BuildConfig.VERSION_NAME) || AppSettings.betaUpdatesEnabled.value -> "beta"
+        DevModeManager.isBetaAccessAllowed() && (AppUpdater.isBetaTag(BuildConfig.VERSION_NAME) || AppSettings.betaUpdatesEnabled.value) -> "beta"
         else -> "nt"
     }
 
@@ -402,10 +402,13 @@ object YouTubeInteractionsApi {
     }
 
     private fun applyClientBadges(items: List<CommentItem>, badges: List<ClientBadgeRecord>): List<CommentItem> {
-        if (items.isEmpty() || badges.isEmpty()) return items
+        if (items.isEmpty()) return items
         val byCid = badges.filter { it.commentId.isNotBlank() }.associateBy { it.commentId }
         return items.map { item ->
+            val customBadge = DevModeManager.resolveCustomBadgeForAuthor(item.author)
+            if (!customBadge.isNullOrBlank()) return@map item.copy(clientBadge = customBadge)
             if (item.clientBadge.isNotBlank()) return@map item
+            if (badges.isEmpty()) return@map item
             val direct = byCid[item.id]?.badge
             if (!direct.isNullOrBlank()) return@map item.copy(clientBadge = direct)
             val ak = SecureStorage.sha256Hex(normalizeAuthorKey(item.author)).take(12)

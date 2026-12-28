@@ -254,7 +254,8 @@ object AppUpdater {
         val sp = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val now = System.currentTimeMillis()
         val currentVerPre = getCurrentVersionName(appCtx)
-        val includeBetaPre = AppSettings.betaUpdatesEnabled.value || DevModeManager.betaChannelEnabled.value || isBetaTag(currentVerPre)
+        val betaAllowedPre = DevModeManager.isBetaAccessAllowed()
+        val includeBetaPre = betaAllowedPre && (DevModeManager.isUserInBetaWhitelist() || AppSettings.betaUpdatesEnabled.value || DevModeManager.betaChannelEnabled.value || isBetaTag(currentVerPre))
         val intervalMs = if (includeBetaPre) BETA_CHECK_INTERVAL_MS else AUTO_CHECK_INTERVAL_MS
         if (!manual) {
             val last = sp.getLong(KEY_LAST_CHECK_MS, 0L)
@@ -271,8 +272,10 @@ object AppUpdater {
 
         scope.launch {
             try {
+                DevModeManager.syncUserAclBlocking()
                 val currentVer = getCurrentVersionName(appCtx)
-                val includeBeta = AppSettings.betaUpdatesEnabled.value || DevModeManager.betaChannelEnabled.value || isBetaTag(currentVer)
+                val betaAllowed = DevModeManager.isBetaAccessAllowed()
+                val includeBeta = betaAllowed && (DevModeManager.isUserInBetaWhitelist() || AppSettings.betaUpdatesEnabled.value || DevModeManager.betaChannelEnabled.value || isBetaTag(currentVer))
                 val release = fetchLatestRelease(includeBeta)
                 if (release != null) {
                     sp.edit().putLong(KEY_LAST_CHECK_MS, System.currentTimeMillis()).apply()

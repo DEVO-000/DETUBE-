@@ -1471,9 +1471,24 @@ private fun YtCommentItemView(
                     }
                 }
                 if (item.clientBadge.isNotBlank()) {
-                    val (badgeLbl, badgeBg, badgeFg) = when (item.clientBadge) {
-                        "dev" -> Triple("DEV", Color(0xFFD71921), Color.White)
-                        "beta" -> Triple("BETA", Color(0xFF7C3AED), Color.White)
+                    val (badgeLbl, badgeBg, badgeFg) = when {
+                        item.clientBadge == "dev" -> Triple("DEV", Color(0xFFD71921), Color.White)
+                        item.clientBadge == "beta" -> Triple("BETA", Color(0xFF7C3AED), Color.White)
+                        item.clientBadge.startsWith("custom:") -> {
+                            val rawCustom = item.clientBadge.removePrefix("custom:")
+                            val parts = rawCustom.split("|")
+                            val lbl = parts[0].trim().take(18).ifBlank { "NT" }
+                            val hex = parts.getOrNull(1)?.trim().orEmpty()
+                            val bg = try {
+                                if (hex.isNotBlank()) Color(android.graphics.Color.parseColor(hex))
+                                else Color(0xFFD71921)
+                            } catch (_: Throwable) {
+                                Color(0xFFD71921)
+                            }
+                            val luma = 0.2126f * bg.red + 0.7152f * bg.green + 0.0722f * bg.blue
+                            val fg = if (luma > 0.62f) Color.Black else Color.White
+                            Triple(lbl, bg, fg)
+                        }
                         else -> Triple("NT", if (isLightTheme) Color(0xFFE4E6EE) else Color(0xFF272B38), NothingColors.White)
                     }
                     Box(

@@ -2015,19 +2015,26 @@ private fun MainSettingsHub(
                             isLight = isLight,
                             onClick = onUpdateClick
                         )
-                        AdaptiveDivider(isYtMode, isLight, indented = false)
-                        AdaptiveSwitchRow(
-                            title = "Бета-обновления",
-                            subtitle = "Получать тестовые сборки раньше релиза",
-                            checked = betaUpdatesOn,
-                            primaryFg = primaryFg,
-                            secondaryFg = secondaryFg,
-                            accent = if (isYtMode) Color(0xFF3EA6FF) else sectionAccent,
-                            onCheckedChange = {
-                                AppSettings.setBetaUpdatesEnabled(it)
-                                AppUpdater.onBetaChannelToggled(hubContext, it)
-                            }
-                        )
+                        val aclState by com.nothingtube.app.data.DevModeManager.userAcl.collectAsState()
+                        val devUnlockedState by com.nothingtube.app.data.DevModeManager.isUnlocked.collectAsState()
+                        val betaAccessAllowed = remember(aclState, devUnlockedState) {
+                            com.nothingtube.app.data.DevModeManager.isBetaAccessAllowed()
+                        }
+                        if (betaAccessAllowed) {
+                            AdaptiveDivider(isYtMode, isLight, indented = false)
+                            AdaptiveSwitchRow(
+                                title = "Бета-обновления",
+                                subtitle = "Доступ открыт разработчиком",
+                                checked = betaUpdatesOn || com.nothingtube.app.data.DevModeManager.isUserInBetaWhitelist(),
+                                primaryFg = primaryFg,
+                                secondaryFg = secondaryFg,
+                                accent = if (isYtMode) Color(0xFF3EA6FF) else sectionAccent,
+                                onCheckedChange = {
+                                    AppSettings.setBetaUpdatesEnabled(it)
+                                    AppUpdater.onBetaChannelToggled(hubContext, it)
+                                }
+                            )
+                        }
                         AdaptiveDivider(isYtMode, isLight)
                         AdaptiveNavRow(
                             icon = Icons.Rounded.ChatBubbleOutline,

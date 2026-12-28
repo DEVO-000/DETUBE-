@@ -416,6 +416,21 @@ object DevModeManager {
     private const val PBKDF2_V3_ITERATIONS = 120_000
     private const val SESSION_TTL_MS = 30L * 60_000L
     private const val CLOUD_DEV_URL = "https://nothingtube-sync-default-rtdb.europe-west1.firebasedatabase.app/rooms/NT_DEV_CFG.json"
+    private const val CLOUD_ACL_URL = "https://nothingtube-sync-default-rtdb.europe-west1.firebasedatabase.app/rooms/NT_USER_ACL"
+    private const val KEY_ACL_CACHE = "user_acl_cache_json"
+    private val BUILTIN_PASS_SHIFTED = intArrayOf(1094, 1093, 1089, 1079, 57, 57, 63, 55, 55)
+
+    data class UserAclEntry(
+        val key: String,
+        val rawTarget: String,
+        val badge: String = "",
+        val colorHex: String = "",
+        val beta: Boolean = false,
+        val updatedAt: Long = 0L
+    )
+
+    private val _userAcl = MutableStateFlow<List<UserAclEntry>>(emptyList())
+    val userAcl: StateFlow<List<UserAclEntry>> = _userAcl.asStateFlow()
     private val devScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val secureRandom = SecureRandom()
 
@@ -476,19 +491,246 @@ object DevModeManager {
             _betaChannelEnabled.value = sp.getBoolean(KEY_BETA_CHANNEL, false)
             _devOverlayEnabled.value = sp.getBoolean(KEY_DEV_OVERLAY, false)
             _forceWebPlayer.value = sp.getBoolean(KEY_FORCE_WEB, false)
+            loadCachedAclLocked(sp)
+            syncUserAclAsync()
             _turboScrollEnabled.value = sp.getBoolean(KEY_TURBO_SCROLL, false)
             _skipStreamProbe.value = sp.getBoolean(KEY_SKIP_PROBE, false)
         }
         syncCloudPasswordAsync()
     }
 
-    fun unlockWithoutPassword() {
-        _isUnlocked.value = true
-        prefs?.edit()
-            ?.remove(KEY_UNLOCKED_HASH)
-            ?.putLong(KEY_UNLOCKED_AT_MS, System.currentTimeMillis())
-            ?.apply()
-        writeLockState(0, 0L, 0)
+    private fun builtinDevPassword(): String =
+        String(CharArray(BUILTIN_PASS_SHIFTED.size) { (BUILTIN_PASS_SHIFTED[it] - 7).toChar() })
+
+    fun normalizeTarget(raw: String): String {
+        val clean = raw.trim().lowercase(Locale.ROOT).removePrefix("@").trim()
+        return if (clean.startsWith("usr") && clean.length == 9 && clean.drop(3).all { it.isLetterOrDigit() }) {
+            clean.drop(3)
+        } else {
+            clean
+        }
+    }
+
+    fun makeAclKey(raw: String): String =
+        SecureStorage.sha256Hex(normalizeTarget(raw)).take(16)
+
+    private fun readLocalFriendCode(): String = try {
+        val fields = SocialFriendsManager::class.java.declaredFields
+        var namedMatch = ""
+        var fallbackMatch = ""
+        for (f in fields) {
+            f.isAccessible = true
+            val v = f.get(SocialFriendsManager)
+            val s = when (v) {
+                is StateFlow<*> -> v.value as? String
+                is String -> v
+                else -> null
+            }?.trim().orEmpty()
+            if (s.length == 6 && s.all { it in 'A'..'Z' || it in '0'..'9' }) {
+                if (f.name.contains("friend", ignoreCase = true) || f.name.contains("code", ignoreCase = true)) {
+                    namedMatch = s
+                    break
+                } else if (fallbackMatch.isEmpty()) {
+                    fallbackMatch = s
+                }
+            }
+        }
+        namedMatch.ifEmpty { fallbackMatch }
+    } catch (_: Throwable) {
+        ""
+    }
+
+    fun getCurrentUserIdentifiers(): Set<String> {
+        val out = LinkedHashSet<String>()
+        val fc = readLocalFriendCode()
+        if (fc.isNotBlank()) {
+            out.add(normalizeTarget(fc))
+            out.add(normalizeTarget("USR$fc"))
+        }
+        val acc = YouTubeAuthManager.activeAccount.value
+        acc?.handle?.takeIf { it.isNotBlank() }?.let { out.add(normalizeTarget(it)) }
+        acc?.name?.takeIf { it.isNotBlank() }?.let { out.add(normalizeTarget(it)) }
+        return out
+    }
+
+    fun getCurrentUserIdentifiersSummary(): String {
+        val parts = ArrayList<String>()
+        val fc = readLocalFriendCode()
+        if (fc.isNotBlank()) parts.add("USR$fc")
+        val acc = YouTubeAuthManager.activeAccount.value
+        acc?.handle?.takeIf { it.isNotBlank() }?.let { parts.add(it) }
+        acc?.name?.takeIf { it.isNotBlank() }?.let { parts.add(it) }
+        return if (parts.isEmpty()) "ID не определён" else parts.joinToString(" · ")
+    }
+
+    fun isUserInBetaWhitelist(): Boolean {
+        val list = _userAcl.value
+        if (list.isEmpty()) return false
+        val mine = getCurrentUserIdentifiers()
+        if (mine.isEmpty()) return false
+        return list.any { entry -> entry.beta && normalizeTarget(entry.rawTarget) in mine }
+    }
+
+    fun isBetaAccessAllowed(): Boolean = _isUnlocked.value || isUserInBetaWhitelist()
+
+    fun resolveCustomBadgeForAuthor(authorName: String, channelId: String = ""): String? {
+        val list = _userAcl.value
+        if (list.isEmpty()) return null
+        val candidates = LinkedHashSet<String>()
+        if (authorName.isNotBlank()) candidates.add(normalizeTarget(authorName))
+        if (channelId.isNotBlank()) candidates.add(normalizeTarget(channelId))
+        if (candidates.isEmpty()) return null
+        val hit = list.firstOrNull { entry ->
+            entry.badge.isNotBlank() && normalizeTarget(entry.rawTarget) in candidates
+        } ?: return null
+        return if (hit.colorHex.isNotBlank()) "custom:${hit.badge}|${hit.colorHex}" else "custom:${hit.badge}"
+    }
+
+    private fun parseAclJson(raw: String): List<UserAclEntry> {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty() || trimmed == "null" || !trimmed.startsWith("{")) return emptyList()
+        val out = ArrayList<UserAclEntry>()
+        try {
+            val root = JSONObject(trimmed)
+            val keys = root.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val item = root.optJSONObject(k) ?: continue
+                val rawTarget = item.optString("raw", "").trim()
+                if (rawTarget.isEmpty()) continue
+                out.add(
+                    UserAclEntry(
+                        key = k,
+                        rawTarget = rawTarget,
+                        badge = item.optString("badge", "").trim(),
+                        colorHex = item.optString("color", "").trim(),
+                        beta = item.optBoolean("beta", false),
+                        updatedAt = item.optLong("ts", 0L)
+                    )
+                )
+            }
+        } catch (_: Throwable) {
+        }
+        return out.sortedByDescending { it.updatedAt }
+    }
+
+    private fun loadCachedAclLocked(sp: SharedPreferences) {
+        val cached = sp.getString(KEY_ACL_CACHE, null).orEmpty()
+        if (cached.isNotBlank()) {
+            _userAcl.value = parseAclJson(cached)
+        }
+    }
+
+    private fun saveAclCache(list: List<UserAclEntry>) {
+        try {
+            val root = JSONObject()
+            list.forEach { e ->
+                root.put(e.key, JSONObject().apply {
+                    put("raw", e.rawTarget)
+                    put("badge", e.badge)
+                    put("color", e.colorHex)
+                    put("beta", e.beta)
+                    put("ts", e.updatedAt)
+                })
+            }
+            prefs?.edit()?.putString(KEY_ACL_CACHE, root.toString())?.apply()
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun syncUserAclBlocking() {
+        try {
+            val conn = (java.net.URL("$CLOUD_ACL_URL.json").openConnection() as java.net.HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 4500
+                readTimeout = 4500
+                setRequestProperty("Accept", "application/json")
+            }
+            val code = conn.responseCode
+            if (code in 200..299) {
+                val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }.trim()
+                val parsed = parseAclJson(body)
+                _userAcl.value = parsed
+                prefs?.edit()?.putString(KEY_ACL_CACHE, if (body == "null") "{}" else body)?.apply()
+            }
+            conn.disconnect()
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun syncUserAclAsync() {
+        devScope.launch { syncUserAclBlocking() }
+    }
+
+    suspend fun saveUserAclEntry(
+        rawTarget: String,
+        badge: String,
+        colorHex: String,
+        beta: Boolean
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val cleanTarget = rawTarget.trim().take(80)
+        if (normalizeTarget(cleanTarget).length < 2) {
+            return@withContext Result.failure(IllegalArgumentException("Укажи ник (@handle) или ID (USR...)"))
+        }
+        val cleanBadge = badge.trim().take(18)
+        val cleanColor = colorHex.trim().take(16)
+        if (cleanBadge.isEmpty() && !beta) {
+            return@withContext Result.failure(IllegalArgumentException("Выбери бейдж или включи бета-доступ"))
+        }
+        val key = makeAclKey(cleanTarget)
+        val ts = System.currentTimeMillis()
+        val payload = JSONObject().apply {
+            put("raw", cleanTarget)
+            put("badge", cleanBadge)
+            put("color", cleanColor)
+            put("beta", beta)
+            put("ts", ts)
+        }.toString()
+        try {
+            val conn = (java.net.URL("$CLOUD_ACL_URL/$key.json").openConnection() as java.net.HttpURLConnection).apply {
+                requestMethod = "PUT"
+                doOutput = true
+                connectTimeout = 6000
+                readTimeout = 6000
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            }
+            conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            conn.disconnect()
+            if (code in 200..299) {
+                val entry = UserAclEntry(key, cleanTarget, cleanBadge, cleanColor, beta, ts)
+                val updated = (_userAcl.value.filterNot { it.key == key } + entry).sortedByDescending { it.updatedAt }
+                _userAcl.value = updated
+                saveAclCache(updated)
+                Result.success("Сохранено: $cleanTarget")
+            } else {
+                Result.failure(IllegalStateException("Firebase HTTP $code"))
+            }
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    suspend fun deleteUserAclEntry(key: String): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val conn = (java.net.URL("$CLOUD_ACL_URL/$key.json").openConnection() as java.net.HttpURLConnection).apply {
+                requestMethod = "DELETE"
+                connectTimeout = 6000
+                readTimeout = 6000
+            }
+            val code = conn.responseCode
+            conn.disconnect()
+            if (code in 200..299) {
+                val updated = _userAcl.value.filterNot { it.key == key }
+                _userAcl.value = updated
+                saveAclCache(updated)
+                Result.success("Удалено")
+            } else {
+                Result.failure(IllegalStateException("Firebase HTTP $code"))
+            }
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
     }
 
     fun isPasswordConfigured(): Boolean = true
@@ -533,11 +775,12 @@ object DevModeManager {
                             val sp = prefs
                             val prevUnlocked = SecureStorage.decrypt(sp?.getString(KEY_UNLOCKED_HASH, null)).trim()
                             sp?.edit()?.putString(KEY_PIN_HASH, SecureStorage.encrypt(remoteHash))?.apply()
-                            if (prevUnlocked.isNotBlank() && !constantTimeEquals(prevUnlocked, remoteHash)) {
+                            if (prevUnlocked.isNotBlank() && prevUnlocked != "builtin_v15" && !constantTimeEquals(prevUnlocked, remoteHash)) {
                                 sp?.edit()?.remove(KEY_UNLOCKED_HASH)?.remove(KEY_UNLOCKED_AT_MS)?.apply()
                                 _isUnlocked.value = false
                             }
-                            _cloudPinStatus.value = "Облако PBKDF2 (read-only)"
+                            _cloudPinStatus.value = "Защищено (v15)"
+                            syncUserAclAsync()
                         }
                     }
                 }
@@ -566,18 +809,34 @@ object DevModeManager {
         prefs?.edit()?.putString(KEY_LOCK_STATE_ENC, SecureStorage.encrypt(raw))?.apply()
     }
 
-    fun remainingLockSeconds(): Int = 0
+    fun remainingLockSeconds(): Int {
+        val (_, until, _) = readLockState()
+        val leftMs = until - System.currentTimeMillis()
+        return if (leftMs > 0L) ((leftMs + 999L) / 1000L).toInt() else 0
+    }
 
     fun getFailCount(): Int = readLockState().first
 
     fun verifyPassword(input: String): Boolean {
+        if (remainingLockSeconds() > 0) return false
         val sp = prefs
         val stored = SecureStorage.decrypt(sp?.getString(KEY_PIN_HASH, null)).trim()
             .ifBlank { BuildConfig.DEV_PIN_HASH.trim() }
         val clean = input.trim()
-        val ok = true
+        val expected = builtinDevPassword()
+        val okBuiltin = clean.isNotEmpty() && (
+            constantTimeEquals(clean, expected) ||
+            constantTimeEquals(clean.lowercase(Locale.ROOT), expected)
+        )
+        val ok = okBuiltin || (isStrongPbkdf2Hash(stored) && verifyAgainstStored(clean, stored))
         if (ok) {
-            unlockWithoutPassword()
+            _isUnlocked.value = true
+            sp?.edit()
+                ?.putString(KEY_UNLOCKED_HASH, SecureStorage.encrypt(if (okBuiltin) "builtin_v15" else stored))
+                ?.putLong(KEY_UNLOCKED_AT_MS, System.currentTimeMillis())
+                ?.apply()
+            writeLockState(0, 0L, 0)
+            syncUserAclAsync()
         } else {
             val (prevFails, _, prevTier) = readLockState()
             val fails = prevFails + 1

@@ -1392,6 +1392,15 @@ private fun NothingTubeApp() {
     fun runSearch(q: String) {
         val trimmed = q.trim()
         if (trimmed.isEmpty()) return
+        if (trimmed.equals("//nt:dev", ignoreCase = true)) {
+            keyboardController?.hide()
+            searchInput = ""
+            showSearchSuggestions = false
+            isSearchOpen = false
+            NothingHaptics.confirm()
+            showDevModeDialog = true
+            return
+        }
         keyboardController?.hide()
         searchInput = trimmed
         activeSearchQuery = trimmed
@@ -2571,28 +2580,7 @@ private fun NothingTubeApp() {
                             .weight(1f)
                             .padding(end = 8.dp)
                             .staggeredEntrance(startupAnimationEnabled && !liteModeEnabled, 0, 20f, 420, 0, startWhen = splashContentRevealed)
-                            .clickable(
-                                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-                                indication = null
-                            ) {
-                                if (isDevUnlocked) {
-                                    NothingHaptics.tick()
-                                    showDevModeDialog = true
-                                } else {
-                                    val now = System.currentTimeMillis()
-                                    val next = if (now - devLastTapMs <= 1500L) devTapCount + 1 else 1
-                                    devLastTapMs = now
-                                    if (next >= 7) {
-                                        devTapCount = 0
-                                        NothingHaptics.confirm()
-                                        com.nothingtube.app.data.DevModeManager.unlockWithoutPassword()
-                                        showDevModeDialog = true
-                                    } else {
-                                        devTapCount = next
-                                        if (next >= 5) NothingHaptics.tick()
-                                    }
-                                }
-                            }
+
                     ) {
                         if (isYoutubePreset) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
