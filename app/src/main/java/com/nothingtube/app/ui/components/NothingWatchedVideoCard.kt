@@ -115,7 +115,8 @@ fun NothingWatchedVideoCard(
     val effShowProgress = if (isCustomPreset) UiStyleManager.customShowProgress.collectAsState().value else true
     val effShowMenu = if (isCustomPreset) UiStyleManager.customShowMenuBtn.collectAsState().value else true
 
-    val isYtEdgeCard = !compactCards && UiStyleManager.effectiveFeedStyle(uiPreset, customFeedStyle) == "youtube"
+    val isTvCard = adaptive.isTvMode
+    val isYtEdgeCard = !isTvCard && !compactCards && UiStyleManager.effectiveFeedStyle(uiPreset, customFeedStyle) == "youtube"
     val cardProgressAccent = if (isYtEdgeCard) Color(0xFFFF0033) else NothingColors.Red
     val antiClickbaitEnabled by AppSettings.antiClickbaitEnabled.collectAsState()
     val turboScroll by com.nothingtube.app.data.DevModeManager.turboScrollEnabled.collectAsState()
@@ -179,12 +180,14 @@ fun NothingWatchedVideoCard(
         else -> FullCardShape
     }
     val cardFill = when {
+        isTvCard -> Color(0xFF161616)
         isYtEdgeCard -> Color.Transparent
         isCustomPreset -> (if (isLight) NothingColors.Surface else Color(0xFF13161F)).copy(alpha = customCardAlpha)
         isLight -> NothingColors.Surface
         else -> Color(0xF013161F)
     }
     val cardBorder = when {
+        isTvCard -> null
         isYtEdgeCard -> null
         isLight -> BorderStroke(0.7.dp, NothingColors.BorderSubtle)
         else -> BorderStroke(0.65.dp, Color(0x14FFFFFF))
@@ -203,6 +206,7 @@ fun NothingWatchedVideoCard(
     val isFocused by cardInteraction.collectIsFocusedAsState()
     val cardScale by animateFloatAsState(
         targetValue = when {
+            isFocused && isTvCard -> 1.045f
             isFocused -> 1.035f
             isPressed && !fastMode -> 0.982f
             else -> 1f
@@ -218,11 +222,20 @@ fun NothingWatchedVideoCard(
         if (cleanMeta.isNotBlank()) "$channel · $cleanMeta" else channel
     }
 
-    val effectiveCardShape = if (isFocused && isYtEdgeCard) CompactCardShape else cardShape
-    val effectiveCardBorder = if (isFocused) BorderStroke(2.2.dp, NothingColors.Red) else cardBorder
+    val effectiveCardShape = when {
+        isTvCard -> CompactCardShape
+        isFocused && isYtEdgeCard -> CompactCardShape
+        else -> cardShape
+    }
+    val effectiveCardBorder = when {
+        isFocused && isTvCard -> BorderStroke(2.6.dp, Color.White)
+        isFocused -> BorderStroke(2.2.dp, NothingColors.Red)
+        else -> cardBorder
+    }
+    val effectiveCardFill = if (isTvCard && isFocused) Color(0xFF222222) else cardFill
     Surface(
         shape = effectiveCardShape,
-        color = cardFill,
+        color = effectiveCardFill,
         border = effectiveCardBorder,
         modifier = modifier
             .fillMaxWidth()

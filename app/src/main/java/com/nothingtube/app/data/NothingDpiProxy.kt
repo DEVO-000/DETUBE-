@@ -428,6 +428,7 @@ object NothingDpiProxy {
                         prewarmDnsAsync()
                     }
                     if (modeChanged || netTypeChanged) {
+                        NativeByeDpiEngine.warmUpLivePort()
                         scheduleBackgroundVerifyAndHeal(netType, reason = healReason)
                     }
                 }
@@ -781,9 +782,9 @@ object NothingDpiProxy {
                     val pipeBufSize = if (isVideoHost) 131_072 else 65_536
                     val firstByteTimeout = when {
                         !isTarget -> 0
-                        isImageHost -> 4_000
-                        isVideoHost -> 4_500
-                        else -> 5_500
+                        isImageHost -> 6_000
+                        isVideoHost -> 8_500
+                        else -> 7_500
                     }
                     val ongoingTimeout = when {
                         isImageHost -> 45_000
@@ -868,8 +869,8 @@ object NothingDpiProxy {
             try {
                 val conn = java.net.URL(ep)
                     .openConnection(Proxy.NO_PROXY) as javax.net.ssl.HttpsURLConnection
-                conn.connectTimeout = 1_200
-                conn.readTimeout = 1_200
+                conn.connectTimeout = 1_800
+                conn.readTimeout = 1_800
                 conn.setRequestProperty("Accept", "application/dns-json")
                 try {
                     if (conn.responseCode !in 200..299) continue
@@ -937,7 +938,7 @@ object NothingDpiProxy {
             }
             if (socksPort > 0) {
                 try {
-                    return NativeByeDpiEngine.openSocks5Tunnel(socksPort, host, port, addr, 6_000).apply {
+                    return NativeByeDpiEngine.openSocks5Tunnel(socksPort, host, port, addr, 8_000).apply {
                         receiveBufferSize = sockBuf
                         sendBufferSize = sockBuf
                     }

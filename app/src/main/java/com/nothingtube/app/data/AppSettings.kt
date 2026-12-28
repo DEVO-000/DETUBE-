@@ -468,8 +468,9 @@ object AppSettings {
             _subtitleSizeSp.value = sp.getInt(KEY_SUBTITLE_SIZE, 16).coerceIn(12, 28)
             val savedAlign = sp.getString(KEY_SUBTITLE_ALIGN, "center") ?: "center"
             _subtitleAlign.value = if (savedAlign in listOf("left", "center", "right")) savedAlign else "center"
+            val isTvInit = com.nothingtube.app.BuildConfig.IS_TV_BUILD || com.nothingtube.app.ui.theme.isAndroidTvDevice(context)
             val savedTheme = sp.getString(KEY_THEME_MODE, "system") ?: "system"
-            _themeMode.value = if (savedTheme in listOf("system", "dark", "light")) savedTheme else "system"
+            _themeMode.value = if (isTvInit) "dark" else if (savedTheme in listOf("system", "dark", "light")) savedTheme else "system"
             _miniPlayerEnabled.value = sp.getBoolean(KEY_MINI_PLAYER, true)
             _pipEnabled.value = sp.getBoolean(KEY_PIP_ENABLED, true)
             _swipeGesturesEnabled.value = sp.getBoolean(KEY_SWIPE_GESTURES, true)
@@ -601,7 +602,7 @@ object AppSettings {
             val bgDef = sp.getBoolean(KEY_BACKGROUND_PLAYBACK, false)
             _backgroundPlaybackEnabled.value = bgDef
             _screenOffPlaybackEnabled.value = sp.getBoolean(KEY_SCREEN_OFF_PLAYBACK, bgDef)
-            _newYearModeEnabled.value = sp.getBoolean(KEY_NEW_YEAR_MODE, true)
+            _newYearModeEnabled.value = if (isTvInit) false else sp.getBoolean(KEY_NEW_YEAR_MODE, true)
             _snowIntensity.value = sp.getFloat(KEY_SNOW_INTENSITY, 0.8f).coerceIn(0.2f, 1.5f)
             _snowSpeed.value = sp.getFloat(KEY_SNOW_SPEED, 1.0f).coerceIn(0.35f, 2.0f)
             _snowOverContent.value = sp.getBoolean(KEY_SNOW_OVER_CONTENT, false)
@@ -1023,7 +1024,7 @@ object AppSettings {
     }
 
     fun setThemeMode(mode: String) {
-        val safe = if (mode in listOf("system", "dark", "light")) mode else "system"
+        val safe = if (com.nothingtube.app.BuildConfig.IS_TV_BUILD) "dark" else if (mode in listOf("system", "dark", "light")) mode else "system"
         _themeMode.value = safe
         prefs?.edit()?.putString(KEY_THEME_MODE, safe)?.apply()
         NetworkClient.log("Тема оформления: $safe")

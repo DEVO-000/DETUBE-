@@ -1259,8 +1259,9 @@ private fun NothingTubeApp() {
     }
 
     var consecutiveEmptyFeedSteps by remember(selectedCategory, feedRefreshNonce) { mutableStateOf(0) }
-    LaunchedEffect(shouldPrefetchFeed, feedNextPage, feedContinuation, feedLoading, extraFeedStep, selectedCategory, selectedTab, isSearchOpen, activeVideo == null) {
-        if (selectedTab != "feed" || isSearchOpen || activeVideo != null || !shouldPrefetchFeed || feedLoading || feedLoadingMore || extraFeedLoading) return@LaunchedEffect
+    val isPlayerFullscreenOverlayNow = activeVideo != null && !isPlayerMinimized
+    LaunchedEffect(shouldPrefetchFeed, feedNextPage, feedContinuation, feedLoading, extraFeedStep, selectedCategory, selectedTab, isSearchOpen, isPlayerFullscreenOverlayNow, consecutiveEmptyFeedSteps) {
+        if (selectedTab != "feed" || isSearchOpen || isPlayerFullscreenOverlayNow || !shouldPrefetchFeed || feedLoading || feedLoadingMore || extraFeedLoading) return@LaunchedEffect
         val cont = feedContinuation
         val next = feedNextPage
         if (!cont.isNullOrBlank() && isLoggedIn && (selectedCategory == "РЕКОМЕНДАЦИИ" || selectedCategory == "ИСТОРИЯ")) {
@@ -1309,7 +1310,7 @@ private fun NothingTubeApp() {
             } finally {
                 feedLoadingMore = false
             }
-        } else if (selectedCategory != "ИСТОРИЯ" && consecutiveEmptyFeedSteps < 3 && (feedItems.isNotEmpty() || extraFeedItems.isNotEmpty())) {
+        } else if (selectedCategory != "ИСТОРИЯ" && consecutiveEmptyFeedSteps < 4 && (feedItems.isNotEmpty() || extraFeedItems.isNotEmpty())) {
             extraFeedLoading = true
             val nextStep = extraFeedStep + 1
             var gotFresh = false
@@ -1328,7 +1329,7 @@ private fun NothingTubeApp() {
                 val fresh = more.filter { existingIds.add(it.id) }
                 if (fresh.isNotEmpty()) {
                     gotFresh = true
-                    extraFeedItems = (extraFeedItems + fresh).takeLast(180)
+                    extraFeedItems = (extraFeedItems + fresh).takeLast(360)
                     AppSessionCache.extraFeedItems = extraFeedItems
                 }
                 extraFeedGoogleCont = nextCont?.takeIf { it != extraFeedGoogleCont }
@@ -1611,12 +1612,17 @@ private fun NothingTubeApp() {
     // Экран открытых по ссылке Shorts рендерится внутри главного Box, чтобы не сбрасывать глобальные баннеры и диалоги
 
     val adaptive = com.nothingtube.app.ui.theme.rememberAdaptiveLayout()
-    val showSideRail = adaptive.useSideNavRail && !isSearchOpen && selectedTab != "shorts"
-    val isYoutubePreset = uiPreset == "youtube"
+    val isTvUi = adaptive.isTvMode
+    val showSideRail = adaptive.useSideNavRail && !isSearchOpen && (isTvUi || selectedTab != "shorts")
+    val isYoutubePreset = isTvUi || uiPreset == "youtube"
     val hasCustomWall = wallpaperPath.isNotBlank() && java.io.File(wallpaperPath).exists()
-    val showWallNow = hasCustomWall && selectedTab != "shorts" && !isYoutubePreset
-    val showNewYearNow = newYearModeEnabled && selectedTab != "shorts" && !isYoutubePreset
-    val rootBgColor = if (isYoutubePreset) (if (NothingColors.isLightTheme) Color.White else Color(0xFF0F0F0F)) else NothingColors.Black
+    val showWallNow = !isTvUi && hasCustomWall && selectedTab != "shorts" && !isYoutubePreset
+    val showNewYearNow = !isTvUi && newYearModeEnabled && selectedTab != "shorts" && !isYoutubePreset
+    val rootBgColor = when {
+        isTvUi -> Color(0xFF0F0F0F)
+        isYoutubePreset -> if (NothingColors.isLightTheme) Color.White else Color(0xFF0F0F0F)
+        else -> NothingColors.Black
+    }
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -2118,8 +2124,12 @@ private fun NothingTubeApp() {
                 tabOrder = navTabOrder,
                 hiddenTabs = hiddenNavTabs,
                 isYoutubePreset = isYoutubePreset,
-                isTvMode = adaptive.isTvMode,
+                isTvMode = isTvUi,
                 chatsBadgeCount = chatsBadgeCount,
+                onOpenSearch = {
+                    isSearchOpen = true
+                    showSearchSuggestions = true
+                },
                 onSelectTab = { selectedTab = it }
             )
         }
@@ -2556,10 +2566,10 @@ private fun NothingTubeApp() {
                                 }
                                 Spacer(modifier = Modifier.width(7.dp))
                                 Text(
-                                    text = "YouTube",
-                                    color = NothingColors.White,
+                                    text = if (isTvUi) "YouTube TV" else "YouTube",
+                                    color = Color.White,
                                     fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 19.sp,
+                                    fontSize = if (isTvUi) 21.sp else 19.sp,
                                     letterSpacing = (-0.8).sp,
                                     maxLines = 1,
                                     softWrap = false,
@@ -2609,7 +2619,7 @@ private fun NothingTubeApp() {
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (showQuickNotifs) {
+                        if (showQuickNotifs && !isTvUi) {
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
@@ -2647,7 +2657,7 @@ private fun NothingTubeApp() {
                                 }
                             }
                         }
-                        if (!isYoutubePreset || watchPartyState.isActive || incomingInvites.isNotEmpty() || incomingFriendReqs.isNotEmpty()) {
+                        if (!isTvUi && (!isYoutubePreset || watchPartyState.isActive || incomingInvites.isNotEmpty() || incomingFriendReqs.isNotEmpty())) {
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
@@ -2683,30 +2693,27 @@ private fun NothingTubeApp() {
                                 }
                             }
                         }
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(adaptive.headerIconDp)
-                                .tvFocusOutline(shape = CircleShape, scaleOnFocus = 1.08f, borderWidth = 2.dp)
-                                .clip(CircleShape)
-                                .background(hdrBtnFill)
-                                .border(0.8.dp, hdrBtnRim, CircleShape)
-                                .then(
-                                    if (adaptive.isTvMode) Modifier.clickable {
-                                        isSearchOpen = true
-                                        showSearchSuggestions = true
-                                    } else Modifier.bounceClickable(scaleDown = 0.90f) {
+                        if (!isTvUi) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(adaptive.headerIconDp)
+                                    .tvFocusOutline(shape = CircleShape, scaleOnFocus = 1.08f, borderWidth = 2.dp)
+                                    .clip(CircleShape)
+                                    .background(hdrBtnFill)
+                                    .border(0.8.dp, hdrBtnRim, CircleShape)
+                                    .bounceClickable(scaleDown = 0.90f) {
                                         isSearchOpen = true
                                         showSearchSuggestions = true
                                     }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Search,
+                                    contentDescription = "Поиск",
+                                    tint = NothingColors.White,
+                                    modifier = Modifier.size(if (isYoutubePreset) 23.dp else 18.dp)
                                 )
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Search,
-                                contentDescription = "Поиск",
-                                tint = NothingColors.White,
-                                modifier = Modifier.size(if (isYoutubePreset) 23.dp else 18.dp)
-                            )
+                            }
                         }
                         if (isYoutubePreset && selectedTab != "feed") {
                             Box(
@@ -2806,32 +2813,44 @@ private fun NothingTubeApp() {
                                         "ДИЗАЙН" -> "Дизайн"
                                         else -> cat
                                     }
-                                    if (effectiveFeedIsYt) {
+                                    if (effectiveFeedIsYt || isTvUi) {
                                         val sel = cat == selectedCategory
-                                        val isLightT = NothingColors.isLightTheme
+                                        val isLightT = !isTvUi && NothingColors.isLightTheme
                                         Box(
                                             modifier = Modifier
                                                 .background(
                                                     when {
+                                                        isTvUi && sel -> Color.White
+                                                        isTvUi -> Color(0xFF222222)
                                                         sel && isLightT -> Color(0xFFE8E8E8)
                                                         sel -> Color(0xFF282828)
                                                         else -> Color.Transparent
                                                     },
                                                     CircleShape
                                                 )
-                                                .tvClickable(shape = CircleShape, scaleOnFocus = 1.05f, borderWidth = 2.dp) {
+                                                .tvClickable(
+                                                    shape = CircleShape,
+                                                    scaleOnFocus = 1.06f,
+                                                    borderWidth = 2.2.dp,
+                                                    accentColor = if (isTvUi) Color.White else NothingColors.Red
+                                                ) {
                                                     if (selectedCategory != cat) {
                                                         NothingHaptics.tick()
                                                         selectedCategory = cat
                                                     }
                                                 }
-                                                .padding(horizontal = 14.dp, vertical = 6.dp)
+                                                .padding(horizontal = if (isTvUi) 18.dp else 14.dp, vertical = if (isTvUi) 8.dp else 6.dp)
                                         ) {
                                             Text(
                                                 text = niceLabel,
-                                                color = if (sel) NothingColors.White else NothingColors.White.copy(alpha = 0.85f),
+                                                color = when {
+                                                    isTvUi && sel -> Color(0xFF0F0F0F)
+                                                    isTvUi -> Color(0xFFEAEAEA)
+                                                    sel -> NothingColors.White
+                                                    else -> NothingColors.White.copy(alpha = 0.85f)
+                                                },
                                                 fontWeight = if (sel) FontWeight.Bold else FontWeight.SemiBold,
-                                                fontSize = 14.5.sp
+                                                fontSize = if (isTvUi) 14.sp else 14.5.sp
                                             )
                                         }
                                     } else {
@@ -3048,6 +3067,34 @@ private fun NothingTubeApp() {
                                 }
                                 if (feedLoadingMore || extraFeedLoading) {
                                     item(key = "feed_loading_more") { NothingSkeletonCard() }
+                                } else if (selectedCategory != "ИСТОРИЯ" && (displayFeed.isNotEmpty() || visibleExtraFeed.isNotEmpty())) {
+                                    item(key = "feed_infinite_tail_${extraFeedStep}_${consecutiveEmptyFeedSteps}") {
+                                        if (consecutiveEmptyFeedSteps >= 4) {
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp)
+                                            ) {
+                                                NothingPillTag(
+                                                    text = "Загрузить ещё видео",
+                                                    accent = true,
+                                                    onClick = {
+                                                        consecutiveEmptyFeedSteps = 0
+                                                        extraFeedStep++
+                                                    }
+                                                )
+                                            }
+                                        } else {
+                                            LaunchedEffect(extraFeedStep, feedContinuation, feedNextPage) {
+                                                if (!feedLoading && !feedLoadingMore && !extraFeedLoading && feedContinuation.isNullOrBlank() && feedNextPage == null) {
+                                                    delay(350L)
+                                                    if (!feedLoading && !feedLoadingMore && !extraFeedLoading) {
+                                                        extraFeedStep++
+                                                    }
+                                                }
+                                            }
+                                            Spacer(modifier = Modifier.height(16.dp))
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -3584,9 +3631,9 @@ private fun NothingTubeApp() {
                             initialIndex = 0,
                             isLoading = globalShortsLoading,
                             errorText = globalShortsError,
-                            showBackButton = true,
+                            showBackButton = !isTvUi,
                             showRefreshButton = true,
-                            hasBottomNavBar = true,
+                            hasBottomNavBar = !isTvUi && !showSideRail,
                             onBack = { selectedTab = "feed" },
                             onRefresh = {
                                 globalShortsItems.forEach { shownShortsKeys.add(WatchHistoryManager.canonicalKey(it.url)) }
@@ -3811,7 +3858,7 @@ private fun NothingTubeApp() {
                 modifier = Modifier.align(Alignment.BottomCenter).zIndex(36f)
             )
         }
-        if (!isSearchOpen && !showSideRail && navBarPosition == "bottom" && !(isYoutubePreset && selectedTab == "system")) {
+        if (!isSearchOpen && !showSideRail && !isTvUi && navBarPosition == "bottom" && !(isYoutubePreset && selectedTab == "system")) {
             val isEdgeBar = effectiveNavStyle == "dock" || effectiveNavStyle == "youtube"
             if (!isEdgeBar && selectedTab != "shorts") {
                 val scrimBase = if (NothingColors.isLightTheme) Color(0xFFF4F5F8) else Color(0xFF000000)
@@ -3989,59 +4036,84 @@ private fun AdaptiveFoldNavRail(
     isYoutubePreset: Boolean,
     isTvMode: Boolean = false,
     chatsBadgeCount: Int,
+    onOpenSearch: () -> Unit = {},
     onSelectTab: (String) -> Unit
 ) {
-    val items = remember(tabOrder, hiddenTabs) {
-        val catalog = mapOf(
-            "feed" to FoldRailEntry("feed", "Главная", androidx.compose.material.icons.Icons.Rounded.Home),
-            "chats" to FoldRailEntry("chats", "Чаты", androidx.compose.material.icons.Icons.Rounded.ChatBubbleOutline),
-            "shorts" to FoldRailEntry("shorts", "Shorts", androidx.compose.material.icons.Icons.Rounded.PlayArrow),
-            "downloads" to FoldRailEntry("downloads", "Файлы", androidx.compose.material.icons.Icons.Rounded.Download),
-            "profile" to FoldRailEntry("profile", "Вы", androidx.compose.material.icons.Icons.Rounded.Person),
-            "system" to FoldRailEntry("system", "Настройки", androidx.compose.material.icons.Icons.Rounded.Tune)
-        )
-        val defaultOrder = listOf("feed", "chats", "shorts", "downloads", "profile", "system")
-        val orderedIds = (tabOrder + defaultOrder).distinct()
-        orderedIds.mapNotNull { key ->
-            if (key != "feed" && key != "system" && key in hiddenTabs) null else catalog[key]
+    val items = remember(tabOrder, hiddenTabs, isTvMode) {
+        if (isTvMode) {
+            listOf(
+                FoldRailEntry("search", "Поиск", Icons.Rounded.Search),
+                FoldRailEntry("feed", "Главная", Icons.Rounded.Home),
+                FoldRailEntry("shorts", "Shorts", Icons.Rounded.PlayArrow),
+                FoldRailEntry("downloads", "Файлы", Icons.Rounded.Download),
+                FoldRailEntry("profile", "Вы", Icons.Rounded.Person),
+                FoldRailEntry("system", "Настройки", Icons.Rounded.Settings)
+            )
+        } else {
+            val catalog = mapOf(
+                "feed" to FoldRailEntry("feed", "Главная", Icons.Rounded.Home),
+                "chats" to FoldRailEntry("chats", "Чаты", Icons.Rounded.ChatBubbleOutline),
+                "shorts" to FoldRailEntry("shorts", "Shorts", Icons.Rounded.PlayArrow),
+                "downloads" to FoldRailEntry("downloads", "Файлы", Icons.Rounded.Download),
+                "profile" to FoldRailEntry("profile", "Вы", Icons.Rounded.Person),
+                "system" to FoldRailEntry("system", "Настройки", Icons.Rounded.Tune)
+            )
+            val defaultOrder = listOf("feed", "chats", "shorts", "downloads", "profile", "system")
+            val orderedIds = (tabOrder + defaultOrder).distinct()
+            orderedIds.mapNotNull { key ->
+                if (key != "feed" && key != "system" && key in hiddenTabs) null else catalog[key]
+            }
         }
     }
-    val isLight = NothingColors.isLightTheme
+    val isLight = !isTvMode && NothingColors.isLightTheme
     val railBg = when {
+        isTvMode -> Color(0xFF0A0A0A)
         isYoutubePreset && isLight -> Color(0xFFFAFAFA)
         isYoutubePreset -> Color(0xFF0F0F0F)
         isLight -> Color(0xFFF3F4F8)
         else -> Color(0xEB0E1016)
     }
-    val divCol = if (isLight) Color(0xFFE3E5EC) else Color(0x18FFFFFF)
+    val divCol = if (isLight) Color(0xFFE3E5EC) else Color(0x16FFFFFF)
     Row(modifier = Modifier.fillMaxHeight()) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(if (isTvMode) 12.dp else 10.dp),
             modifier = Modifier
-                .width(if (isTvMode) 92.dp else 78.dp)
+                .width(if (isTvMode) 104.dp else 78.dp)
                 .fillMaxHeight()
                 .background(railBg)
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(vertical = if (isTvMode) 18.dp else 14.dp, horizontal = if (isTvMode) 8.dp else 6.dp)
+                .padding(vertical = if (isTvMode) 22.dp else 14.dp, horizontal = if (isTvMode) 10.dp else 6.dp)
         ) {
             items.forEach { tab ->
                 val selected = tab.id == activeTab
-                val pillBg = if (selected) {
-                    if (isYoutubePreset) (if (isLight) Color(0xFFE8E8E8) else Color(0xFF272727)) else NothingColors.Red.copy(alpha = 0.18f)
-                } else Color.Transparent
-                val fg = if (selected) {
-                    if (isYoutubePreset) NothingColors.White else NothingColors.Red
-                } else NothingColors.TextSecondary
+                val pillBg = when {
+                    isTvMode && selected -> Color(0xFF282828)
+                    selected && isYoutubePreset -> if (isLight) Color(0xFFE8E8E8) else Color(0xFF272727)
+                    selected -> NothingColors.Red.copy(alpha = 0.18f)
+                    else -> Color.Transparent
+                }
+                val fg = when {
+                    isTvMode && selected -> Color.White
+                    isTvMode -> Color(0xFFAAAAAA)
+                    selected && isYoutubePreset -> NothingColors.White
+                    selected -> NothingColors.Red
+                    else -> NothingColors.TextSecondary
+                }
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(pillBg, RoundedCornerShape(14.dp))
-                        .tvClickable(shape = RoundedCornerShape(14.dp), scaleOnFocus = 1.06f, borderWidth = 2.dp) {
+                        .tvClickable(
+                            shape = RoundedCornerShape(14.dp),
+                            scaleOnFocus = 1.07f,
+                            borderWidth = 2.2.dp,
+                            accentColor = if (isTvMode) Color.White else NothingColors.Red
+                        ) {
                             NothingHaptics.tick()
-                            onSelectTab(tab.id)
+                            if (tab.id == "search") onOpenSearch() else onSelectTab(tab.id)
                         }
                         .padding(vertical = if (isTvMode) 12.dp else 10.dp, horizontal = 4.dp)
                 ) {

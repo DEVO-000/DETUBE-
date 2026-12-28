@@ -236,7 +236,10 @@ import com.nothingtube.app.ui.components.buildOrderedNavItems
 import com.nothingtube.app.ui.components.YouTubeAvatar
 import com.nothingtube.app.ui.components.nothingDotGrid
 import com.nothingtube.app.ui.components.pressScale
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import com.nothingtube.app.ui.theme.NothingColors
+import com.nothingtube.app.ui.theme.tvClickable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -1061,9 +1064,10 @@ fun NothingPlayerScreen(
     var skippedSponsorIds by remember(initialVideo.url) { mutableStateOf<Set<String>>(emptySet()) }
     var sponsorToast by remember(initialVideo.url) { mutableStateOf<String?>(null) }
 
+    val isTvPlaybackMode = remember { com.nothingtube.app.ui.theme.isTvModeActive(context) }
     val cached = remember(initialVideo.url) { YouTubeRepository.getCachedStream(initialVideo.url) }
-    val startWebFast = remember(initialVideo.url, playFromLocal) {
-        !playFromLocal && (com.nothingtube.app.data.DevModeManager.forceWebPlayer.value || (cached == null && YouTubeRepository.shouldStartWebImmediately()))
+    val startWebFast = remember(initialVideo.url, playFromLocal, isTvPlaybackMode) {
+        !playFromLocal && (com.nothingtube.app.data.DevModeManager.forceWebPlayer.value || (!isTvPlaybackMode && cached == null && YouTubeRepository.shouldStartWebImmediately()))
     }
     var directDetails by remember(initialVideo.url) { mutableStateOf<StreamDetails?>(cached) }
     var directLoading by remember(initialVideo.url, playFromLocal) { mutableStateOf(!playFromLocal && cached == null) }
@@ -1598,7 +1602,11 @@ fun NothingPlayerScreen(
 
     LaunchedEffect(initialVideo.url, directLoading, directDetails, useWebFallback, playFromLocal) {
         if (!playFromLocal && directLoading && directDetails == null && !useWebFallback && !videoId.isNullOrBlank()) {
-            val fallbackDelayMs = if (com.nothingtube.app.data.NothingDpiProxy.isVpnActive.value) 2_600L else 3_600L
+            val fallbackDelayMs = when {
+                com.nothingtube.app.data.NothingDpiProxy.isVpnActive.value -> 2_800L
+                isTvPlaybackMode -> 10_500L
+                else -> 6_200L
+            }
             delay(fallbackDelayMs)
             if (directDetails == null && !useWebFallback) {
                 NetworkClient.log("Быстрый старт: запуск WebView без ожидания")
@@ -4538,13 +4546,20 @@ fun NothingPlayerScreen(
                                     textAlign = androidx.compose.ui.text.style.TextAlign.Center
                                 )
                                 Spacer(modifier = Modifier.height(10.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+                                val retryErrFocus = remember { FocusRequester() }
+                                LaunchedEffect(isTvNow) {
+                                    if (isTvNow) {
+                                        delay(90L)
+                                        try { retryErrFocus.requestFocus() } catch (_: Throwable) {}
+                                    }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         modifier = Modifier
-                                            .clip(CircleShape)
-                                            .background(Color(0xFF232632))
-                                            .clickable {
+                                            .then(if (isTvNow) Modifier.focusRequester(retryErrFocus) else Modifier)
+                                            .background(Color(0xFF232632), CircleShape)
+                                            .tvClickable(shape = CircleShape, scaleOnFocus = 1.07f, accentColor = Color.White) {
                                                 loadTimedOut = false
                                                 nativeErrorCount = 0
                                                 forceSkipHls = false
@@ -4555,19 +4570,18 @@ fun NothingPlayerScreen(
                                                 webState = WebPlayerState()
                                                 streamReloadNonce++
                                             }
-                                            .padding(horizontal = 12.dp, vertical = 7.dp)
+                                            .padding(horizontal = 14.dp, vertical = 8.dp)
                                     ) {
                                         Icon(Icons.Rounded.Refresh, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
                                         Spacer(modifier = Modifier.width(5.dp))
-                                        Text("Повторить", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 11.5.sp)
+                                        Text("Повторить", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                                     }
                                     if (showSwitchBypassBtn) {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
                                             modifier = Modifier
-                                                .clip(CircleShape)
-                                                .background(NothingColors.Red.copy(alpha = 0.88f))
-                                                .clickable(enabled = !dpiSwitchBusy && !dpiHealingNow) {
+                                                .background(NothingColors.Red.copy(alpha = 0.92f), CircleShape)
+                                                .tvClickable(shape = CircleShape, scaleOnFocus = 1.07f, accentColor = Color.White, enabled = !dpiSwitchBusy && !dpiHealingNow) {
                                                     dpiSwitchBusy = true
                                                     dpiReportMsg = "Ищем рабочую стратегию..."
                                                     scope.launch {

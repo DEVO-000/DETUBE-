@@ -240,7 +240,7 @@ object InnerTubeFallback {
             if (!isHls && !isGv) {
                 b.header("Range", "bytes=0-${targetBytes - 1}")
             }
-            val rawResult = withTimeoutOrNull(2_400L) {
+            val rawResult = withTimeoutOrNull(3_600L) {
                 NetworkClient.executeCancellable(NetworkClient.streamingHttpClient, b.build()).use { resp ->
                     if (resp.code != 200 && resp.code != 206) return@use "Stream HTTP ${resp.code}"
                     if (!isHls) {
@@ -615,9 +615,9 @@ object InnerTubeFallback {
         val errors = Collections.synchronizedList(ArrayList<String>())
 
         val profileTimeoutMs = when {
-            forDownload -> if (isVpn) 6_000L else 9_500L
-            isVpn -> 2_600L
-            else -> 3_400L
+            forDownload -> if (isVpn) 6_000L else 10_000L
+            isVpn -> 2_800L
+            else -> 5_800L
         }
         val botCheckSignal = kotlinx.coroutines.CompletableDeferred<Unit>()
         val jobs = activeProfiles.mapIndexed { idx, profile ->

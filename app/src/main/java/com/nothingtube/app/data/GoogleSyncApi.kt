@@ -249,56 +249,61 @@ object GoogleSyncApi {
             }
         }
 
-        // 1. Если это РЕКОМЕНДАЦИИ и выполнен вход в Google — сначала берём реальную главную YouTube
-        if (category == "РЕКОМЕНДАЦИИ" && YouTubeAuthManager.isLoggedIn() && (!googleContinuation.isNullOrBlank() || safeStep == 0)) {
+        // 1. Продолжение главной Google Home по токену continuation (без повторного сброса на первую страницу)
+        if (category == "РЕКОМЕНДАЦИИ" && YouTubeAuthManager.isLoggedIn() && !googleContinuation.isNullOrBlank()) {
             val gBatch = fetchGoogleHomeRecommendations(googleContinuation)
             if (gBatch != null) {
                 nextGoogleCont = gBatch.continuation?.takeIf { it != googleContinuation }
                 addUnique(gBatch.videos)
-                if (out.size >= 8) return out to nextGoogleCont
+                if (out.size >= 10) return out to nextGoogleCont
             } else {
                 nextGoogleCont = null
             }
         }
 
-        // 2. Бесконечный обход графа похожих видео (из хвоста текущей ленты и истории)
+        // 2. Бесконечный обход графа похожих видео (из текущей ленты и истории просмотров)
         val history = WatchHistoryManager.history.value
         val seedPool = ArrayList<String>()
         for (u in seedVideoUrls) {
             if (u.isNotBlank() && !u.startsWith("file://") && u !in seedPool) seedPool.add(u)
         }
         if (category == "РЕКОМЕНДАЦИИ") {
-            for (h in history.take(20)) {
+            for (h in history.take(25)) {
                 val u = h.video.url
                 if (u.isNotBlank() && !u.startsWith("file://") && u !in seedPool) seedPool.add(u)
             }
         }
         if (seedPool.isNotEmpty()) {
-            val attempts = minOf(2, seedPool.size)
+            val attempts = minOf(3, seedPool.size)
             for (a in 0 until attempts) {
-                if (out.size >= 10) break
-                val idx = (safeStep * 2 + a) % seedPool.size
+                if (out.size >= 12) break
+                val idx = (safeStep * 2 + a * 3) % seedPool.size
                 try {
                     val rel = YouTubeAccountApi.fetchRelatedVideos(seedPool[idx])
                     addUnique(rel.items)
                 } catch (_: Throwable) {
                 }
             }
-            if (out.size >= 8) return out to nextGoogleCont
+            if (out.size >= 10) return out to nextGoogleCont
         }
 
-        // 3. Добор по подпискам, интересам и ротации тем (до 3 попыток, чтобы лента никогда не обрывалась)
+        // 3. Гарантированный добор по подпискам, интересам и ротации 24 тем x 10 модификаторов
         val subs = WatchHistoryManager.subscriptions.value
-        for (retry in 0 until 3) {
-            if (out.size >= 8) break
-            val qStep = safeStep + retry * 7
+        val topicMods = listOf("", " 2026", " новое", " лучшее", " обзор", " топ", " интересное", " подборка", " разбор", " свежее")
+        for (retry in 0 until 5) {
+            if (out.size >= 10) break
+            val qStep = safeStep * 2 + retry * 5
             val query = when {
                 retry == 0 && category == "РЕКОМЕНДАЦИИ" && subs.isNotEmpty() && safeStep % 2 == 0 -> {
-                    val sub = subs[safeStep % subs.size]
-                    "${sub.name} новые видео"
+                    val sub = subs[(safeStep / 2) % subs.size]
+                    "${sub.name} видео${topicMods[safeStep % topicMods.size]}"
                 }
-                retry < 2 -> buildPersonalizedVideoQuery(category, history, qStep)
-                else -> fallbackVideoTopics[(safeStep * 3 + retry) % fallbackVideoTopics.size]
+                retry <= 1 -> buildPersonalizedVideoQuery(category, history, qStep)
+                else -> {
+                    val baseTopic = fallbackVideoTopics[(safeStep * 3 + retry * 4) % fallbackVideoTopics.size]
+                    val mod = topicMods[(safeStep + retry) % topicMods.size]
+                    "$baseTopic$mod".trim()
+                }
             }
             try {
                 val page = YouTubeRepository.loadFeed(query)

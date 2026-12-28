@@ -189,8 +189,9 @@ fun SettingsScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val isTvSettings = remember { com.nothingtube.app.ui.theme.isTvModeActive(context) }
     val uiPreset by UiStyleManager.uiPreset.collectAsState()
-    val isYtMode = uiPreset == "youtube"
+    val isYtMode = isTvSettings || uiPreset == "youtube"
     val liteMode by AppSettings.liteModeEnabled.collectAsState()
     val liveAccent = rememberLiquidGlassAccentColor()
     val isLight = NothingColors.isLightTheme
@@ -603,31 +604,35 @@ fun SettingsScreen(
                 val activeArgb = if (accentId == "custom") customArgb else AppSettings.accentColorArgb(accentId)
                 val hasWall = wallpaperPath.isNotBlank() && File(wallpaperPath).exists()
 
-                SettingsSubPage(title = "Внешний вид", isYtMode = isYtMode, primaryFg = primaryFg, isLight = isLight, onBack = { page = "main" }) {
+                SettingsSubPage(title = if (isTvSettings) "Оформление ТВ" else "Внешний вид", isYtMode = isYtMode, primaryFg = primaryFg, isLight = isLight, onBack = { page = "main" }) {
                     item {
-                        GroupLabel("Стиль и тема", sectionAccent, isYtMode)
+                        GroupLabel(if (isTvSettings) "Режим экрана" else "Стиль и тема", sectionAccent, isYtMode)
                         AdaptiveGroupContainer(isYtMode, isLight) {
                             Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(14.dp)) {
-                                Text("Режим интерфейса", color = secondaryFg, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
-                                SmoothSegmentedControl(
-                                    options = listOf("youtube" to "YouTube", "nothing" to "NothingTube", "custom" to "Свой"),
-                                    selectedId = uiPreset,
-                                    onSelect = { UiStyleManager.setUiPreset(it) }
-                                )
-                                Text("Тема", color = secondaryFg, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
-                                SmoothSegmentedControl(
-                                    options = listOf("system" to "Авто", "dark" to "Тёмная", "light" to "Светлая"),
-                                    selectedId = themeMode,
-                                    onSelect = { AppSettings.setThemeMode(it) }
-                                )
-                                Text("Режим ТВ (пульт D-Pad)", color = secondaryFg, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
-                                SmoothSegmentedControl(
-                                    options = listOf("auto" to "Авто", "on" to "Вкл", "off" to "Выкл"),
-                                    selectedId = tvModeOverride,
-                                    onSelect = { AppSettings.setTvModeOverride(it) }
-                                )
+                                if (!isTvSettings) {
+                                    Text("Режим интерфейса", color = secondaryFg, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                                    SmoothSegmentedControl(
+                                        options = listOf("youtube" to "YouTube", "nothing" to "NothingTube", "custom" to "Свой"),
+                                        selectedId = uiPreset,
+                                        onSelect = { UiStyleManager.setUiPreset(it) }
+                                    )
+                                    Text("Тема", color = secondaryFg, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                                    SmoothSegmentedControl(
+                                        options = listOf("system" to "Авто", "dark" to "Тёмная", "light" to "Светлая"),
+                                        selectedId = themeMode,
+                                        onSelect = { AppSettings.setThemeMode(it) }
+                                    )
+                                }
+                                if (!com.nothingtube.app.BuildConfig.IS_TV_BUILD) {
+                                    Text("Режим ТВ (пульт D-Pad)", color = secondaryFg, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                                    SmoothSegmentedControl(
+                                        options = listOf("auto" to "Авто", "on" to "Вкл", "off" to "Выкл"),
+                                        selectedId = tvModeOverride,
+                                        onSelect = { AppSettings.setTvModeOverride(it) }
+                                    )
+                                }
                             }
-                            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                            if (!isTvSettings && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
                                 AdaptiveDivider(isYtMode, isLight, indented = false)
                                 AdaptiveSwitchRow(
                                     title = "Цвета из обоев (Material You)",
@@ -639,20 +644,24 @@ fun SettingsScreen(
                                     onCheckedChange = { UiStyleExtras.setDynamicColorsEnabled(context, it) }
                                 )
                             }
-                            AdaptiveDivider(isYtMode, isLight, indented = false)
-                            AdaptiveNavRow(Icons.Rounded.Tune, monoIconTint, "Панели и вкладки", "Порядок вкладок и позиция нижней панели", isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight, onClick = onOpenUiCustomizer)
+                            if (!isTvSettings) {
+                                AdaptiveDivider(isYtMode, isLight, indented = false)
+                                AdaptiveNavRow(Icons.Rounded.Tune, monoIconTint, "Панели и вкладки", "Порядок вкладок и позиция нижней панели", isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight, onClick = onOpenUiCustomizer)
+                            }
                         }
                     }
-                    item {
-                        GroupLabel("Значок приложения", sectionAccent, isYtMode)
-                        AdaptiveGroupContainer(isYtMode, isLight) {
-                            AppIconPickerRow(
-                                isLight = isLight,
-                                primaryFg = primaryFg,
-                                secondaryFg = secondaryFg,
-                                accent = sectionAccent,
-                                onIconChanged = { label -> statusNote = "Значок изменён на «$label»" }
-                            )
+                    if (!isTvSettings) {
+                        item {
+                            GroupLabel("Значок приложения", sectionAccent, isYtMode)
+                            AdaptiveGroupContainer(isYtMode, isLight) {
+                                AppIconPickerRow(
+                                    isLight = isLight,
+                                    primaryFg = primaryFg,
+                                    secondaryFg = secondaryFg,
+                                    accent = sectionAccent,
+                                    onIconChanged = { label -> statusNote = "Значок изменён на «$label»" }
+                                )
+                            }
                         }
                     }
                     item {
@@ -967,59 +976,65 @@ fun SettingsScreen(
                 val nightAudio by AppSettings.nightAudioEnabled.collectAsState()
                 val statsDef by AppSettings.statsForNerdsDefault.collectAsState()
 
-                SettingsSubPage(title = "Плеер и жесты", isYtMode = isYtMode, primaryFg = primaryFg, isLight = isLight, onBack = { page = "main" }) {
-                    item {
-                        GroupLabel("Жесты управления", sectionAccent, isYtMode)
-                        AdaptiveGroupContainer(isYtMode, isLight) {
-                            AdaptiveSwitchRow(
-                                title = "Свайпы яркости и громкости",
-                                subtitle = "Регулировка яркости и звука свайпами в полном экране",
-                                checked = swipeOn,
-                                primaryFg = primaryFg,
-                                secondaryFg = secondaryFg,
-                                accent = switchAccent,
-                                onCheckedChange = { AppSettings.setSwipeGesturesEnabled(it) }
-                            )
-                            if (swipeOn) {
+                SettingsSubPage(title = if (isTvSettings) "Плеер" else "Плеер и жесты", isYtMode = isYtMode, primaryFg = primaryFg, isLight = isLight, onBack = { page = "main" }) {
+                    if (!isTvSettings) {
+                        item {
+                            GroupLabel("Жесты управления", sectionAccent, isYtMode)
+                            AdaptiveGroupContainer(isYtMode, isLight) {
+                                AdaptiveSwitchRow(
+                                    title = "Свайпы яркости и громкости",
+                                    subtitle = "Регулировка яркости и звука свайпами в полном экране",
+                                    checked = swipeOn,
+                                    primaryFg = primaryFg,
+                                    secondaryFg = secondaryFg,
+                                    accent = switchAccent,
+                                    onCheckedChange = { AppSettings.setSwipeGesturesEnabled(it) }
+                                )
+                                if (swipeOn) {
+                                    AdaptiveDivider(isYtMode, isLight, indented = false)
+                                    AdaptiveNavRow(Icons.Rounded.Tune, monoIconTint, "Зоны и размер меню жестов", "Ширина зон яркости/звука и масштаб индикатора", isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight, onClick = onOpenGestureZones)
+                                }
                                 AdaptiveDivider(isYtMode, isLight, indented = false)
-                                AdaptiveNavRow(Icons.Rounded.Tune, monoIconTint, "Зоны и размер меню жестов", "Ширина зон яркости/звука и масштаб индикатора", isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight, onClick = onOpenGestureZones)
+                                YtValueRow("Двойной тап (перемотка)", if (!dtapOn) "Выкл" else "$dtapSec сек", primaryFg, secondaryFg) { activeRadioDialog = "dtap" }
+                                AdaptiveDivider(isYtMode, isLight, indented = false)
+                                AdaptiveSwitchRow("Ускорение при удержании", "Зажать палец на видео для быстрой перемотки", holdOn, primaryFg, secondaryFg, switchAccent) { AppSettings.setHoldSpeedEnabled(it) }
+                                AdaptiveDivider(isYtMode, isLight, indented = false)
+                                AdaptiveSwitchRow("Растянуть щипком (2 пальца)", "Масштабирование видео в полном экране", pinchOn, primaryFg, secondaryFg, switchAccent) { AppSettings.setPinchZoomEnabled(it) }
+                                AdaptiveDivider(isYtMode, isLight, indented = false)
+                                AdaptiveNavRow(Icons.Rounded.VideoLibrary, monoIconTint, "Кнопки плеера (HUD)", "Скрыть лишние кнопки, поменять размер и шаг", isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight, onClick = onOpenPlayerOverlayCustomizer)
                             }
-                            AdaptiveDivider(isYtMode, isLight, indented = false)
-                            YtValueRow("Двойной тап (перемотка)", if (!dtapOn) "Выкл" else "$dtapSec сек", primaryFg, secondaryFg) { activeRadioDialog = "dtap" }
-                            AdaptiveDivider(isYtMode, isLight, indented = false)
-                            AdaptiveSwitchRow("Ускорение при удержании", "Зажать палец на видео для быстрой перемотки", holdOn, primaryFg, secondaryFg, switchAccent) { AppSettings.setHoldSpeedEnabled(it) }
-                            AdaptiveDivider(isYtMode, isLight, indented = false)
-                            AdaptiveSwitchRow("Растянуть щипком (2 пальца)", "Масштабирование видео в полном экране", pinchOn, primaryFg, secondaryFg, switchAccent) { AppSettings.setPinchZoomEnabled(it) }
-                            AdaptiveDivider(isYtMode, isLight, indented = false)
-                            AdaptiveNavRow(Icons.Rounded.VideoLibrary, monoIconTint, "Кнопки плеера (HUD)", "Скрыть лишние кнопки, поменять размер и шаг", isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight, onClick = onOpenPlayerOverlayCustomizer)
                         }
                     }
                     item {
-                        GroupLabel("Воспроизведение и фон", sectionAccent, isYtMode)
+                        GroupLabel(if (isTvSettings) "Воспроизведение" else "Воспроизведение и фон", sectionAccent, isYtMode)
                         AdaptiveGroupContainer(isYtMode, isLight) {
                             AdaptiveSwitchRow("Следующее видео", "Автоматический запуск следующего ролика", autoplayNext, primaryFg, secondaryFg, switchAccent) { AppSettings.setAutoplayNextEnabled(it) }
                             AdaptiveDivider(isYtMode, isLight, indented = false)
-                            AdaptiveSwitchRow("Растянуть на весь экран", "Всегда заполнять экран в горизонтальном режиме", zoomFill, primaryFg, secondaryFg, switchAccent) { AppSettings.setDefaultZoomFill(it) }
-                            AdaptiveDivider(isYtMode, isLight, indented = false)
-                            AdaptiveSwitchRow("Картинка в картинке (PiP)", "Плавающее окно при сворачивании приложения", pipOn, primaryFg, secondaryFg, switchAccent) { AppSettings.setPipEnabled(it) }
-                            AdaptiveDivider(isYtMode, isLight, indented = false)
-                            AdaptiveSwitchRow("Фоновый звук", "Продолжать воспроизведение при сворачивании", bgPlay, primaryFg, secondaryFg, switchAccent) { AppSettings.setBackgroundPlaybackEnabled(it) }
-                            AdaptiveDivider(isYtMode, isLight, indented = false)
-                            AdaptiveSwitchRow("При выключенном экране", "Не ставить паузу при блокировке телефона", screenOff, primaryFg, secondaryFg, switchAccent) { AppSettings.setScreenOffPlaybackEnabled(it) }
+                            AdaptiveSwitchRow("Растянуть на весь экран", "Заполнять экран без чёрных полос", zoomFill, primaryFg, secondaryFg, switchAccent) { AppSettings.setDefaultZoomFill(it) }
+                            if (!isTvSettings) {
+                                AdaptiveDivider(isYtMode, isLight, indented = false)
+                                AdaptiveSwitchRow("Картинка в картинке (PiP)", "Плавающее окно при сворачивании приложения", pipOn, primaryFg, secondaryFg, switchAccent) { AppSettings.setPipEnabled(it) }
+                                AdaptiveDivider(isYtMode, isLight, indented = false)
+                                AdaptiveSwitchRow("Фоновый звук", "Продолжать воспроизведение при сворачивании", bgPlay, primaryFg, secondaryFg, switchAccent) { AppSettings.setBackgroundPlaybackEnabled(it) }
+                                AdaptiveDivider(isYtMode, isLight, indented = false)
+                                AdaptiveSwitchRow("При выключенном экране", "Не ставить паузу при блокировке телефона", screenOff, primaryFg, secondaryFg, switchAccent) { AppSettings.setScreenOffPlaybackEnabled(it) }
+                            }
                             AdaptiveDivider(isYtMode, isLight, indented = false)
                             AdaptiveSwitchRow("Ночной режим звука", "Сглаживает резкие крики и перепады громкости", nightAudio, primaryFg, secondaryFg, switchAccent) { AppSettings.setNightAudioEnabled(it) }
-                            AdaptiveDivider(isYtMode, isLight, indented = false)
-                            AdaptiveSwitchRow("Мини-плеер внутри приложения", "Сворачивать видео при возврате в ленту", miniOn, primaryFg, secondaryFg, switchAccent) {
-                                AppSettings.setMiniPlayerEnabled(it)
-                                if (!it) onMiniPlayerDisabled()
-                            }
-                            if (miniOn && !isYtMode) {
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
-                                    SmoothSegmentedControl(
-                                        options = listOf("docked" to "Полоса снизу", "floating" to "Плавающее окно"),
-                                        selectedId = miniStyle,
-                                        onSelect = { AppSettings.setMiniPlayerStyle(it) }
-                                    )
+                            if (!isTvSettings) {
+                                AdaptiveDivider(isYtMode, isLight, indented = false)
+                                AdaptiveSwitchRow("Мини-плеер внутри приложения", "Сворачивать видео при возврате в ленту", miniOn, primaryFg, secondaryFg, switchAccent) {
+                                    AppSettings.setMiniPlayerEnabled(it)
+                                    if (!it) onMiniPlayerDisabled()
+                                }
+                                if (miniOn && !isYtMode) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
+                                        SmoothSegmentedControl(
+                                            options = listOf("docked" to "Полоса снизу", "floating" to "Плавающее окно"),
+                                            selectedId = miniStyle,
+                                            onSelect = { AppSettings.setMiniPlayerStyle(it) }
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1028,8 +1043,10 @@ fun SettingsScreen(
                         GroupLabel("Субтитры и прочее", sectionAccent, isYtMode)
                         AdaptiveGroupContainer(isYtMode, isLight) {
                             AdaptiveNavRow(Icons.Rounded.ClosedCaption, monoIconTint, "Субтитры", "Размер, позиция и авто-включение", isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight) { page = "subtitles" }
-                            AdaptiveDivider(isYtMode, isLight)
-                            AdaptiveNavRow(Icons.Rounded.Headphones, monoIconTint, "Спец. возможности и вибрация", "Задержка скрытия HUD и тактильный отклик", isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight) { page = "a11y" }
+                            if (!isTvSettings) {
+                                AdaptiveDivider(isYtMode, isLight)
+                                AdaptiveNavRow(Icons.Rounded.Headphones, monoIconTint, "Спец. возможности и вибрация", "Задержка скрытия HUD и тактильный отклик", isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight) { page = "a11y" }
+                            }
                             AdaptiveDivider(isYtMode, isLight, indented = false)
                             AdaptiveSwitchRow("Статистика для сисадминов", "Показывать кодек, буфер и битрейт поверх видео", statsDef, primaryFg, secondaryFg, switchAccent) { AppSettings.setStatsForNerdsDefault(it) }
                         }
@@ -1055,17 +1072,19 @@ fun SettingsScreen(
                         GroupLabel("Разрешение видео и аудио", sectionAccent, isYtMode)
                         AdaptiveGroupContainer(isYtMode, isLight) {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(14.dp)) {
-                                Text("По Wi-Fi", color = secondaryFg, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                                Text(if (isTvSettings) "Качество видео" else "По Wi-Fi", color = secondaryFg, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     items(listOf(0 to "Авто", 2160 to "4K", 1440 to "2K", 1080 to "1080p", 720 to "720p", 480 to "480p")) { (h, lbl) ->
                                         AdaptiveChip(lbl, wifiQ == h, switchAccent, isLight, isYtMode) { AppSettings.setWifiQualityHeight(h) }
                                     }
                                 }
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text("По мобильной сети (4G/5G)", color = secondaryFg, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    items(listOf(0 to "Авто", 1080 to "1080p", 720 to "720p", 480 to "480p", 360 to "360p")) { (h, lbl) ->
-                                        AdaptiveChip(lbl, mobileQ == h, switchAccent, isLight, isYtMode) { AppSettings.setMobileQualityHeight(h) }
+                                if (!isTvSettings) {
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text("По мобильной сети (4G/5G)", color = secondaryFg, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        items(listOf(0 to "Авто", 1080 to "1080p", 720 to "720p", 480 to "480p", 360 to "360p")) { (h, lbl) ->
+                                            AdaptiveChip(lbl, mobileQ == h, switchAccent, isLight, isYtMode) { AppSettings.setMobileQualityHeight(h) }
+                                        }
                                     }
                                 }
                             }
@@ -1093,25 +1112,27 @@ fun SettingsScreen(
                         }
                     }
                     item {
-                        GroupLabel("Экономия трафика и производительность", sectionAccent, isYtMode)
+                        GroupLabel(if (isTvSettings) "Производительность" else "Экономия трафика и производительность", sectionAccent, isYtMode)
                         AdaptiveGroupContainer(isYtMode, isLight) {
-                            AdaptiveSwitchRow(
-                                title = "Режим экономии трафика",
-                                subtitle = "480p на мобильной сети, загрузки и превью только по Wi-Fi",
-                                checked = dataSaverActive,
-                                primaryFg = primaryFg,
-                                secondaryFg = secondaryFg,
-                                accent = switchAccent,
-                                onCheckedChange = { on ->
-                                    AppSettings.setMobileQualityHeight(if (on) 480 else 0)
-                                    AppSettings.setDownloadWifiOnly(on)
-                                    AppSettings.setFeedPreviewWifiOnly(on)
-                                    if (on) AppSettings.setHighAudioQuality(false)
-                                }
-                            )
-                            AdaptiveDivider(isYtMode, isLight, indented = false)
-                            AdaptiveSwitchRow("Загружать только по Wi-Fi", null, dlWifiOnly, primaryFg, secondaryFg, switchAccent) { AppSettings.setDownloadWifiOnly(it) }
-                            AdaptiveDivider(isYtMode, isLight, indented = false)
+                            if (!isTvSettings) {
+                                AdaptiveSwitchRow(
+                                    title = "Режим экономии трафика",
+                                    subtitle = "480p на мобильной сети, загрузки и превью только по Wi-Fi",
+                                    checked = dataSaverActive,
+                                    primaryFg = primaryFg,
+                                    secondaryFg = secondaryFg,
+                                    accent = switchAccent,
+                                    onCheckedChange = { on ->
+                                        AppSettings.setMobileQualityHeight(if (on) 480 else 0)
+                                        AppSettings.setDownloadWifiOnly(on)
+                                        AppSettings.setFeedPreviewWifiOnly(on)
+                                        if (on) AppSettings.setHighAudioQuality(false)
+                                    }
+                                )
+                                AdaptiveDivider(isYtMode, isLight, indented = false)
+                                AdaptiveSwitchRow("Загружать только по Wi-Fi", null, dlWifiOnly, primaryFg, secondaryFg, switchAccent) { AppSettings.setDownloadWifiOnly(it) }
+                                AdaptiveDivider(isYtMode, isLight, indented = false)
+                            }
                             AdaptiveSwitchRow("Лёгкий режим (Lite)", "Меньше RAM и тяжёлых анимаций", liteMode, primaryFg, secondaryFg, switchAccent) { AppSettings.applyPerformancePreset(it) }
                             AdaptiveDivider(isYtMode, isLight, indented = false)
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(14.dp)) {
@@ -1208,10 +1229,12 @@ fun SettingsScreen(
                             AdaptiveSwitchRow("Озвучка Яндекса (VOT)", "Закадровый перевод для зарубежных видео", allowVot, primaryFg, secondaryFg, switchAccent) { AppSettings.setAllowYandexVotFallback(it) }
                         }
                     }
-                    item {
-                        GroupLabel("Ссылки", sectionAccent, isYtMode)
-                        AdaptiveGroupContainer(isYtMode, isLight) {
-                            AdaptiveSwitchRow("Спрашивать при открытии ссылок", "Выбор между NothingTube и официальным YouTube", askLinks, primaryFg, secondaryFg, switchAccent) { AppSettings.setAskBeforeOpeningLinks(it) }
+                    if (!isTvSettings) {
+                        item {
+                            GroupLabel("Ссылки", sectionAccent, isYtMode)
+                            AdaptiveGroupContainer(isYtMode, isLight) {
+                                AdaptiveSwitchRow("Спрашивать при открытии ссылок", "Выбор между NothingTube и официальным YouTube", askLinks, primaryFg, secondaryFg, switchAccent) { AppSettings.setAskBeforeOpeningLinks(it) }
+                            }
                         }
                     }
                 }
@@ -1283,9 +1306,11 @@ fun SettingsScreen(
                                     }
                                 }
                             }
-                            AdaptiveDivider(isYtMode, isLight, indented = false)
-                            AdaptiveActionRow("Импорт подписок (Takeout)", "Файл subscriptions.csv или .json", "Импорт", primaryFg, secondaryFg, isLight) {
-                                pickTakeoutFile.launch(arrayOf("text/*", "application/json", "*/*"))
+                            if (!isTvSettings) {
+                                AdaptiveDivider(isYtMode, isLight, indented = false)
+                                AdaptiveActionRow("Импорт подписок (Takeout)", "Файл subscriptions.csv или .json", "Импорт", primaryFg, secondaryFg, isLight) {
+                                    pickTakeoutFile.launch(arrayOf("text/*", "application/json", "*/*"))
+                                }
                             }
                         }
                     }
@@ -1309,8 +1334,10 @@ fun SettingsScreen(
                             }
                             AdaptiveDivider(isYtMode, isLight, indented = false)
                             AdaptiveNavRow(Icons.Rounded.Download, monoIconTint, "Резервная копия JSON", "Экспорт и импорт всех настроек", isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight, onClick = onOpenBackupDialog)
-                            AdaptiveDivider(isYtMode, isLight)
-                            AdaptiveNavRow(Icons.Rounded.AutoAwesome, monoIconTint, "Мастер быстрой настройки", "Пройти стартовую настройку заново", isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight) { AppSettings.setOnboardingCompleted(false) }
+                            if (!isTvSettings) {
+                                AdaptiveDivider(isYtMode, isLight)
+                                AdaptiveNavRow(Icons.Rounded.AutoAwesome, monoIconTint, "Мастер быстрой настройки", "Пройти стартовую настройку заново", isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight) { AppSettings.setOnboardingCompleted(false) }
+                            }
                             AdaptiveDivider(isYtMode, isLight)
                             AdaptiveNavRow(Icons.Rounded.BugReport, monoIconTint, "Отчёты об ошибках", value = if (bugReports.isNotEmpty()) "${bugReports.size}" else null, isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight) { showCrashTracker = true }
                         }
@@ -1887,23 +1914,26 @@ private fun MainSettingsHub(
                 }
             } else {
                 item {
+                    val isTvHub = adaptive.isTvMode
                     AdaptiveGroupContainer(isYtMode, isLight) {
-                        AdaptiveNavRow(
-                            icon = Icons.Rounded.Palette,
-                            tint = sectionAccent,
-                            title = "Внешний вид",
-                            subtitle = "${UiStyleManager.presetLabel(uiPreset)} · тема, цвета, значок, обои",
-                            isYtMode = isYtMode,
-                            primaryFg = primaryFg,
-                            secondaryFg = secondaryFg,
-                            isLight = isLight
-                        ) { onOpenPage("appearance") }
-                        AdaptiveDivider(isYtMode, isLight)
+                        if (!com.nothingtube.app.BuildConfig.IS_TV_BUILD) {
+                            AdaptiveNavRow(
+                                icon = Icons.Rounded.Palette,
+                                tint = sectionAccent,
+                                title = if (isTvHub) "Оформление ТВ" else "Внешний вид",
+                                subtitle = if (isTvHub) "Выход из режима ТВ и шрифт" else "${UiStyleManager.presetLabel(uiPreset)} · тема, цвета, значок, обои",
+                                isYtMode = isYtMode,
+                                primaryFg = primaryFg,
+                                secondaryFg = secondaryFg,
+                                isLight = isLight
+                            ) { onOpenPage("appearance") }
+                            AdaptiveDivider(isYtMode, isLight)
+                        }
                         AdaptiveNavRow(
                             icon = Icons.Rounded.PlayArrow,
                             tint = Color(0xFF3EA6FF),
-                            title = "Плеер и жесты",
-                            subtitle = "Свайпы, кнопки HUD, PiP, фон, субтитры",
+                            title = if (isTvHub) "Плеер" else "Плеер и жесты",
+                            subtitle = if (isTvHub) "Автоплей, ночной звук, субтитры, статистика" else "Свайпы, кнопки HUD, PiP, фон, субтитры",
                             isYtMode = isYtMode,
                             primaryFg = primaryFg,
                             secondaryFg = secondaryFg,
@@ -1914,7 +1944,7 @@ private fun MainSettingsHub(
                             icon = Icons.Rounded.Speed,
                             tint = Color(0xFF30D158),
                             title = "Качество и скорость",
-                            subtitle = "${formatQualityShort(wifiQ)} / ${formatQualityShort(mobileQ)} · трафик, Гц, Lite",
+                            subtitle = if (isTvHub) "${formatQualityShort(wifiQ)} · аудио, GPU, Гц, Lite" else "${formatQualityShort(wifiQ)} / ${formatQualityShort(mobileQ)} · трафик, Гц, Lite",
                             isYtMode = isYtMode,
                             primaryFg = primaryFg,
                             secondaryFg = secondaryFg,

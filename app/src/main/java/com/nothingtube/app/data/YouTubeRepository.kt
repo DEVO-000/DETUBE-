@@ -732,9 +732,9 @@ object YouTubeRepository {
         ensureInitialized()
         val isVpnNow = NothingDpiProxy.isVpnActive.value
         val raceTimeoutMs = when {
-            forceRefresh -> if (isVpnNow) 5_500L else 6_000L
-            isVpnNow -> 2_600L
-            else -> 3_600L
+            forceRefresh -> if (isVpnNow) 5_500L else 8_500L
+            isVpnNow -> 2_800L
+            else -> 6_400L
         }
         var stage1Err: String? = null
         val innerFailedSignal = kotlinx.coroutines.CompletableDeferred<Unit>()
