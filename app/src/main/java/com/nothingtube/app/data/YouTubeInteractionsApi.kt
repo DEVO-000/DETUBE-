@@ -819,7 +819,8 @@ object YouTubeInteractionsApi {
                     }
                     continue
                 }
-                ci.optJSONObject("commentViewModel")?.let { vmWrap ->
+                val vmWrap = ci.optJSONObject("commentViewModel")
+                if (vmWrap != null) {
                     val vm = vmWrap.optJSONObject("commentViewModel") ?: vmWrap
                     parseModernComment(vm, null, commentPayloads, toolbarStates, surfacePayloads)?.let { parsed ->
                         if (seenIds.add(parsed.id)) items.add(parsed)

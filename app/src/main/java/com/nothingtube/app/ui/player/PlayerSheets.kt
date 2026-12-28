@@ -1073,6 +1073,7 @@ internal fun YouTubeCommentsSheet(
                                                 onOpenAuthorChannel(item.authorUrl, item.author, item.avatarUrl)
                                             }
                                         },
+                                        onInternalVideoOpened = onDismiss,
                                         onSeekTimestamp = onSeekTimestamp
                                     )
 
@@ -1155,6 +1156,7 @@ internal fun YouTubeCommentsSheet(
                                                                     onOpenAuthorChannel(rep.authorUrl, rep.author, rep.avatarUrl)
                                                                 }
                                                             },
+                                                            onInternalVideoOpened = onDismiss,
                                                             onSeekTimestamp = onSeekTimestamp
                                                         )
                                                     }
@@ -1364,6 +1366,7 @@ private fun YtCommentItemView(
     onReact: (Int) -> Unit,
     onReplyClick: (() -> Unit)? = null,
     onAuthorClick: () -> Unit,
+    onInternalVideoOpened: (() -> Unit)? = null,
     onSeekTimestamp: ((Float) -> Unit)? = null
 ) {
     val context = LocalContext.current
@@ -1498,6 +1501,11 @@ private fun YtCommentItemView(
                 onClick = { offset ->
                     val urlAnn = annotated.getStringAnnotations(tag = "URL", start = offset, end = offset).firstOrNull()
                     if (urlAnn != null) {
+                        if (com.nothingtube.app.data.IncomingLinkHandler.openInternalUrl(urlAnn.item)) {
+                            NothingHaptics.tick()
+                            onInternalVideoOpened?.invoke()
+                            return@ClickableText
+                        }
                         try {
                             val intent = Intent(Intent.ACTION_VIEW, Uri.parse(urlAnn.item)).apply {
                                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

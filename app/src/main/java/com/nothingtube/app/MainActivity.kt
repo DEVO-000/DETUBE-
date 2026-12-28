@@ -197,6 +197,12 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun startActivity(intent: Intent, options: Bundle?) {
+        if (intent.action == Intent.ACTION_VIEW && intent.`package` == null) {
+            val dataUrl = intent.dataString
+            if (!dataUrl.isNullOrBlank() && IncomingLinkHandler.openInternalUrl(dataUrl)) {
+                return
+            }
+        }
         suppressPipTemporarily(3_500L)
         super.startActivity(intent, options)
     }
@@ -1463,15 +1469,23 @@ private fun NothingTubeApp() {
                 activeShortsIndex = 0
             } else {
                 activeShortsItems = emptyList()
+                val prevVid = activeVideo
+                if (link.bypassChooser && prevVid != null && prevVid.url != link.video.url) {
+                    val prevPos = WatchHistoryManager.getSavedPositionSec(prevVid.url)
+                    videoBackStack = (videoBackStack + (prevVid to prevPos)).takeLast(30)
+                    videoForwardStack = emptyList()
+                } else {
+                    videoBackStack = emptyList()
+                    videoForwardStack = emptyList()
+                }
                 activeVideoStartSec = if (link.startSec > 0f) {
                     link.startSec
                 } else {
                     WatchHistoryManager.getSavedPositionSec(link.video.url)
                 }
-                videoBackStack = emptyList()
-                videoForwardStack = emptyList()
                 activeVideo = link.video
                 isPlayerMinimized = false
+                playerExpandNonce++
                 if (!link.watchPartyCode.isNullOrBlank()) {
                     com.nothingtube.app.data.WatchPartyManager.joinRoomAsync(link.watchPartyCode)
                 }
@@ -1482,7 +1496,7 @@ private fun NothingTubeApp() {
     LaunchedEffect(incomingYouTubeLink) {
         val link = incomingYouTubeLink ?: return@LaunchedEffect
         IncomingLinkHandler.consume()
-        if (!link.watchPartyCode.isNullOrBlank() || !askBeforeOpeningLinks) {
+        if (link.bypassChooser || !link.watchPartyCode.isNullOrBlank() || !askBeforeOpeningLinks) {
             pendingLinkChoice = link
             openIncomingInNothingTube()
         } else {

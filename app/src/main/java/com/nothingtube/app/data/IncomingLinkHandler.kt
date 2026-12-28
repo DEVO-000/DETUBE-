@@ -4,16 +4,20 @@ import android.content.Intent
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.net.URI
+import java.util.Locale
 
 data class IncomingYouTubeLink(
     val video: VideoCardItem,
     val startSec: Float,
     val isShort: Boolean,
     val watchPartyCode: String? = null,
+    val bypassChooser: Boolean = false,
     val nonce: Long = System.currentTimeMillis()
 )
 
 object IncomingLinkHandler {
+    private val strictVideoIdRegex = Regex("^[a-zA-Z0-9_-]{11}$")
     private val _pendingLink = MutableStateFlow<IncomingYouTubeLink?>(null)
     val pendingLink: StateFlow<IncomingYouTubeLink?> = _pendingLink.asStateFlow()
 
@@ -25,11 +29,22 @@ object IncomingLinkHandler {
             else -> null
         }?.trim().orEmpty()
         if (rawText.isBlank()) return false
+        val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)?.trim().orEmpty()
+        return dispatchUrl(rawText, subject, bypassChooser = false)
+    }
 
-        val urlMatch = Regex("https?://[^\\s]+").find(rawText)?.value ?: return false
-        val parsedUri = try { java.net.URI(urlMatch) } catch (_: Throwable) { return false }
-        val scheme = parsedUri.scheme?.lowercase(java.util.Locale.US).orEmpty()
-        val host = parsedUri.host?.lowercase(java.util.Locale.US).orEmpty()
+    fun openInternalUrl(rawUrl: String, titleHint: String = ""): Boolean {
+        val clean = rawUrl.trim()
+        if (clean.isBlank()) return false
+        val normalized = if (clean.startsWith("www.", ignoreCase = true)) "https://$clean" else clean
+        return dispatchUrl(normalized, titleHint, bypassChooser = true)
+    }
+
+    private fun dispatchUrl(rawText: String, subject: String, bypassChooser: Boolean): Boolean {
+        val urlMatch = Regex("https?://[^\\s]+").find(rawText)?.value?.trimEnd('.', ',', ')', ']', ';', '!', '?') ?: return false
+        val parsedUri = try { URI(urlMatch) } catch (_: Throwable) { return false }
+        val scheme = parsedUri.scheme?.lowercase(Locale.US).orEmpty()
+        val host = parsedUri.host?.lowercase(Locale.US).orEmpty()
         val isYtHost = (scheme == "https" || scheme == "http") && (
             host == "youtube.com" || host.endsWith(".youtube.com") ||
             host == "youtu.be" ||
@@ -37,7 +52,7 @@ object IncomingLinkHandler {
         )
         if (!isYtHost) return false
         val videoId = InnerTubeFallback.extractVideoId(urlMatch)
-            ?.takeIf { Regex("^[a-zA-Z0-9_-]{11}$").matches(it) } ?: return false
+            ?.takeIf { strictVideoIdRegex.matches(it) } ?: return false
         val isShort = urlMatch.contains("/shorts/", ignoreCase = true)
         val startSec = parseStartSeconds(urlMatch)
         val watchPartyCode = WatchPartyManager.extractRoomCode(
@@ -49,9 +64,7 @@ object IncomingLinkHandler {
         } else {
             "https://www.youtube.com/watch?v=$videoId"
         }
-        val sharedTitle = intent.getStringExtra(Intent.EXTRA_SUBJECT)?.trim().orEmpty()
-            .ifBlank { "Видео YouTube" }
-
+        val sharedTitle = subject.trim().ifBlank { "Видео YouTube" }
         val card = VideoCardItem(
             id = canonicalUrl,
             url = canonicalUrl,
@@ -68,9 +81,10 @@ object IncomingLinkHandler {
             video = card,
             startSec = startSec,
             isShort = isShort,
-            watchPartyCode = watchPartyCode
+            watchPartyCode = watchPartyCode,
+            bypassChooser = bypassChooser
         )
-        NetworkClient.log("Открыто из YouTube: $videoId (${startSec.toInt()}с)")
+        NetworkClient.log("Открыто видео (${if (bypassChooser) "внутри" else "извне"}): $videoId (${startSec.toInt()}с)")
         return true
     }
 
