@@ -618,7 +618,7 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
                                     .tvClickable(shape = CircleShape, scaleOnFocus = 1.05f) {
                                         com.nothingtube.app.data.CustomProxyEngine.setIpStrategy(id)
                                         NothingDpiProxy.clearDnsCache()
-                                        NetworkClient.evictAllConnections(prewarm = true)
+                                        com.nothingtube.app.data.NetworkClient.evictAllConnections(prewarm = true)
                                     }
                                     .padding(horizontal = 10.dp, vertical = 4.dp)
                             ) {
