@@ -206,6 +206,9 @@ object NothingDpiProxy {
         val ctx = context.applicationContext
         appContext = ctx
         NativeByeDpiEngine.init(ctx)
+        CustomProxyEngine.init(ctx)
+        NativeVpnEngine.cleanupStaleConfig(ctx)
+        configuredMode = CustomProxyEngine.getSavedBypassMode()
         _isVpnActive.value = detectVpnActive(ctx)
         _networkType.value = detectPhysicalNetworkType(ctx)
         lastNetworkSignature = currentNetworkSignature(ctx)
@@ -226,8 +229,35 @@ object NothingDpiProxy {
     }
 
     fun applyMode(mode: String) {
-        configuredMode = if (mode == "off") "off" else "native_byedpi"
-        refreshNetworkState()
+        val normalized = when (mode) {
+            "off" -> "off"
+            "custom_proxy" -> "custom_proxy"
+            "custom_vpn" -> "custom_vpn"
+            "auto_free" -> "auto_free"
+            "native_byedpi" -> {
+                val saved = CustomProxyEngine.getSavedBypassMode()
+                if (saved == "custom_proxy" || saved == "custom_vpn") saved else "auto_free"
+            }
+            else -> "auto_free"
+        }
+        configuredMode = normalized
+        CustomProxyEngine.persistBypassMode(normalized)
+        refreshNetworkState(forceReset = true)
+    }
+
+    fun setBypassMode(mode: String) {
+        val normalized = when (mode) {
+            "off", "auto_free", "custom_proxy", "custom_vpn" -> mode
+            else -> "auto_free"
+        }
+        configuredMode = normalized
+        CustomProxyEngine.persistBypassMode(normalized)
+        val legacyTarget = if (normalized == "off") "off" else "native_byedpi"
+        if (AppSettings.dpiBypassMode.value != legacyTarget) {
+            AppSettings.setDpiBypassMode(legacyTarget)
+        } else {
+            refreshNetworkState(forceReset = true)
+        }
     }
 
     fun setLoginBypassPaused(paused: Boolean) {
@@ -357,9 +387,12 @@ object NothingDpiProxy {
     private fun recomputeEffectiveMode(networkChanged: Boolean = false, netTypeChanged: Boolean = false) {
         val vpn = _isVpnActive.value
         val netType = _networkType.value
+        val overSysVpn = CustomProxyEngine.useOverSystemVpn.value
         val target = when {
             loginBypassPaused -> "off"
             configuredMode == "off" -> "off"
+            configuredMode == "custom_proxy" -> if (vpn && !overSysVpn) "off" else "custom_proxy"
+            configuredMode == "custom_vpn" -> if (vpn && !overSysVpn) "off" else "custom_vpn"
             autoVpnEnabled && vpn -> "off"
             else -> "native_byedpi"
         }
@@ -396,51 +429,98 @@ object NothingDpiProxy {
             }
         }
 
-        if (target == "native_byedpi") {
-            val ctx = appContext
-            val desiredPreset = AppSettings.getPresetForNetwork(netType)
-            val httpPort = ensureServerStarted()
-            if (httpPort > 0) desiredWebViewRule = "http://127.0.0.1:$httpPort"
+        when (target) {
+            "native_byedpi" -> {
+                NativeVpnEngine.stop()
+                val ctx = appContext
+                val desiredPreset = AppSettings.getPresetForNetwork(netType)
+                val httpPort = ensureServerStarted()
+                if (httpPort > 0) desiredWebViewRule = "http://127.0.0.1:$httpPort"
 
-            if (lastAppliedWebViewRule != desiredWebViewRule) {
-                lastAppliedWebViewRule = desiredWebViewRule
-                applyWebViewProxyRule(desiredWebViewRule)
-            }
+                if (lastAppliedWebViewRule != desiredWebViewRule) {
+                    lastAppliedWebViewRule = desiredWebViewRule
+                    applyWebViewProxyRule(desiredWebViewRule)
+                }
 
-            if (ctx != null) {
-                val healReason = when {
-                    netTypeChanged -> "Смена сети на ${networkLabel(netType)}"
-                    modeChanged -> "Старт автопилота (${networkLabel(netType)})"
-                    else -> "Обновление сети (${networkLabel(netType)})"
-                }
-                autoScope.launch {
-                    if (modeChanged) delay(280L)
-                    if (_isVpnActive.value || activeMode != "native_byedpi") return@launch
-                    NativeByeDpiEngine.hotSwap(ctx, desiredPreset)
-                    if (resetNeeded) {
-                        dnsCache.evictAll()
-                        NetworkClient.evictAllConnections(prewarm = true)
-                        prewarmDnsAsync()
+                if (ctx != null) {
+                    val healReason = when {
+                        netTypeChanged -> "Смена сети на ${networkLabel(netType)}"
+                        modeChanged -> "Старт автопилота (${networkLabel(netType)})"
+                        else -> "Обновление сети (${networkLabel(netType)})"
                     }
-                    if (modeChanged || netTypeChanged) {
-                        NativeByeDpiEngine.warmUpLivePort()
-                        scheduleBackgroundVerifyAndHeal(netType, reason = healReason)
+                    autoScope.launch {
+                        if (modeChanged) delay(280L)
+                        if (_isVpnActive.value || activeMode != "native_byedpi") return@launch
+                        NativeByeDpiEngine.hotSwap(ctx, desiredPreset)
+                        if (resetNeeded) {
+                            dnsCache.evictAll()
+                            NetworkClient.evictAllConnections(prewarm = true)
+                            prewarmDnsAsync()
+                        }
+                        if (modeChanged || netTypeChanged) {
+                            NativeByeDpiEngine.warmUpLivePort()
+                            scheduleBackgroundVerifyAndHeal(netType, reason = healReason)
+                        }
                     }
                 }
             }
-        } else {
-            verifyJob?.cancel()
-            verifyJob = null
-            consecutiveFailures.set(0)
-            NativeByeDpiEngine.stop()
-            if (serverSocket != null) stopServer()
-            desiredWebViewRule = "off"
-            if (lastAppliedWebViewRule != desiredWebViewRule) {
-                lastAppliedWebViewRule = desiredWebViewRule
-                applyWebViewProxyRule(desiredWebViewRule)
+            "custom_proxy" -> {
+                verifyJob?.cancel()
+                verifyJob = null
+                consecutiveFailures.set(0)
+                NativeByeDpiEngine.stop()
+                NativeVpnEngine.stop()
+                val httpPort = ensureServerStarted()
+                if (httpPort > 0) desiredWebViewRule = "http://127.0.0.1:$httpPort"
+                val routeTag = if (CustomProxyEngine.routeAllTraffic.value) "#all" else "#yt"
+                if (lastAppliedWebViewRule != "$desiredWebViewRule$routeTag") {
+                    lastAppliedWebViewRule = "$desiredWebViewRule$routeTag"
+                    applyWebViewProxyRule(desiredWebViewRule)
+                }
+                if (resetNeeded) {
+                    NetworkClient.evictAllConnections(prewarm = true)
+                }
             }
-            if (resetNeeded) {
-                NetworkClient.evictAllConnections(prewarm = true)
+            "custom_vpn" -> {
+                verifyJob?.cancel()
+                verifyJob = null
+                consecutiveFailures.set(0)
+                NativeByeDpiEngine.stop()
+                val ctx = appContext
+                val httpPort = ensureServerStarted()
+                if (httpPort > 0) desiredWebViewRule = "http://127.0.0.1:$httpPort"
+                val routeTag = if (CustomProxyEngine.routeAllTraffic.value) "#all" else "#yt"
+                if (lastAppliedWebViewRule != "$desiredWebViewRule$routeTag") {
+                    lastAppliedWebViewRule = "$desiredWebViewRule$routeTag"
+                    applyWebViewProxyRule(desiredWebViewRule)
+                }
+                if (ctx != null) {
+                    autoScope.launch {
+                        val rawKey = CustomProxyEngine.getSavedVpnKeyRaw()
+                        if (rawKey.isNotBlank() && activeMode == "custom_vpn") {
+                            NativeVpnEngine.start(ctx, rawKey, CustomProxyEngine.allowInsecureTls.value)
+                        }
+                        if (resetNeeded) {
+                            NetworkClient.evictAllConnections(prewarm = true)
+                        }
+                    }
+                }
+            }
+            else -> {
+                verifyJob?.cancel()
+                verifyJob = null
+                consecutiveFailures.set(0)
+                NativeByeDpiEngine.stop()
+                NativeVpnEngine.stop()
+                if (serverSocket != null) stopServer()
+                desiredWebViewRule = "off"
+                if (lastAppliedWebViewRule != desiredWebViewRule) {
+                    lastAppliedWebViewRule = desiredWebViewRule
+                    applyWebViewProxyRule(desiredWebViewRule)
+                }
+                if (resetNeeded) {
+                    NetworkClient.evictAllConnections(prewarm = true)
+                }
             }
         }
     }
@@ -487,7 +567,10 @@ object NothingDpiProxy {
         if (activeMode != "native_byedpi" || _isVpnActive.value || loginBypassPaused) return
         val clean = host.trim().lowercase(Locale.US)
         if (clean.isBlank() || !clean.contains("googlevideo.com")) return
-        NetworkClient.log("DPI: подтверждён блок 16КБ на $clean — меняем стратегию")
+        InnerTubeFallback.clearVerifiedHosts()
+        InnerTubeFallback.lastWorkingProfileLabel = null
+        YouTubeRepository.clearStreamCache()
+        NetworkClient.log("DPI: подтверждён блок 16КБ на $clean — смена стратегии и CDN-профиля")
         onProxyConnectionFailure(clean, immediate = true)
     }
 
@@ -606,6 +689,17 @@ object NothingDpiProxy {
                         mutableListOf(Proxy.NO_PROXY)
                     }
                 }
+                "custom_proxy", "custom_vpn" -> {
+                    if (!CustomProxyEngine.routeAllTraffic.value && !isSniTargetHost(host)) {
+                        return mutableListOf(Proxy.NO_PROXY)
+                    }
+                    val port = ensureServerStarted()
+                    if (port > 0) {
+                        mutableListOf(Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", port)))
+                    } else {
+                        mutableListOf(Proxy.NO_PROXY)
+                    }
+                }
                 else -> mutableListOf(Proxy.NO_PROXY)
             }
         }
@@ -617,11 +711,22 @@ object NothingDpiProxy {
     fun statusSummary(mode: String): String {
         val vpn = _isVpnActive.value
         val netLbl = networkLabel(_networkType.value)
-        if (vpn) {
-            return "VPN активен • Авто-обход на паузе"
+        val curMode = CustomProxyEngine.getSavedBypassMode()
+        if (curMode == "off" || mode == "off") {
+            return "$netLbl • Обход выключен"
         }
-        if (mode == "off") {
-            return "$netLbl • Авто-обход выключен"
+        if (curMode == "custom_proxy") {
+            if (vpn && !CustomProxyEngine.useOverSystemVpn.value) return "Системный VPN активен • Прокси на паузе"
+            val sum = CustomProxyEngine.proxySummary.value ?: "Прокси не задан"
+            return "$netLbl • $sum"
+        }
+        if (curMode == "custom_vpn") {
+            if (vpn && !CustomProxyEngine.useOverSystemVpn.value) return "Системный VPN активен • VPN-ключ на паузе"
+            val sum = CustomProxyEngine.vpnSummary.value ?: "Ключ не задан"
+            return if (NativeVpnEngine.getRunningPort() > 0) "$netLbl • $sum" else "$netLbl • $sum (ожидание)"
+        }
+        if (vpn) {
+            return "VPN активен • Автопилот на паузе"
         }
         if (NativeByeDpiEngine.isHealing.value) {
             return "$netLbl • Подбор рабочей стратегии..."
@@ -643,18 +748,22 @@ object NothingDpiProxy {
                     controller.clearProxyOverride({ it.run() }, {})
                     return@post
                 }
-                val cfg = ProxyConfig.Builder()
+                val routeAll = (activeMode == "custom_proxy" || activeMode == "custom_vpn") && CustomProxyEngine.routeAllTraffic.value
+                val cfgBuilder = ProxyConfig.Builder()
                     .addProxyRule(rule)
                     .addBypassRule("127.0.0.1")
                     .addBypassRule("localhost")
                     .addBypassRule("<local>")
-                    .addBypassRule("accounts.google.com")
-                    .addBypassRule("myaccount.google.com")
-                    .addBypassRule("policies.google.com")
-                    .addBypassRule("consent.google.com")
-                    .addBypassRule("consent.youtube.com")
-                    .addBypassRule("ogs.google.com")
-                    .build()
+                if (!routeAll) {
+                    cfgBuilder
+                        .addBypassRule("accounts.google.com")
+                        .addBypassRule("myaccount.google.com")
+                        .addBypassRule("policies.google.com")
+                        .addBypassRule("consent.google.com")
+                        .addBypassRule("consent.youtube.com")
+                        .addBypassRule("ogs.google.com")
+                }
+                val cfg = cfgBuilder.build()
                 controller.setProxyOverride(cfg, { it.run() }, {})
             } catch (_: Throwable) {
             }
@@ -898,7 +1007,7 @@ object NothingDpiProxy {
         if (cached != null && now - cached.second < DNS_TTL_MS) {
             return cached.first
         }
-        val preferDoh = (preferDohForTargets && isSniTargetHost(host)) || (lastFailedMediaNode != null && host.equals(lastFailedMediaNode, ignoreCase = true))
+        val preferDoh = isSniTargetHost(host) || (lastFailedMediaNode != null && host.equals(lastFailedMediaNode, ignoreCase = true))
         val resolved = if (preferDoh) {
             resolveViaDoh(host) ?: try {
                 val addrs = InetAddress.getAllByName(host)
@@ -923,9 +1032,33 @@ object NothingDpiProxy {
     }
 
     private fun connectUpstream(host: String, port: Int, isMediaHost: Boolean): Socket? {
+        if (isBlockedTargetHost(host)) return null
+        val sockBuf = if (isMediaHost) 524_288 else 262_144
+        if (activeMode == "custom_proxy" && (CustomProxyEngine.routeAllTraffic.value || isSniTargetHost(host))) {
+            return CustomProxyEngine.openSavedProxyTunnel(host, port, 9_000)?.apply {
+                receiveBufferSize = sockBuf
+                sendBufferSize = sockBuf
+            }
+        }
+        if (activeMode == "custom_vpn" && (CustomProxyEngine.routeAllTraffic.value || isSniTargetHost(host))) {
+            var sbPort = NativeVpnEngine.getRunningPort()
+            if (sbPort <= 0) {
+                val ctx = appContext
+                val key = CustomProxyEngine.getSavedVpnKeyRaw()
+                if (ctx != null && key.isNotBlank()) {
+                    sbPort = NativeVpnEngine.start(ctx, key, CustomProxyEngine.allowInsecureTls.value)
+                }
+            }
+            if (sbPort > 0) {
+                return NativeVpnEngine.openTunnel(host, port, 9_000)?.apply {
+                    receiveBufferSize = sockBuf
+                    sendBufferSize = sockBuf
+                }
+            }
+            return null
+        }
         val addr = resolveHostFast(host)
         if (addr == null || isBogusIpv4(addr)) return null
-        val sockBuf = if (isMediaHost) 524_288 else 262_144
         if (isSniTargetHost(host) && activeMode == "native_byedpi") {
             var socksPort = NativeByeDpiEngine.getRunningPort()
             if (socksPort <= 0) {

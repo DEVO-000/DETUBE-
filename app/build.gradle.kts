@@ -11,8 +11,8 @@ android {
         applicationId = "com.nothingtube.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 199
-        versionName = "2.5.0-beta8"
+        versionCode = 200
+        versionName = "2.5.0-beta9"
         val devPinHashEnv = (System.getenv("DEV_PASS_HASH") ?: "").trim().replace("\"", "")
         buildConfigField("String", "DEV_PIN_HASH", "\"$devPinHashEnv\"")
 
@@ -90,6 +90,7 @@ android {
     sourceSets {
         getByName("main") {
             jniLibs.srcDir(layout.buildDirectory.dir("generated/byedpiJniLibs").get().asFile)
+            jniLibs.srcDir(layout.buildDirectory.dir("generated/singboxJniLibs").get().asFile)
         }
     }
 
@@ -112,6 +113,15 @@ val buildByeDpiNative by tasks.registering(Exec::class) {
     onlyIf { scriptFile.exists() }
 }
 
+val buildSingBoxNative by tasks.registering(Exec::class) {
+    val outDir = layout.buildDirectory.dir("generated/singboxJniLibs").get().asFile
+    val scriptFile = rootProject.file("scripts/build_singbox.sh")
+    workingDir = rootProject.projectDir
+    commandLine("bash", scriptFile.absolutePath, outDir.absolutePath)
+    outputs.dir(outDir)
+    onlyIf { scriptFile.exists() }
+}
+
 gradle.taskGraph.whenReady {
     val buildingRelease = allTasks.any { it.name.startsWith("assemble") && it.name.endsWith("Release") }
     if (buildingRelease) {
@@ -126,7 +136,7 @@ gradle.taskGraph.whenReady {
 tasks.matching {
     it.name == "preBuild" || it.name.contains("JniLibFolders", ignoreCase = true)
 }.configureEach {
-    dependsOn(buildByeDpiNative)
+    dependsOn(buildByeDpiNative, buildSingBoxNative)
 }
 
 dependencies {

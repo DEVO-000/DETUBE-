@@ -852,6 +852,24 @@ object NativeByeDpiEngine {
         if (!img.ok) return false
         val gv = probeHttpsThroughSocks5(port, "manifest.googlevideo.com", gvIp, 4_400, 2)
         if (!gv.ok) return false
+        val realNode = mediaProbeHost?.trim()?.lowercase(java.util.Locale.US)?.takeIf {
+            it.endsWith(".googlevideo.com") && it.contains("---sn-")
+        }
+        if (realNode != null) {
+            val nodeIp = NothingDpiProxy.resolveHostForProbe(realNode)
+            val nodeProbe = probeHttpsThroughSocks5(port, realNode, nodeIp, 4_800, 2, path = "/generate_204")
+            if (!nodeProbe.ok) return false
+            val anti16k = probeHttpsThroughSocks5(
+                proxyPort = port,
+                host = "i.ytimg.com",
+                resolvedIpv4 = imgIp,
+                timeoutMs = 5_200,
+                attempts = 2,
+                path = "/vi/dQw4w9WgXcQ/maxresdefault.jpg",
+                minPayloadBytes = 32_768
+            )
+            if (!anti16k.ok) return false
+        }
         lastVerifiedOkAtMs = System.currentTimeMillis()
         InnerTubeFallback.markPresetVerified(activePresetId)
         return true
@@ -897,8 +915,11 @@ object NativeByeDpiEngine {
         }
 
         try {
-            val nodeShort = "media"
-            if (excludePresetId.isNullOrBlank() && checkActiveHealth()) {
+            val realMediaNode = mediaProbeHost?.trim()?.lowercase(java.util.Locale.US)?.takeIf {
+                it.endsWith(".googlevideo.com") && it.contains("---sn-")
+            }
+            val nodeShort = realMediaNode?.substringBefore('.')?.take(18) ?: "media"
+            if (excludePresetId.isNullOrBlank() && checkActiveHealth(realMediaNode)) {
                 val curPreset = activePresetId?.let { findPreset(it) } ?: presets.first()
                 val msg = "Обход уже работает стабильно · ${curPreset.title}"
                 NetworkClient.log("Автопилот ($netLabel): $msg")
@@ -908,6 +929,7 @@ object NativeByeDpiEngine {
             val ytIp = NothingDpiProxy.resolveHostForProbe("www.youtube.com")
             val imgIp = NothingDpiProxy.resolveHostForProbe("i.ytimg.com")
             val gvIp = NothingDpiProxy.resolveHostForProbe("manifest.googlevideo.com")
+            val nodeIp = realMediaNode?.let { NothingDpiProxy.resolveHostForProbe(it) }
 
             val allOrdered = orderedPresetsForNetwork(netType, AppSettings.getPresetForNetwork(netType))
             val scanLimit = if (excludePresetId.isNullOrBlank()) 10 else 16
@@ -971,10 +993,10 @@ object NativeByeDpiEngine {
                                         proxyPort = testPort,
                                         host = "i.ytimg.com",
                                         resolvedIpv4 = imgIp,
-                                        timeoutMs = 5_000,
+                                        timeoutMs = 5_200,
                                         attempts = tries,
-                                        path = "/vi/dQw4w9WgXcQ/sddefault.jpg",
-                                        minPayloadBytes = 20_480
+                                        path = "/vi/dQw4w9WgXcQ/maxresdefault.jpg",
+                                        minPayloadBytes = 32_768
                                     )
                                 } else {
                                     null
@@ -984,10 +1006,15 @@ object NativeByeDpiEngine {
                                 } else {
                                     null
                                 }
+                                val nodeRes = if (gvRes?.ok == true && realMediaNode != null) {
+                                    probeHttpsThroughSocks5(testPort, realMediaNode, nodeIp, 4_600, tries)
+                                } else {
+                                    gvRes
+                                }
                                 val n = doneCounter.incrementAndGet()
                                 emitStatus("Автопилот ($netLabel): $n/${candidates.size} (${preset.title})...")
-                                val passedAll = ytRes.ok && imgRes?.ok == true && gvRes?.ok == true
-                                CandidateEval(preset, null, ytRes, gvRes ?: imgRes, gvRes, passedAll)
+                                val passedAll = ytRes.ok && imgRes?.ok == true && gvRes?.ok == true && nodeRes?.ok == true
+                                CandidateEval(preset, null, ytRes, gvRes ?: imgRes, nodeRes, passedAll)
                             } finally {
                                 killProcess(testProc)
                             }

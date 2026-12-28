@@ -36,6 +36,7 @@ object DpiCloudUpdater {
     private const val SYNC_INTERVAL_MS = 6L * 3_600_000L
     private const val FIREBASE_URL = "https://nothingtube-sync-default-rtdb.europe-west1.firebasedatabase.app/rooms/NT_CONFIG/dpi_presets.json"
     private const val GITHUB_RAW_URL = "https://raw.githubusercontent.com/goglasima704-png/NothingTube/main/dpi_presets.json"
+    private const val JSDELIVR_URL = "https://cdn.jsdelivr.net/gh/goglasima704-png/NothingTube@main/dpi_presets.json"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val syncInFlight = AtomicBoolean(false)
@@ -104,7 +105,7 @@ object DpiCloudUpdater {
         }
         _state.value = _state.value.copy(isSyncing = true)
         try {
-            val urls = listOf(FIREBASE_URL, GITHUB_RAW_URL)
+            val urls = listOf(FIREBASE_URL, GITHUB_RAW_URL, JSDELIVR_URL)
             var bestRev = -1
             var bestRaw: String? = null
             var bestList: List<ByeDpiPreset>? = null

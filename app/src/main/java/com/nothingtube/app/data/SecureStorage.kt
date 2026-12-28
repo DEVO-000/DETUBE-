@@ -24,8 +24,11 @@ object SecureStorage {
 
     private val botTokenRegex = Regex("bot\\d{6,}:[A-Za-z0-9_-]{20,}")
     private val authHeaderRegex = Regex("(?i)(SAPISIDHASH|SAPISID1PHASH|SAPISID3PHASH|Bearer)\\s+[A-Za-z0-9_\\-.:/+=]+")
+    private val proxyAuthHeaderRegex = Regex("(?i)Proxy-Authorization:\\s*[^\\r\\n]+")
+    private val vpnUriRegex = Regex("(?i)(?:vless|hy2|hysteria2|trojan|ss|socks5?)://[^\\s]+")
+    private val httpCredsUriRegex = Regex("(?i)https?://[^/\\s:@]+:[^/\\s@]+@[^\\s]+")
     private val cookiePairRegex = Regex("(?i)(SAPISID|__Secure-3PAPISID|__Secure-1PAPISID|__Secure-1PSID|__Secure-3PSID|__Secure-1PSIDTS|__Secure-3PSIDTS|__Secure-1PSIDCC|__Secure-3PSIDCC|SIDCC|PSID|LSID|SID|HSID|SSID|APISID|LOGIN_INFO)=[^;\\s]+")
-    private val querySecretRegex = Regex("([?&](?:sig|s|n|key|token|ip|cver|auth|cookie|TL|rapt|dsh|code)=)[^&\\s]+", RegexOption.IGNORE_CASE)
+    private val querySecretRegex = Regex("([?&](?:sig|s|n|key|token|ip|cver|auth|cookie|TL|rapt|dsh|code|pbk|sid|obfs-password|password)=)[^&\\s]+", RegexOption.IGNORE_CASE)
 
     private fun getOrCreateKey(): SecretKey? {
         return synchronized(this) {
@@ -51,6 +54,16 @@ object SecureStorage {
     }
 
     fun isEncrypted(value: String?): Boolean = value?.startsWith(ENC_PREFIX) == true
+
+    fun encryptStrict(plain: String): Result<String> {
+        if (plain.isEmpty()) return Result.success("")
+        val enc = encryptOrNull(plain)
+        return if (!enc.isNullOrBlank()) {
+            Result.success(enc)
+        } else {
+            Result.failure(IllegalStateException("Android KeyStore недоступен — секрет не сохранён в открытом виде"))
+        }
+    }
 
     fun encryptOrNull(plain: String): String? {
         if (plain.isEmpty()) return ""
@@ -152,7 +165,10 @@ object SecureStorage {
 
     fun redactSensitive(raw: String): String {
         if (raw.isBlank()) return raw
-        var s = botTokenRegex.replace(raw, "bot[REDACTED]")
+        var s = vpnUriRegex.replace(raw, "[VPN_KEY_REDACTED]")
+        s = httpCredsUriRegex.replace(s, "[PROXY_URI_REDACTED]")
+        s = proxyAuthHeaderRegex.replace(s, "Proxy-Authorization: [REDACTED]")
+        s = botTokenRegex.replace(s, "bot[REDACTED]")
         s = authHeaderRegex.replace(s, "$1 [REDACTED]")
         s = cookiePairRegex.replace(s, "$1=[REDACTED]")
         s = querySecretRegex.replace(s, "$1[REDACTED]")

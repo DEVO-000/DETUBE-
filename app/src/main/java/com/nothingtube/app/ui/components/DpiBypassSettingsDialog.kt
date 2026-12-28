@@ -69,8 +69,16 @@ import kotlinx.coroutines.launch
 @Composable
 fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    val bypassMode by com.nothingtube.app.data.CustomProxyEngine.bypassMode.collectAsState()
+    val proxySummary by com.nothingtube.app.data.CustomProxyEngine.proxySummary.collectAsState()
+    val vpnSummary by com.nothingtube.app.data.CustomProxyEngine.vpnSummary.collectAsState()
+    val routeAll by com.nothingtube.app.data.CustomProxyEngine.routeAllTraffic.collectAsState()
+    val overSysVpn by com.nothingtube.app.data.CustomProxyEngine.useOverSystemVpn.collectAsState()
+    val allowInsecure by com.nothingtube.app.data.CustomProxyEngine.allowInsecureTls.collectAsState()
+    val singBoxReady = remember { com.nothingtube.app.data.NativeVpnEngine.isBinaryAvailable(context) }
     val dpiMode by AppSettings.dpiBypassMode.collectAsState()
-    val autopilotOn = dpiMode != "off"
+    val autopilotOn = bypassMode == "auto_free"
     val wifiPresetId by AppSettings.nativeDpiPresetWifi.collectAsState()
     val mobilePresetId by AppSettings.nativeDpiPresetMobile.collectAsState()
     val vpnActive by NothingDpiProxy.isVpnActive.collectAsState()
@@ -87,8 +95,15 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
     var showManualPresets by remember { mutableStateOf(false) }
     var sendingDpiReport by remember { mutableStateOf(false) }
     var dpiReportStatus by remember { mutableStateOf<String?>(null) }
+    var proxyInput by remember { mutableStateOf("") }
+    var proxyDefType by remember { mutableStateOf(com.nothingtube.app.data.CustomProxyType.SOCKS5) }
+    var vpnKeyInput by remember { mutableStateOf("") }
+    var customStatus by remember { mutableStateOf<String?>(null) }
+    var customStatusErr by remember { mutableStateOf(false) }
+    var customTesting by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
+        com.nothingtube.app.data.CustomProxyEngine.init(context)
         NothingDpiProxy.refreshNetworkState()
     }
 
@@ -172,53 +187,283 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(NothingColors.SurfaceElevated)
-                        .border(
-                            1.dp,
-                            if (autopilotOn) Color(0xFF30D158).copy(alpha = 0.55f) else NothingColors.Border,
-                            RoundedCornerShape(16.dp)
-                        )
-                        .padding(horizontal = 13.dp, vertical = 11.dp)
-                ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                        Text(
-                            text = "Авто-обход без VPN",
-                            color = NothingColors.White,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = if (vpnActive) {
-                                "Внешний VPN активен — автопилот на паузе и не мешает VPN"
-                            } else {
-                                "Сам подбирает профиль отдельно для Wi-Fi и 4G/5G и чинит связь на лету"
-                            },
-                            color = NothingColors.TextSecondary,
-                            fontSize = 11.sp,
-                            lineHeight = 15.sp
-                        )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        listOf("auto_free" to "Автопилот", "custom_proxy" to "Свой прокси").forEach { (id, lbl) ->
+                            val sel = bypassMode == id
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .background(if (sel) Color(0xFF30D158).copy(alpha = 0.22f) else NothingColors.SurfaceElevated, RoundedCornerShape(12.dp))
+                                    .border(1.dp, if (sel) Color(0xFF30D158) else NothingColors.Border, RoundedCornerShape(12.dp))
+                                    .tvClickable(shape = RoundedCornerShape(12.dp), scaleOnFocus = 1.04f) {
+                                        NothingDpiProxy.setBypassMode(id)
+                                        testResult = null
+                                        customStatus = null
+                                    }
+                                    .padding(vertical = 9.dp, horizontal = 6.dp)
+                            ) {
+                                Text(lbl, color = if (sel) Color(0xFF30D158) else NothingColors.White, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, maxLines = 1)
+                            }
+                        }
                     }
-                    Switch(
-                        checked = autopilotOn,
-                        onCheckedChange = {
-                            AppSettings.setDpiBypassMode(if (it) "native_byedpi" else "off")
-                            testResult = null
-                        },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
-                            checkedTrackColor = Color(0xFF30D158),
-                            uncheckedThumbColor = NothingColors.TextSecondary,
-                            uncheckedTrackColor = NothingColors.Surface,
-                            uncheckedBorderColor = NothingColors.Border
-                        )
-                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        listOf("custom_vpn" to "VPN-ключ", "off" to "Выключен").forEach { (id, lbl) ->
+                            val sel = bypassMode == id
+                            val col = if (id == "off") NothingColors.Red else Color(0xFF30D158)
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .background(if (sel) col.copy(alpha = 0.22f) else NothingColors.SurfaceElevated, RoundedCornerShape(12.dp))
+                                    .border(1.dp, if (sel) col else NothingColors.Border, RoundedCornerShape(12.dp))
+                                    .tvClickable(shape = RoundedCornerShape(12.dp), scaleOnFocus = 1.04f) {
+                                        NothingDpiProxy.setBypassMode(id)
+                                        testResult = null
+                                        customStatus = null
+                                    }
+                                    .padding(vertical = 9.dp, horizontal = 6.dp)
+                            ) {
+                                Text(lbl, color = if (sel) col else NothingColors.White, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, maxLines = 1)
+                            }
+                        }
+                    }
+                }
+                if (bypassMode == "custom_proxy" || bypassMode == "custom_vpn") {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(NothingColors.SurfaceElevated)
+                            .border(1.dp, NothingColors.Border, RoundedCornerShape(16.dp))
+                            .padding(12.dp)
+                    ) {
+                        if (vpnActive) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color(0x22FFB300))
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = "Системный VPN активен. Использовать поверх VPN?",
+                                    color = Color(0xFFFFB300),
+                                    fontSize = 10.5.sp,
+                                    modifier = Modifier.weight(1f).padding(end = 6.dp)
+                                )
+                                Switch(
+                                    checked = overSysVpn,
+                                    onCheckedChange = {
+                                        com.nothingtube.app.data.CustomProxyEngine.setUseOverSystemVpn(it)
+                                        NothingDpiProxy.refreshNetworkState(forceReset = true)
+                                    }
+                                )
+                            }
+                        }
+                        if (bypassMode == "custom_proxy") {
+                            Text("ПОЛЬЗОВАТЕЛЬСКИЙ ПРОКСИ", color = Color(0xFF30D158), fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 9.5.sp)
+                            if (!proxySummary.isNullOrBlank()) {
+                                Text("Сохранён: $proxySummary", color = NothingColors.White, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf(
+                                    com.nothingtube.app.data.CustomProxyType.SOCKS5 to "SOCKS5",
+                                    com.nothingtube.app.data.CustomProxyType.HTTP to "HTTP",
+                                    com.nothingtube.app.data.CustomProxyType.HTTPS to "HTTPS"
+                                ).forEach { (tp, nm) ->
+                                    val sel = proxyDefType == tp
+                                    Box(
+                                        modifier = Modifier
+                                            .background(if (sel) NothingColors.Red else NothingColors.Surface, CircleShape)
+                                            .tvClickable(shape = CircleShape, scaleOnFocus = 1.05f) { proxyDefType = tp }
+                                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                                    ) {
+                                        Text(nm, color = Color.White, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 9.sp)
+                                    }
+                                }
+                            }
+                            androidx.compose.material3.OutlinedTextField(
+                                value = proxyInput,
+                                onValueChange = { proxyInput = it; customStatus = null },
+                                placeholder = { Text("socks5://user:pass@host:port или host:port", color = NothingColors.TextMuted, fontSize = 11.sp) },
+                                singleLine = true,
+                                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.weight(1f).background(NothingColors.Surface, CircleShape).border(1.dp, NothingColors.Border, CircleShape).tvClickable(shape = CircleShape) {
+                                        proxyInput = clipboard.getText()?.text?.trim().orEmpty()
+                                    }.padding(vertical = 8.dp)
+                                ) { Text("Вставить", color = NothingColors.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.weight(1f).background(Color(0xFF30D158), CircleShape).tvClickable(shape = CircleShape) {
+                                        val res = com.nothingtube.app.data.CustomProxyEngine.saveProxy(context, proxyInput, proxyDefType)
+                                        res.onSuccess {
+                                            proxyInput = ""
+                                            customStatusErr = false
+                                            customStatus = "Сохранено: ${it.maskedSummary()}"
+                                            NothingDpiProxy.setBypassMode("custom_proxy")
+                                        }.onFailure {
+                                            customStatusErr = true
+                                            customStatus = it.message ?: "Ошибка прокси"
+                                        }
+                                    }.padding(vertical = 8.dp)
+                                ) { Text("Сохранить", color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.weight(1f).background(NothingColors.Surface, CircleShape).border(1.dp, NothingColors.Border, CircleShape).tvClickable(shape = CircleShape, enabled = !customTesting) {
+                                        customTesting = true
+                                        customStatus = "Проверка прокси..."
+                                        customStatusErr = false
+                                        scope.launch {
+                                            val cfg = if (proxyInput.isNotBlank()) com.nothingtube.app.data.CustomProxyEngine.parseProxyInput(proxyInput, proxyDefType).getOrNull() else com.nothingtube.app.data.CustomProxyEngine.getSavedProxyConfig()
+                                            val msg = com.nothingtube.app.data.CustomProxyEngine.testConnection(cfg)
+                                            customStatusErr = msg.startsWith("Ошибка") || msg.contains("Сначала")
+                                            customStatus = msg
+                                            customTesting = false
+                                        }
+                                    }.padding(vertical = 8.dp)
+                                ) { Text(if (customTesting) "Проверка..." else "Проверить", color = NothingColors.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.weight(1f).background(NothingColors.Surface, CircleShape).border(1.dp, NothingColors.Red.copy(alpha = 0.6f), CircleShape).tvClickable(shape = CircleShape) {
+                                        com.nothingtube.app.data.CustomProxyEngine.clearProxy(context)
+                                        proxyInput = ""
+                                        customStatusErr = false
+                                        customStatus = "Прокси удалён"
+                                        NothingDpiProxy.setBypassMode("auto_free")
+                                    }.padding(vertical = 8.dp)
+                                ) { Text("Удалить", color = NothingColors.Red, fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
+                            }
+                        } else {
+                            Text("VPN-КЛЮЧ (SING-BOX)", color = Color(0xFF30D158), fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 9.5.sp)
+                            if (!singBoxReady) {
+                                Text("Ядро libsingbox.so отсутствует в этой локальной сборке (собирается автоматически на GitHub Actions).", color = Color(0xFFFFB300), fontSize = 10.5.sp)
+                            }
+                            if (!vpnSummary.isNullOrBlank()) {
+                                Text("Сохранён: $vpnSummary", color = NothingColors.White, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+                            }
+                            androidx.compose.material3.OutlinedTextField(
+                                value = vpnKeyInput,
+                                onValueChange = { vpnKeyInput = it; customStatus = null },
+                                placeholder = { Text("vless://, hy2://, ss:// или trojan://", color = NothingColors.TextMuted, fontSize = 11.sp) },
+                                singleLine = true,
+                                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.weight(1f).background(NothingColors.Surface, CircleShape).border(1.dp, NothingColors.Border, CircleShape).tvClickable(shape = CircleShape) {
+                                        vpnKeyInput = clipboard.getText()?.text?.trim().orEmpty()
+                                    }.padding(vertical = 8.dp)
+                                ) { Text("Вставить", color = NothingColors.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.weight(1f).background(Color(0xFF30D158), CircleShape).tvClickable(shape = CircleShape) {
+                                        val res = com.nothingtube.app.data.CustomProxyEngine.saveVpnKey(context, vpnKeyInput)
+                                        res.onSuccess {
+                                            vpnKeyInput = ""
+                                            customStatusErr = false
+                                            customStatus = "Ключ сохранён: ${it.maskedSummary()}"
+                                            NothingDpiProxy.setBypassMode("custom_vpn")
+                                        }.onFailure {
+                                            customStatusErr = true
+                                            customStatus = it.message ?: "Некорректный ключ"
+                                        }
+                                    }.padding(vertical = 8.dp)
+                                ) { Text("Сохранить", color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.weight(1f).background(NothingColors.Surface, CircleShape).border(1.dp, NothingColors.Border, CircleShape).tvClickable(shape = CircleShape, enabled = !customTesting) {
+                                        val keyToTest = vpnKeyInput.trim().ifBlank { com.nothingtube.app.data.CustomProxyEngine.getSavedVpnKeyRaw() }
+                                        if (keyToTest.isBlank()) {
+                                            customStatusErr = true
+                                            customStatus = "Сначала вставь или сохрани VPN-ключ"
+                                            return@tvClickable
+                                        }
+                                        customTesting = true
+                                        customStatus = "Проверка VPN-ключа..."
+                                        customStatusErr = false
+                                        scope.launch {
+                                            val msg = com.nothingtube.app.data.NativeVpnEngine.testVpnKey(context, keyToTest, allowInsecure)
+                                            customStatusErr = !msg.startsWith("YouTube")
+                                            customStatus = msg
+                                            customTesting = false
+                                        }
+                                    }.padding(vertical = 8.dp)
+                                ) { Text(if (customTesting) "Проверка..." else "Проверить", color = NothingColors.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.weight(1f).background(NothingColors.Surface, CircleShape).border(1.dp, NothingColors.Red.copy(alpha = 0.6f), CircleShape).tvClickable(shape = CircleShape) {
+                                        com.nothingtube.app.data.CustomProxyEngine.clearVpnKey(context)
+                                        com.nothingtube.app.data.NativeVpnEngine.stop()
+                                        vpnKeyInput = ""
+                                        customStatusErr = false
+                                        customStatus = "Ключ удалён"
+                                        NothingDpiProxy.setBypassMode("auto_free")
+                                    }.padding(vertical = 8.dp)
+                                ) { Text("Удалить ключ", color = NothingColors.Red, fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                                androidx.compose.material3.Checkbox(
+                                    checked = allowInsecure,
+                                    onCheckedChange = {
+                                        com.nothingtube.app.data.CustomProxyEngine.setAllowInsecureTls(it)
+                                        NothingDpiProxy.refreshNetworkState(forceReset = true)
+                                    }
+                                )
+                                Text(
+                                    text = "Разрешить allowInsecure (небезопасно: риск MITM)",
+                                    color = if (allowInsecure) NothingColors.Red else NothingColors.TextSecondary,
+                                    fontSize = 10.sp
+                                )
+                            }
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text("Маршрут: ${if (routeAll) "Весь клиент" else "Только YouTube (безопасно)"}", color = NothingColors.White, fontWeight = FontWeight.SemiBold, fontSize = 11.5.sp)
+                                Text(
+                                    text = if (routeAll) "Внимание: вход в Google и сессия пойдут через сторонний сервер" else "Вход в Google идёт мимо стороннего сервера",
+                                    color = if (routeAll) Color(0xFFFFB300) else NothingColors.TextSecondary,
+                                    fontSize = 10.sp
+                                )
+                            }
+                            Switch(
+                                checked = routeAll,
+                                onCheckedChange = {
+                                    com.nothingtube.app.data.CustomProxyEngine.setRouteAllTraffic(it)
+                                    NothingDpiProxy.refreshNetworkState(forceReset = true)
+                                }
+                            )
+                        }
+                        if (!customStatus.isNullOrBlank()) {
+                            Text(
+                                text = customStatus.orEmpty(),
+                                color = if (customStatusErr) NothingColors.Red else Color(0xFF30D158),
+                                fontSize = 11.sp
+                            )
+                        }
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))

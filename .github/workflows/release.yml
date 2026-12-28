@@ -47,6 +47,11 @@ jobs:
           java-version: '17'
           cache: gradle
 
+      - name: Set up Go 1.23 (sing-box)
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+
       - name: Decode signing keystore (if configured)
         id: sign
         env:
