@@ -2275,8 +2275,10 @@ fun NothingPlayerScreen(
             exoEndedNonce++
         }
     }
-    LaunchedEffect(currentlyPlaying, curSec, durSec) {
-        if (showEndOverlay && currentlyPlaying && durSec > 3f && curSec < durSec - 2f) {
+    LaunchedEffect(currentlyPlaying, usingExo, exoPositionSec, exoDurationSec, webState.currentSec, webState.durationSec) {
+        val pos = if (usingExo) exoPositionSec else webState.currentSec
+        val dur = if (usingExo) exoDurationSec else webState.durationSec
+        if (showEndOverlay && currentlyPlaying && dur > 3f && pos < dur - 2f) {
             showEndOverlay = false
         }
     }
