@@ -446,21 +446,29 @@ object NativeByeDpiEngine {
             }
         }
         if (cur.isNotEmpty()) out.add(cur.toString())
-        val blockedWithVal = setOf("-i", "--ip", "-p", "--port", "-b", "--bind-addr", "--pidfile", "--hosts")
-        val blockedFlags = setOf("-D", "--daemon")
-        val safe = ArrayList<String>(out.size)
+        return sanitizeArgs(out)
+    }
+
+    private val safeBareFlagRegex = Regex("^(?:-S|-a[0-9]{1,2}|-A[a-z,]{1,12}|-t[0-9]{1,3}|-(?:s|d|o|q|f|r)-?[0-9]{1,4}(?:\\+[a-z]{1,4})?)$")
+    private val safeSniHostRegex = Regex("^[a-zA-Z0-9][a-zA-Z0-9.-]{1,100}[a-zA-Z0-9]$")
+
+    fun sanitizeArgs(rawArgs: List<String>): List<String> {
+        val safe = ArrayList<String>(rawArgs.size)
         var idx = 0
-        while (idx < out.size) {
-            val tok = out[idx]
-            val low = tok.lowercase(java.util.Locale.US)
-            when {
-                low in blockedFlags -> idx++
-                low in blockedWithVal -> idx += 2
-                blockedWithVal.any { low.startsWith("$it=") } -> idx++
-                else -> {
-                    safe.add(tok)
-                    idx++
+        while (idx < rawArgs.size && safe.size < 40) {
+            val tok = rawArgs[idx].trim()
+            if (tok == "-n") {
+                val next = rawArgs.getOrNull(idx + 1)?.trim().orEmpty()
+                if (safeSniHostRegex.matches(next) && !next.contains("..")) {
+                    safe.add("-n")
+                    safe.add(next)
                 }
+                idx += 2
+            } else if (safeBareFlagRegex.matches(tok)) {
+                safe.add(tok)
+                idx++
+            } else {
+                idx++
             }
         }
         return safe
@@ -773,6 +781,7 @@ object NativeByeDpiEngine {
                 sslSock.soTimeout = timeoutMs
                 val params = sslSock.sslParameters
                 params.serverNames = listOf(SNIHostName(host))
+                params.endpointIdentificationAlgorithm = "HTTPS"
                 sslSock.sslParameters = params
                 sslSock.startHandshake()
 
@@ -1111,13 +1120,18 @@ object NativeByeDpiEngine {
         outCapture: StringBuilder? = null
     ): Process? {
         return try {
-            val cmd = ArrayList<String>(5 + extraArgs.size).apply {
+            val cleanArgs = sanitizeArgs(extraArgs)
+            if (cleanArgs.isEmpty()) {
+                lastLaunchError = "Нет допустимых аргументов ByeDPI"
+                return null
+            }
+            val cmd = ArrayList<String>(5 + cleanArgs.size).apply {
                 add(bin.absolutePath)
                 add("-i")
                 add("127.0.0.1")
                 add("-p")
                 add(port.toString())
-                addAll(extraArgs)
+                addAll(cleanArgs)
             }
             val proc = ProcessBuilder(cmd)
                 .redirectErrorStream(true)

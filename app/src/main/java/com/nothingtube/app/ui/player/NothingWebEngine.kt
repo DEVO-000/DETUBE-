@@ -21,8 +21,10 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
@@ -136,7 +138,7 @@ object ActiveVideoWebHolder {
         controller: NothingEngineController
     ) {
         if (!strictVideoIdRegex.matches(videoId)) return
-        val glReg = AppSettings.contentRegion.value.ifBlank { "RU" }
+        val glReg = AppSettings.contentRegion.value.trim().uppercase(Locale.US).takeIf { Regex("^[A-Z]{2}$").matches(it) } ?: "RU"
         if (container != null && webView != null) {
             val existingRoot = container!!
             val existingWv = webView!!
@@ -401,14 +403,17 @@ object ActiveVideoWebHolder {
                 }
 
                 private fun injectPlayerJs(view: WebView?) {
-                    val al = AppSettings.subtitleAlign.value
-                    val aiMode = AppSettings.aiEnhanceMode.value
-                    val aiStr = AppSettings.aiEnhanceStrength.value
-                    val prefH = AppSettings.getPreferredQualityHeight(context)
-                    val liveStart = currentStartSec
+                    val rawAl = AppSettings.subtitleAlign.value
+                    val al = if (rawAl in listOf("left", "center", "right")) rawAl else "center"
+                    val rawAi = AppSettings.aiEnhanceMode.value
+                    val aiMode = if (rawAi in listOf("off", "auto", "sharp", "vivid")) rawAi else "off"
+                    val aiStr = AppSettings.aiEnhanceStrength.value.coerceIn(0.2f, 1.0f)
+                    val capSz = AppSettings.subtitleSizeSp.value.coerceIn(12, 28)
+                    val prefH = AppSettings.getPreferredQualityHeight(context).coerceAtLeast(0)
+                    val liveStart = currentStartSec.coerceAtLeast(0f)
                     val bgAllow = (view as? BackgroundWebView)?.allowBackgroundAudio == true || AppSettings.backgroundPlaybackEnabled.value || AppSettings.screenOffPlaybackEnabled.value
                     view?.evaluateJavascript(
-                        "window.__ntBgAudio=$bgAllow;window.__ntAutoSkip=${AppSettings.autoSkipAds.value};window.__ntCaptionSize=${AppSettings.subtitleSizeSp.value};window.__ntCaptionAlign='$al';window.__ntStartSec=$liveStart;window.__ntStartSeekDone=false;window.__ntAiMode='$aiMode';window.__ntAiStrength=$aiStr;window.__ntPrefHeight=$prefH;$SAFE_MOBILE_JS",
+                        "window.__ntBgAudio=$bgAllow;window.__ntAutoSkip=${AppSettings.autoSkipAds.value};window.__ntCaptionSize=$capSz;window.__ntCaptionAlign=${JSONObject.quote(al)};window.__ntStartSec=$liveStart;window.__ntStartSeekDone=false;window.__ntAiMode=${JSONObject.quote(aiMode)};window.__ntAiStrength=$aiStr;window.__ntPrefHeight=$prefH;$SAFE_MOBILE_JS",
                         null
                     )
                 }
@@ -668,8 +673,9 @@ class NothingEngineController {
     }
 
     fun setQuality(code: String) {
-        val safe = code.replace("'", "")
-        eval("if(window.__ntSetQuality) window.__ntSetQuality('$safe');")
+        val allowed = setOf("auto", "highres", "hd2160", "hd1440", "hd1080", "hd720", "large", "medium", "small", "tiny")
+        val safe = code.trim().lowercase(Locale.US).takeIf { it in allowed } ?: "auto"
+        eval("if(window.__ntSetQuality) window.__ntSetQuality(${JSONObject.quote(safe)});")
     }
 
     fun setPlaybackRate(rate: Float) {
@@ -772,6 +778,15 @@ fun NothingVideoSurface(
     val curStreamsCb by rememberUpdatedState(onWebStreams)
     val curSniffCb by rememberUpdatedState(onSniffedStream)
 
+    DisposableEffect(Unit) {
+        onDispose {
+            if (ActiveVideoWebHolder.onStateCb === curStateCb) ActiveVideoWebHolder.onStateCb = null
+            if (ActiveVideoWebHolder.onDescCb === curDescCb) ActiveVideoWebHolder.onDescCb = null
+            if (ActiveVideoWebHolder.onChanIdCb === curChanCb) ActiveVideoWebHolder.onChanIdCb = null
+            if (ActiveVideoWebHolder.onWebStreamsCb === curStreamsCb) ActiveVideoWebHolder.onWebStreamsCb = null
+            if (ActiveVideoWebHolder.onSniffedCb === curSniffCb) ActiveVideoWebHolder.onSniffedCb = null
+        }
+    }
     ActiveVideoWebHolder.onStateCb = curStateCb
     ActiveVideoWebHolder.onDescCb = curDescCb
     ActiveVideoWebHolder.onChanIdCb = curChanCb
@@ -790,6 +805,7 @@ fun NothingVideoSurface(
         controller.setCaptionStyle(subtitleSizeSp, subtitleAlign)
     }
 
+    val lastAttachedVid = remember { arrayOfNulls<String>(1) }
     AndroidView(
         factory = { ctx ->
             FrameLayout(ctx).apply {
@@ -798,11 +814,15 @@ fun NothingVideoSurface(
                     ViewGroup.LayoutParams.MATCH_PARENT
                 )
                 setBackgroundColor(AndroidColor.BLACK)
+                lastAttachedVid[0] = videoId
                 ActiveVideoWebHolder.attachToHost(ctx, this, videoId, initialStartSec, controller)
             }
         },
         update = { host ->
-            ActiveVideoWebHolder.attachToHost(host.context, host, videoId, initialStartSec, controller)
+            if (lastAttachedVid[0] != videoId || host.childCount == 0) {
+                lastAttachedVid[0] = videoId
+                ActiveVideoWebHolder.attachToHost(host.context, host, videoId, initialStartSec, controller)
+            }
         },
         modifier = modifier
     )
@@ -921,7 +941,7 @@ private const val SAFE_MOBILE_CSS =
 private const val SAFE_MOBILE_JS =
     "(function(){try{" +
     "if(!window.__ntPausePatched){window.__ntPausePatched=true;var origPause=HTMLMediaElement.prototype.pause;window.__ntOrigPause=origPause;HTMLMediaElement.prototype.pause=function(){if(!window.__ntUserPaused&&!window.__ntSoftBgPaused&&(!document.hidden||window.__ntBgAudio)&&!this.ended){return;}return origPause.apply(this,arguments);};}" +
-    "window.__ntEnableBgSpoof=function(){if(window.__ntVisSpoofed)return;window.__ntVisSpoofed=true;try{Object.defineProperty(document,'hidden',{configurable:true,get:function(){return window.__ntBgAudio?false:false;}});Object.defineProperty(document,'visibilityState',{configurable:true,get:function(){return 'visible';}});}catch(e){}document.addEventListener('visibilitychange',function(e){if(window.__ntBgAudio){e.stopImmediatePropagation();}},true);};if(window.__ntBgAudio)window.__ntEnableBgSpoof();window.__ntKeepBgPlay=function(){window.__ntBgAudio=true;window.__ntSoftBgPaused=false;if(window.__ntEnableBgSpoof)window.__ntEnableBgSpoof();var v=document.querySelector('video');if(v&&v.paused&&!v.ended&&!window.__ntUserPaused){var pr=v.play();if(pr&&pr.catch)pr.catch(function(){});}};" +
+    "window.__ntEnableBgSpoof=function(){if(window.__ntVisSpoofed)return;window.__ntVisSpoofed=true;try{var proto=Document.prototype||document.__proto__;var origH=Object.getOwnPropertyDescriptor(proto,'hidden');var origV=Object.getOwnPropertyDescriptor(proto,'visibilityState');Object.defineProperty(document,'hidden',{configurable:true,get:function(){return window.__ntBgAudio?false:(origH&&origH.get?origH.get.call(document):false);}});Object.defineProperty(document,'visibilityState',{configurable:true,get:function(){return window.__ntBgAudio?'visible':(origV&&origV.get?origV.get.call(document):'visible');}});}catch(e){}document.addEventListener('visibilitychange',function(e){if(window.__ntBgAudio){e.stopImmediatePropagation();}},true);};if(window.__ntBgAudio)window.__ntEnableBgSpoof();window.__ntKeepBgPlay=function(){window.__ntBgAudio=true;window.__ntSoftBgPaused=false;if(window.__ntEnableBgSpoof)window.__ntEnableBgSpoof();var v=document.querySelector('video');if(v&&v.paused&&!v.ended&&!window.__ntUserPaused){var pr=v.play();if(pr&&pr.catch)pr.catch(function(){});}};" +
     "function injectMobCss(){if(!document.getElementById('nt-safe-mob')){var s=document.createElement('style');s.id='nt-safe-mob';s.textContent='$SAFE_MOBILE_CSS';(document.head||document.documentElement).appendChild(s);}var vp=document.querySelector('meta[name=\"viewport\"]');if(vp){vp.setAttribute('content','width=device-width,initial-scale=1.0,minimum-scale=1.0,maximum-scale=1.0,user-scalable=no');}}" +
     "function ensureCcBox(){var b=document.getElementById('nt-cc-box');if(!b){b=document.createElement('div');b.id='nt-cc-box';var sp=document.createElement('span');b.appendChild(sp);document.documentElement.appendChild(b);}return b;}" +
     "function applyCapStyle(sz,al){var st=document.getElementById('nt-cap-style');if(!st){st=document.createElement('style');st.id='nt-cap-style';(document.head||document.documentElement).appendChild(st);}var posCss='';var jc='center',ta='center';if(al==='left'){jc='flex-start';ta='left';posCss='.caption-window,.ytp-caption-window-bottom{left:3%!important;right:auto!important;margin-left:0!important;transform:none!important;text-align:left!important;}.captions-text{text-align:left!important;}';}else if(al==='right'){jc='flex-end';ta='right';posCss='.caption-window,.ytp-caption-window-bottom{left:auto!important;right:3%!important;margin-left:0!important;transform:none!important;text-align:right!important;}.captions-text{text-align:right!important;}';}else{posCss='.caption-window,.ytp-caption-window-bottom{left:50%!important;right:auto!important;margin-left:0!important;transform:translateX(-50%)!important;text-align:center!important;}.captions-text{text-align:center!important;}';}st.textContent='.ytp-caption-segment,.captions-text,.caption-visual-line{font-size:'+sz+'px!important;line-height:1.25!important;}#nt-cc-box{justify-content:'+jc+'!important;text-align:'+ta+'!important;}#nt-cc-box span{font-size:'+sz+'px!important;text-align:'+ta+'!important;}'+posCss;}" +

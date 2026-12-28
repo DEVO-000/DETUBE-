@@ -92,6 +92,7 @@ object WatchPartyManager {
     private const val KEY_CLIENT_ID = "client_id"
     private const val CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
+    private val strictVideoIdRegex = Regex("^[a-zA-Z0-9_-]{11}$")
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val random = SecureRandom()
@@ -304,8 +305,10 @@ object WatchPartyManager {
             val respJson = executeJson("PUT", "$DB_BASE_URL/rooms/$code.json", body)
             val reqEnd = System.currentTimeMillis()
             calibrateClock(respJson.optLong("updatedAtMs", 0L), reqStart, reqEnd)
-            roomJsonCache = respJson
-            publishStateFromJson(code, respJson, emitToast = false)
+            synchronized(this@WatchPartyManager) {
+                roomJsonCache = respJson
+                publishStateFromJson(code, respJson, emitToast = false)
+            }
             startLoops(code)
             SocialFriendsManager.onProfileOrRoomChanged()
             NetworkClient.log("WatchParty: создана комната $code ($vid)")
@@ -346,7 +349,7 @@ object WatchPartyManager {
                 throw IllegalStateException("Комната $code не найдена")
             }
             val json = JSONObject(raw)
-            if (json.optString("videoId", "").length != 11) {
+            if (!strictVideoIdRegex.matches(json.optString("videoId", "").trim())) {
                 throw IllegalStateException("Комната $code пуста или повреждена")
             }
             leaveRoomInternal(deleteIfEmpty = false)
@@ -358,8 +361,10 @@ object WatchPartyManager {
             justJoinedUntilMs = System.currentTimeMillis() + 3_500L
             markApplyingRemote(2_000L)
             sendMemberHeartbeat(code)
-            roomJsonCache = json
-            publishStateFromJson(code, json, emitToast = false)
+            synchronized(this@WatchPartyManager) {
+                roomJsonCache = json
+                publishStateFromJson(code, json, emitToast = false)
+            }
             startLoops(code)
             SocialFriendsManager.onProfileOrRoomChanged()
             NetworkClient.log("WatchParty: вход в комнату $code")
@@ -385,18 +390,21 @@ object WatchPartyManager {
 
     private fun leaveRoomInternal(deleteIfEmpty: Boolean) {
         val prev = _state.value
+        val prevCache = synchronized(this) {
+            val snap = roomJsonCache
+            roomJsonCache = JSONObject()
+            snap
+        }
         sseJob?.cancel()
         sseJob = null
         heartbeatJob?.cancel()
         heartbeatJob = null
         try { activeSseCall?.cancel() } catch (_: Throwable) {}
         activeSseCall = null
-        roomJsonCache = JSONObject()
         bestClockRttMs.set(Long.MAX_VALUE)
         seenReactionIds.clear()
         _floatingReactions.value = emptyList()
         _state.value = WatchPartyRoomState()
-        val prevCache = roomJsonCache
         if (prev.isActive && prev.roomCode.isNotBlank()) {
             val code = prev.roomCode
             try {
@@ -841,11 +849,12 @@ object WatchPartyManager {
 
     private fun publishStateFromJson(code: String, json: JSONObject, emitToast: Boolean) {
         val prev = _state.value
-        val vid = json.optString("videoId", prev.videoId).trim()
-        val vUrl = json.optString("videoUrl", if (vid.length == 11) "https://www.youtube.com/watch?v=$vid" else prev.videoUrl)
+        val rawVid = json.optString("videoId", prev.videoId).trim()
+        val vid = if (strictVideoIdRegex.matches(rawVid)) rawVid else prev.videoId
+        val vUrl = if (strictVideoIdRegex.matches(vid)) "https://www.youtube.com/watch?v=$vid" else prev.videoUrl
         val title = json.optString("title", prev.title)
         val channel = json.optString("channel", prev.channel)
-        val thumb = json.optString("thumbnailUrl", prev.thumbnailUrl)
+        val thumb = if (strictVideoIdRegex.matches(vid)) "https://i.ytimg.com/vi/$vid/hqdefault.jpg" else prev.thumbnailUrl
         val isPlaying = json.optBoolean("isPlaying", prev.isPlaying)
         val posSec = json.optDouble("positionSec", prev.positionSec.toDouble()).toFloat().coerceAtLeast(0f)
         val rate = json.optDouble("playbackRate", prev.playbackRate.toDouble()).toFloat().coerceIn(0.25f, 3f)
@@ -914,15 +923,15 @@ object WatchPartyManager {
                 val qk = qKeys.next()
                 val qo = queueObj.optJSONObject(qk) ?: continue
                 val qVid = qo.optString("videoId", "").trim()
-                if (qVid.length != 11) continue
+                if (!strictVideoIdRegex.matches(qVid)) continue
                 parsedQueue.add(
                     WatchPartyQueueItem(
                         id = qk,
                         videoId = qVid,
-                        videoUrl = qo.optString("videoUrl", "https://www.youtube.com/watch?v=$qVid"),
+                        videoUrl = "https://www.youtube.com/watch?v=$qVid",
                         title = qo.optString("title", "Видео").ifBlank { "Видео" },
                         channel = qo.optString("channel", "YouTube").ifBlank { "YouTube" },
-                        thumbnailUrl = qo.optString("thumbnailUrl", "https://i.ytimg.com/vi/$qVid/hqdefault.jpg"),
+                        thumbnailUrl = "https://i.ytimg.com/vi/$qVid/hqdefault.jpg",
                         addedBy = qo.optString("addedBy", "Зритель").ifBlank { "Зритель" },
                         addedAtMs = qo.optLong("addedAtMs", 0L)
                     )
@@ -937,6 +946,7 @@ object WatchPartyManager {
             while (rKeys.hasNext()) {
                 val rk = rKeys.next()
                 val ro = reactObj.optJSONObject(rk) ?: continue
+                if (seenReactionIds.size > 200) seenReactionIds.clear()
                 if (!seenReactionIds.add(rk)) continue
                 if (!emitToast) continue
                 val rSender = ro.optString("senderId", "")

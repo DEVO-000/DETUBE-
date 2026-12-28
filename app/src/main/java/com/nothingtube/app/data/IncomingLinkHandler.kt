@@ -27,10 +27,17 @@ object IncomingLinkHandler {
         if (rawText.isBlank()) return false
 
         val urlMatch = Regex("https?://[^\\s]+").find(rawText)?.value ?: return false
-        val lowUrl = urlMatch.lowercase(java.util.Locale.US)
-        val isYtDomain = lowUrl.contains("youtube.com/") || lowUrl.contains("youtu.be/") || lowUrl.contains("youtube-nocookie.com/")
-        if (!isYtDomain) return false
-        val videoId = InnerTubeFallback.extractVideoId(urlMatch) ?: return false
+        val parsedUri = try { java.net.URI(urlMatch) } catch (_: Throwable) { return false }
+        val scheme = parsedUri.scheme?.lowercase(java.util.Locale.US).orEmpty()
+        val host = parsedUri.host?.lowercase(java.util.Locale.US).orEmpty()
+        val isYtHost = (scheme == "https" || scheme == "http") && (
+            host == "youtube.com" || host.endsWith(".youtube.com") ||
+            host == "youtu.be" ||
+            host == "youtube-nocookie.com" || host.endsWith(".youtube-nocookie.com")
+        )
+        if (!isYtHost) return false
+        val videoId = InnerTubeFallback.extractVideoId(urlMatch)
+            ?.takeIf { Regex("^[a-zA-Z0-9_-]{11}$").matches(it) } ?: return false
         val isShort = urlMatch.contains("/shorts/", ignoreCase = true)
         val startSec = parseStartSeconds(urlMatch)
         val watchPartyCode = WatchPartyManager.extractRoomCode(

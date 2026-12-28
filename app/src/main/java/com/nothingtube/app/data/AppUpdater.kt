@@ -462,7 +462,7 @@ object AppUpdater {
                 )
                 NetworkClient.log("APK обновления скачан: ${finalFile.name}")
                 withContext(Dispatchers.Main) {
-                    triggerInstall(context, finalFile)
+                    triggerInstall(appCtx, finalFile)
                 }
             } catch (ce: CancellationException) {
                 partFile.delete()
@@ -491,8 +491,13 @@ object AppUpdater {
     }
 
     fun openReleasePage(context: Context, url: String) {
+        val safeUrl = if (url.startsWith("https://github.com/$REPO_OWNER/$REPO_NAME/", ignoreCase = true)) {
+            url
+        } else {
+            "https://github.com/$REPO_OWNER/$REPO_NAME/releases"
+        }
         try {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl)).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)
@@ -524,31 +529,41 @@ object AppUpdater {
                     context.packageManager.getPackageInfo(context.packageName, sigFlagLong.toInt())
                 }
             } catch (_: Throwable) { null }
-            if (pkgInfo != null && curInfo != null) {
-                if (pkgInfo.packageName != context.packageName) {
-                    apkFile.delete()
-                    _state.value = _state.value.copy(
-                        downloadedApkPath = null,
-                        errorMessage = "Скачан APK другой версии (${pkgInfo.packageName}), установка отменена"
-                    )
-                    return
-                }
-                val apkDigests = extractSigningDigests(pkgInfo)
-                val curDigests = extractSigningDigests(curInfo)
-                if (apkDigests.isNotEmpty() && curDigests.isNotEmpty() && apkDigests.intersect(curDigests).isEmpty()) {
-                    apkFile.delete()
-                    _state.value = _state.value.copy(
-                        downloadedApkPath = null,
-                        errorMessage = "Цифровая подпись APK не совпадает — установка заблокирована"
-                    )
-                    return
-                }
-                val apkCode = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) pkgInfo.longVersionCode else @Suppress("DEPRECATION") pkgInfo.versionCode.toLong()
-                val curCode = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) curInfo.longVersionCode else @Suppress("DEPRECATION") curInfo.versionCode.toLong()
-                if (apkCode < curCode) {
-                    _state.value = _state.value.copy(errorMessage = "Установлена более новая сборка (code $curCode > $apkCode)")
-                    return
-                }
+            if (pkgInfo == null || curInfo == null) {
+                apkFile.delete()
+                _state.value = _state.value.copy(
+                    downloadedApkPath = null,
+                    errorMessage = "Не удалось проверить пакет APK — установка заблокирована"
+                )
+                return
+            }
+            if (pkgInfo.packageName != context.packageName) {
+                apkFile.delete()
+                _state.value = _state.value.copy(
+                    downloadedApkPath = null,
+                    errorMessage = "Скачан APK другой версии (${pkgInfo.packageName}), установка отменена"
+                )
+                return
+            }
+            val apkDigests = extractSigningDigests(pkgInfo)
+            val curDigests = extractSigningDigests(curInfo)
+            if (apkDigests.isEmpty() || curDigests.isEmpty() || apkDigests.intersect(curDigests).isEmpty()) {
+                apkFile.delete()
+                _state.value = _state.value.copy(
+                    downloadedApkPath = null,
+                    errorMessage = "Цифровая подпись APK не прошла проверку — установка заблокирована"
+                )
+                return
+            }
+            val apkCode = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) pkgInfo.longVersionCode else @Suppress("DEPRECATION") pkgInfo.versionCode.toLong()
+            val curCode = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) curInfo.longVersionCode else @Suppress("DEPRECATION") curInfo.versionCode.toLong()
+            if (apkCode < curCode) {
+                apkFile.delete()
+                _state.value = _state.value.copy(
+                    downloadedApkPath = null,
+                    errorMessage = "Установлена более новая сборка (code $curCode > $apkCode)"
+                )
+                return
             }
             if (!context.packageManager.canRequestPackageInstalls()) {
                 _state.value = _state.value.copy(
@@ -574,14 +589,6 @@ object AppUpdater {
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            }
-            @Suppress("DEPRECATION")
-            val resInfos = context.packageManager.queryIntentActivities(installIntent, PackageManager.MATCH_DEFAULT_ONLY)
-            for (ri in resInfos) {
-                try {
-                    context.grantUriPermission(ri.activityInfo.packageName, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                } catch (_: Throwable) {
-                }
             }
             _state.value = _state.value.copy(needsInstallPermission = false)
             context.startActivity(installIntent)
@@ -874,7 +881,11 @@ object AppUpdater {
         val isTvBuild = com.nothingtube.app.BuildConfig.IS_TV_BUILD
         val apkRegex = Regex("href=\\x22(/[^\\x22]+/releases/download/[^\\x22]+\\.apk)\\x22", RegexOption.IGNORE_CASE)
         fun pickFlavorApk(htmlStr: String): String? {
-            val all = apkRegex.findAll(htmlStr).map { it.groupValues[1] }.toList()
+            val expectedPrefix = "/$REPO_OWNER/$REPO_NAME/releases/download/"
+            val all = apkRegex.findAll(htmlStr)
+                .map { it.groupValues[1] }
+                .filter { it.startsWith(expectedPrefix, ignoreCase = true) }
+                .toList()
             if (all.isEmpty()) return null
             return all.firstOrNull { p ->
                 val nm = p.substringAfterLast('/')

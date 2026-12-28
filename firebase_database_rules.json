@@ -6,32 +6,62 @@
       ".read": false,
       ".write": false,
       "NT_CONFIG": {
-        ".read": true,
-        ".write": false
+        ".read": false,
+        ".write": false,
+        "dpi_presets": {
+          ".read": true,
+          ".write": false
+        },
+        "tg_report": {
+          ".read": false,
+          ".write": false
+        }
       },
       "NT_DEV_CFG": {
         ".read": true,
         ".write": false
+      },
+      "NT_BUGS": {
+        ".read": false,
+        "$bugId": {
+          ".read": false,
+          ".write": "!data.exists()",
+          ".validate": "$bugId.matches(/^[a-zA-Z0-9_-]{4,64}$/) && newData.hasChildren(['id', 'ts']) && newData.child('id').isString() && newData.child('id').val().length <= 80 && newData.child('ts').isNumber()"
+        }
       },
       "NT_DPI_REPORTS": {
         ".read": false,
         "$reportId": {
           ".read": false,
           ".write": "!data.exists()",
-          ".validate": "newData.hasChildren(['id', 'ts', 'reason']) && newData.child('reason').isString() && newData.child('reason').val().length <= 600"
+          ".validate": "$reportId.matches(/^[a-zA-Z0-9_-]{6,64}$/) && newData.hasChildren(['id', 'ts', 'reason'])",
+          "id": { ".validate": "newData.isString() && newData.val().length <= 64" },
+          "ts": { ".validate": "newData.isNumber()" },
+          "device": { ".validate": "newData.isString() && newData.val().length <= 160" },
+          "network": { ".validate": "newData.isString() && newData.val().length <= 120" },
+          "preset": { ".validate": "newData.isString() && newData.val().length <= 140" },
+          "reason": { ".validate": "newData.isString() && newData.val().length <= 600" },
+          "logs": { ".validate": "newData.isString() && newData.val().length <= 2600" },
+          "$other": { ".validate": false }
         }
       },
       "NT_TV_PAIR": {
         ".read": false,
         "$slotId": {
           ".read": true,
-          ".write": "!newData.exists() || (newData.hasChildren(['status', 'ts']) && newData.child('ts').isNumber())",
-          ".validate": "$slotId.length == 24"
+          ".write": "!newData.exists() || (newData.hasChildren(['status', 'ts']) && (!data.exists() || data.child('status').val() == 'waiting'))",
+          ".validate": "$slotId.matches(/^[0-9a-f]{24}$/)",
+          "status": { ".validate": "newData.isString() && (newData.val() == 'waiting' || newData.val() == 'ready')" },
+          "enc": { ".validate": "newData.isNumber() && (newData.val() == 2 || newData.val() == 3)" },
+          "ts": { ".validate": "newData.isNumber()" },
+          "salt": { ".validate": "newData.isString() && newData.val().length <= 64" },
+          "payload": { ".validate": "newData.isString() && newData.val().length <= 12000" },
+          "$other": { ".validate": false }
         }
       },
       "$roomId": {
-        ".read": "$roomId != 'NT_CONFIG' && $roomId != 'NT_DEV_CFG' && $roomId != 'NT_DPI_REPORTS' && $roomId != 'NT_TV_PAIR' && $roomId.length >= 6 && $roomId.length <= 24",
-        ".write": "$roomId != 'NT_CONFIG' && $roomId != 'NT_DEV_CFG' && $roomId != 'NT_DPI_REPORTS' && $roomId != 'NT_TV_PAIR' && $roomId.length >= 6 && $roomId.length <= 24"
+        ".read": "$roomId != 'NT_CONFIG' && $roomId != 'NT_DEV_CFG' && $roomId != 'NT_DPI_REPORTS' && $roomId != 'NT_TV_PAIR' && $roomId != 'NT_BUGS' && $roomId.matches(/^[A-Za-z0-9_]{6,24}$/)",
+        ".write": "$roomId != 'NT_CONFIG' && $roomId != 'NT_DEV_CFG' && $roomId != 'NT_DPI_REPORTS' && $roomId != 'NT_TV_PAIR' && $roomId != 'NT_BUGS' && $roomId.matches(/^[A-Za-z0-9_]{6,24}$/)"
       }
     }
   }

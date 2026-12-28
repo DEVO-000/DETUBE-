@@ -15,17 +15,10 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.BufferedInputStream
-import java.io.ByteArrayOutputStream
 import java.net.Inet4Address
 import java.net.InetAddress
-import java.net.Socket
-import java.net.URI
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import javax.net.ssl.SNIHostName
-import javax.net.ssl.SSLSocket
-import javax.net.ssl.SSLSocketFactory
 
 data class DpiCloudState(
     val rev: Int = 0,
@@ -100,9 +93,7 @@ object DpiCloudUpdater {
         init(appCtx)
         val last = prefs?.getLong(KEY_LAST_SYNC, 0L) ?: 0L
         if (System.currentTimeMillis() - last < SYNC_INTERVAL_MS) return
-        scope.launch {
-            syncNow(appCtx, force = false)
-        }
+        scope.launch { syncNow(appCtx, force = false) }
     }
 
     suspend fun syncNow(context: Context, force: Boolean = true): Result<String> = withContext(Dispatchers.IO) {
@@ -118,7 +109,7 @@ object DpiCloudUpdater {
             var bestRaw: String? = null
             var bestList: List<ByeDpiPreset>? = null
             for (u in urls) {
-                val body = fetchUrlSmart(appCtx, u) ?: continue
+                val body = fetchUrlSmart(u) ?: continue
                 val parsed = parsePresetsJson(body) ?: continue
                 if (parsed.second.isNotEmpty() && parsed.first > bestRev) {
                     bestRev = parsed.first
@@ -136,26 +127,15 @@ object DpiCloudUpdater {
                     ?.putLong(KEY_LAST_SYNC, now)
                     ?.apply()
                 NativeByeDpiEngine.applyCloudPresets(appCtx, bestList, isNewRevision = isNew)
-                val msg = if (isNew) {
-                    "Обновлено до rev #$bestRev (${bestList.size} стратегий)"
-                } else {
-                    "Актуальная база rev #$bestRev (${bestList.size} стратегий)"
-                }
-                _state.value = DpiCloudState(
-                    rev = bestRev,
-                    cloudCount = bestList.size,
-                    lastSyncMs = now,
-                    isSyncing = false,
-                    statusText = msg
-                )
+                val msg = if (isNew) "Обновлено до rev #$bestRev (${bestList.size} стратегий)" else "Актуальная база rev #$bestRev (${bestList.size} стратегий)"
+                _state.value = DpiCloudState(bestRev, bestList.size, now, false, msg)
                 NetworkClient.log("DPI база: $msg")
                 Result.success(msg)
             } else {
                 if (!force) {
                     prefs?.edit()?.putLong(KEY_LAST_SYNC, now - (SYNC_INTERVAL_MS - 30 * 60_000L))?.apply()
                 }
-                val cur = _state.value
-                _state.value = cur.copy(isSyncing = false)
+                _state.value = _state.value.copy(isSyncing = false)
                 Result.failure(IllegalStateException("Не удалось загрузить базу стратегий"))
             }
         } catch (t: Throwable) {
@@ -174,24 +154,27 @@ object DpiCloudUpdater {
             val rev = root.optInt("rev", 1)
             val arr = root.optJSONArray("presets") ?: return null
             val out = ArrayList<ByeDpiPreset>(arr.length())
+            val safeIdRegex = Regex("^[a-zA-Z0-9_-]{2,48}$")
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
                 val id = o.optString("id", "").trim()
-                val title = o.optString("title", "").trim()
-                val desc = o.optString("desc", "").trim()
+                if (!safeIdRegex.matches(id) || id == "custom") continue
+                val title = o.optString("title", "").trim().take(60)
+                val desc = o.optString("desc", "").trim().take(160)
                 val prio = o.optInt("mobilePriority", 2).coerceIn(1, 9)
                 val argsArr: JSONArray? = o.optJSONArray("args")
-                val args = ArrayList<String>()
+                val rawArgs = ArrayList<String>()
                 if (argsArr != null) {
-                    for (j in 0 until argsArr.length()) { 
-                        argsArr.optString(j, "").trim().takeIf { it.isNotEmpty() }?.let { args.add(it) }
+                    for (j in 0 until argsArr.length()) {
+                        argsArr.optString(j, "").trim().takeIf { it.isNotEmpty() }?.let { rawArgs.add(it) }
                     }
                 } else {
-                    val rawArgs = o.optString("args", "").trim()
-                    if (rawArgs.isNotBlank()) args.addAll(NativeByeDpiEngine.parseCustomArgs(rawArgs))
+                    val rawStr = o.optString("args", "").trim()
+                    if (rawStr.isNotBlank()) rawArgs.addAll(NativeByeDpiEngine.parseCustomArgs(rawStr))
                 }
-                if (id.isNotBlank() && title.isNotBlank() && args.isNotEmpty()) {
-                    out.add(ByeDpiPreset(id, title, desc.ifBlank { "Облачная стратегия" }, args, prio))
+                val safeArgs = NativeByeDpiEngine.sanitizeArgs(rawArgs)
+                if (title.isNotBlank() && safeArgs.isNotEmpty()) {
+                    out.add(ByeDpiPreset(id, title, desc.ifBlank { "Облачная стратегия" }, safeArgs, prio))
                 }
             }
             if (out.isEmpty()) null else (rev to out)
@@ -200,12 +183,12 @@ object DpiCloudUpdater {
         }
     }
 
-    private fun fetchUrlSmart(context: Context, url: String): String? {
+    private fun fetchUrlSmart(url: String): String? {
         val direct = try {
             val req = Request.Builder()
                 .url(url)
                 .header("Accept", "application/json")
-                .header("User-Agent", "NothingTube-DpiUpdater/2.4")
+                .header("User-Agent", "NothingTube-DpiUpdater/2.5")
                 .get()
                 .build()
             httpClient.newCall(req).execute().use { resp ->
@@ -218,44 +201,17 @@ object DpiCloudUpdater {
         if (NothingDpiProxy.isVpnActive.value) return null
         val port = NativeByeDpiEngine.getRunningPort()
         if (port <= 0) return null
-        return fetchViaSocks5(port, url)
-    }
-
-    private fun fetchViaSocks5(port: Int, url: String): String? {
-        var rawSock: Socket? = null
-        var sslSock: SSLSocket? = null
         return try {
-            val uri = URI(url)
-            val host = uri.host ?: return null
-            val path = uri.rawPath?.takeIf { it.isNotEmpty() } ?: "/"
-            val ipv4 = try { InetAddress.getAllByName(host).firstOrNull { it is Inet4Address } } catch (_: Throwable) { null }
-            rawSock = NativeByeDpiEngine.openSocks5Tunnel(port, host, 443, ipv4, 7_000)
-            val factory = SSLSocketFactory.getDefault() as SSLSocketFactory
-            sslSock = factory.createSocket(rawSock, host, 443, true) as SSLSocket
-            sslSock.soTimeout = 9_000
-            val params = sslSock.sslParameters
-            params.serverNames = listOf(SNIHostName(host))
-            sslSock.sslParameters = params
-            sslSock.startHandshake()
-            val req = "GET $path HTTP/1.1\r\nHost: $host\r\nUser-Agent: NothingTube-DpiUpdater/2.4\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n"
-            sslSock.outputStream.write(req.toByteArray(Charsets.ISO_8859_1))
-            sslSock.outputStream.flush()
-            val bis = BufferedInputStream(sslSock.inputStream, 16_384)
-            val out = ByteArrayOutputStream()
-            val buf = ByteArray(8_192)
-            while (true) {
-                val n = bis.read(buf)
-                if (n <= 0) break
-                out.write(buf, 0, n)
-            }
-            val text = String(out.toByteArray(), Charsets.UTF_8)
-            val idx = text.indexOf("\r\n\r\n")
-            if (idx < 0) null else text.substring(idx + 4).trim().takeIf { it.startsWith("{") }
+            val (code, body) = Socks5TlsClient.execute(
+                proxyPort = port,
+                method = "GET",
+                url = url,
+                userAgent = "NothingTube-DpiUpdater/2.5",
+                maxResponseBytes = 512 * 1024
+            )
+            if (code in 200..299 && body.trim().startsWith("{")) body.trim() else null
         } catch (_: Throwable) {
             null
-        } finally {
-            try { sslSock?.close() } catch (_: Throwable) {}
-            try { rawSock?.close() } catch (_: Throwable) {}
         }
     }
 }

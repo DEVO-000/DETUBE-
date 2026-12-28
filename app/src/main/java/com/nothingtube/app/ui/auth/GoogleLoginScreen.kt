@@ -99,7 +99,19 @@ fun GoogleLoginScreen(
         var pairStatus by remember { mutableStateOf("Подготовка кода...") }
         var pairReady by remember { mutableStateOf(false) }
         var pairNonce by remember { mutableIntStateOf(0) }
+        var pairSucceeded by remember { mutableStateOf(false) }
         val refreshFocus = remember { FocusRequester() }
+        DisposableEffect(pairCode) {
+            val codeToClean = pairCode
+            val appCtx = loginContext.applicationContext
+            onDispose {
+                if (!pairSucceeded) {
+                    kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                        TvAccountPairingManager.deleteTvWaitingCode(appCtx, codeToClean)
+                    }
+                }
+            }
+        }
 
         LaunchedEffect(pairCode, pairNonce) {
             pairReady = false
@@ -129,6 +141,7 @@ fun GoogleLoginScreen(
                         avatarUrl = received.avatarUrl
                     )
                     if (ok) {
+                        pairSucceeded = true
                         pairStatus = "Вход выполнен!"
                         onSuccess()
                         break
@@ -568,7 +581,7 @@ fun GoogleLoginScreen(
                                 val allowed = u.startsWith("https://") && (
                                     host == "youtube.com" || host.endsWith(".youtube.com") ||
                                     host == "google.com" || host.endsWith(".google.com") ||
-                                    host.startsWith("accounts.google.") ||
+                                    Regex("^accounts\\.google\\.[a-z]{2,3}(\\.[a-z]{2})?$").matches(host) ||
                                     host.endsWith(".gstatic.com") ||
                                     host.endsWith(".googleapis.com") ||
                                     host.endsWith(".googleusercontent.com") ||
@@ -730,7 +743,7 @@ fun GoogleLoginScreen(
                                         context = loginContext,
                                         title = "Вход в Google",
                                         errorText = errorText.orEmpty(),
-                                        details = "URL: ${failedUrl.orEmpty()} | CompatUA=$compatUaMode | LoginDpiPaused=$loginDpiPaused"
+                                        details = "URL: ${try { val u = java.net.URI(failedUrl.orEmpty()); "${u.scheme ?: "https"}://${u.host.orEmpty()}${u.path.orEmpty()}" } catch (_: Throwable) { "" }} | CompatUA=$compatUaMode | LoginDpiPaused=$loginDpiPaused"
                                     )
                                     loginErrStatus = res.getOrElse { it.message ?: "Не удалось отправить" }
                                     sendingLoginErr = false

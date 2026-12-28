@@ -19,12 +19,13 @@ object SecureStorage {
     private const val KEY_ALIAS = "nothingtube_master_aes_v1"
     private const val ENC_PREFIX = "enc_v1:"
     private const val GCM_TAG_BITS = 128
+    const val DEFAULT_E2EE_ITERATIONS = 310_000
     private val secureRandom = SecureRandom()
 
     private val botTokenRegex = Regex("bot\\d{6,}:[A-Za-z0-9_-]{20,}")
     private val authHeaderRegex = Regex("(?i)(SAPISIDHASH|SAPISID1PHASH|SAPISID3PHASH|Bearer)\\s+[A-Za-z0-9_\\-.:/+=]+")
-    private val cookiePairRegex = Regex("(?i)(SAPISID|__Secure-3PAPISID|__Secure-1PAPISID|SID|HSID|SSID|APISID|LOGIN_INFO)=[^;\\s]+")
-    private val querySecretRegex = Regex("([?&](?:sig|s|n|key|token|ip|cver|auth|cookie)=)[^&\\s]+", RegexOption.IGNORE_CASE)
+    private val cookiePairRegex = Regex("(?i)(SAPISID|__Secure-3PAPISID|__Secure-1PAPISID|__Secure-1PSID|__Secure-3PSID|__Secure-1PSIDTS|__Secure-3PSIDTS|__Secure-1PSIDCC|__Secure-3PSIDCC|SIDCC|PSID|LSID|SID|HSID|SSID|APISID|LOGIN_INFO)=[^;\\s]+")
+    private val querySecretRegex = Regex("([?&](?:sig|s|n|key|token|ip|cver|auth|cookie|TL|rapt|dsh|code)=)[^&\\s]+", RegexOption.IGNORE_CASE)
 
     private fun getOrCreateKey(): SecretKey? {
         return synchronized(this) {
@@ -51,9 +52,9 @@ object SecureStorage {
 
     fun isEncrypted(value: String?): Boolean = value?.startsWith(ENC_PREFIX) == true
 
-    fun encrypt(plain: String): String {
+    fun encryptOrNull(plain: String): String? {
         if (plain.isEmpty()) return ""
-        val key = getOrCreateKey() ?: return plain
+        val key = getOrCreateKey() ?: return null
         return try {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.ENCRYPT_MODE, key)
@@ -65,8 +66,13 @@ object SecureStorage {
             System.arraycopy(ct, 0, packed, 1 + iv.size, ct.size)
             ENC_PREFIX + Base64.encodeToString(packed, Base64.NO_WRAP)
         } catch (_: Throwable) {
-            plain
+            null
         }
+    }
+
+    fun encrypt(plain: String): String {
+        if (plain.isEmpty()) return ""
+        return encryptOrNull(plain) ?: ""
     }
 
     fun decrypt(stored: String?): String {
@@ -98,17 +104,22 @@ object SecureStorage {
         return digest.joinToString("") { "%02x".format(it) }
     }
 
-    private fun deriveAesKey(passphrase: String, salt: ByteArray): SecretKeySpec {
+    private fun deriveAesKey(passphrase: String, salt: ByteArray, iterations: Int): SecretKeySpec {
+        val safeIters = iterations.coerceIn(12_000, 600_000)
         val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
-        val spec = PBEKeySpec(passphrase.toCharArray(), salt, 12_000, 256)
+        val spec = PBEKeySpec(passphrase.toCharArray(), salt, safeIters, 256)
         val encoded = factory.generateSecret(spec).encoded
         return SecretKeySpec(encoded, "AES")
     }
 
-    fun aesGcmEncryptWithPassphrase(plain: String, passphrase: String): Pair<String, String> {
+    fun aesGcmEncryptWithPassphrase(
+        plain: String,
+        passphrase: String,
+        iterations: Int = DEFAULT_E2EE_ITERATIONS
+    ): Pair<String, String> {
         val salt = ByteArray(16).also { secureRandom.nextBytes(it) }
         val iv = ByteArray(12).also { secureRandom.nextBytes(it) }
-        val key = deriveAesKey(passphrase, salt)
+        val key = deriveAesKey(passphrase, salt, iterations)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
         val ct = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
@@ -118,14 +129,19 @@ object SecureStorage {
         return Base64.encodeToString(salt, Base64.NO_WRAP) to Base64.encodeToString(packed, Base64.NO_WRAP)
     }
 
-    fun aesGcmDecryptWithPassphrase(payloadB64: String, saltB64: String, passphrase: String): String? {
+    fun aesGcmDecryptWithPassphrase(
+        payloadB64: String,
+        saltB64: String,
+        passphrase: String,
+        iterations: Int = DEFAULT_E2EE_ITERATIONS
+    ): String? {
         return try {
             val salt = Base64.decode(saltB64, Base64.DEFAULT)
             val packed = Base64.decode(payloadB64, Base64.DEFAULT)
             if (salt.size < 8 || packed.size <= 28) return null
             val iv = packed.copyOfRange(0, 12)
             val ct = packed.copyOfRange(12, packed.size)
-            val key = deriveAesKey(passphrase, salt)
+            val key = deriveAesKey(passphrase, salt, iterations)
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
             String(cipher.doFinal(ct), Charsets.UTF_8)

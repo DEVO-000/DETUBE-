@@ -142,6 +142,11 @@ object SocialFriendsManager {
     private const val KEY_HANDOFF_SHARING = "handoff_sharing_enabled"
     private const val CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
+    private val strictFriendCodeRegex = Regex("^[A-Z0-9]{6}$")
+    private val strictFirebaseKeyRegex = Regex("^[a-zA-Z0-9_-]{1,64}$")
+    private val strictVideoIdRegex = Regex("^[a-zA-Z0-9_-]{11}$")
+    private fun safeYoutubeUrl(vid: String): String = "https://www.youtube.com/watch?v=$vid"
+    private fun safeThumbUrl(vid: String): String = "https://i.ytimg.com/vi/$vid/hqdefault.jpg"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val random = SecureRandom()
@@ -239,17 +244,17 @@ object SocialFriendsManager {
                 }
                 val o = JSONObject(raw)
                 val vid = o.optString("videoId", "").trim()
-                if (vid.length != 11) {
+                if (!strictVideoIdRegex.matches(vid)) {
                     return@withContext Result.failure(IllegalStateException("Видео не найдено"))
                 }
                 val entry = DeviceHandoffEntry(
                     fromCode = code,
                     deviceName = o.optString("deviceName", "Устройство $code").ifBlank { "Устройство $code" },
                     videoId = vid,
-                    videoUrl = o.optString("videoUrl", "https://www.youtube.com/watch?v=$vid"),
+                    videoUrl = safeYoutubeUrl(vid),
                     title = o.optString("title", "Видео YouTube"),
                     channel = o.optString("channel", "YouTube"),
-                    thumbnailUrl = o.optString("thumbnailUrl", "https://i.ytimg.com/vi/$vid/hqdefault.jpg"),
+                    thumbnailUrl = safeThumbUrl(vid),
                     positionSec = o.optDouble("positionSec", 0.0).toFloat().coerceAtLeast(0f),
                     updatedAtMs = o.optLong("updatedAtMs", 0L)
                 )
@@ -472,8 +477,9 @@ object SocialFriendsManager {
                 val k = keys.next()
                 val o = msgsObj.optJSONObject(k) ?: continue
                 val txt = o.optString("text", "").trim()
-                val vid = o.optString("videoId", "").trim()
-                if (txt.isBlank() && vid.length != 11) continue
+                val rawVid = o.optString("videoId", "").trim()
+                val vid = if (strictVideoIdRegex.matches(rawVid)) rawVid else ""
+                if (txt.isBlank() && vid.isEmpty()) continue
                 out.add(
                     DirectMessage(
                         id = k,
@@ -481,10 +487,10 @@ object SocialFriendsManager {
                         senderName = o.optString("senderName", "Друг").ifBlank { "Друг" },
                         text = txt,
                         videoId = vid,
-                        videoUrl = o.optString("videoUrl", ""),
+                        videoUrl = if (vid.isNotEmpty()) safeYoutubeUrl(vid) else "",
                         videoTitle = o.optString("videoTitle", ""),
                         videoChannel = o.optString("videoChannel", ""),
-                        videoThumb = o.optString("videoThumb", ""),
+                        videoThumb = if (vid.isNotEmpty()) safeThumbUrl(vid) else "",
                         timestampMs = o.optLong("ts", 0L)
                     )
                 )
@@ -609,19 +615,21 @@ object SocialFriendsManager {
     }
 
     fun acceptFriendRequest(req: FriendRequestEntry) {
+        val safeFrom = req.fromCode.trim().uppercase(Locale.US)
+        if (!strictFriendCodeRegex.matches(safeFrom)) return
         scope.launch {
             val entry = FriendEntry(
-                code = req.fromCode,
+                code = safeFrom,
                 name = req.fromName,
                 addedAtMs = System.currentTimeMillis(),
                 isOnline = true,
                 lastSeenMs = WatchPartyManager.estimatedServerNowMs()
             )
             upsertLocalFriend(entry)
-            _incomingRequests.value = _incomingRequests.value.filterNot { it.fromCode == req.fromCode }
+            _incomingRequests.value = _incomingRequests.value.filterNot { it.fromCode == safeFrom }
             lastMailboxRaw = ""
             try {
-                deletePath("/rooms/USR${_myFriendCode.value}/friendReqs/${req.fromCode}.json")
+                deletePath("/rooms/USR${_myFriendCode.value}/friendReqs/$safeFrom.json")
                 refreshFriendsPresence()
             } catch (_: Throwable) {
             }
@@ -629,11 +637,13 @@ object SocialFriendsManager {
     }
 
     fun declineFriendRequest(fromCode: String) {
-        _incomingRequests.value = _incomingRequests.value.filterNot { it.fromCode == fromCode }
+        val safeFrom = fromCode.trim().uppercase(Locale.US)
+        if (!strictFriendCodeRegex.matches(safeFrom)) return
+        _incomingRequests.value = _incomingRequests.value.filterNot { it.fromCode == safeFrom }
         lastMailboxRaw = ""
         scope.launch {
             try {
-                deletePath("/rooms/USR${_myFriendCode.value}/friendReqs/$fromCode.json")
+                deletePath("/rooms/USR${_myFriendCode.value}/friendReqs/$safeFrom.json")
             } catch (_: Throwable) {
             }
         }
@@ -693,12 +703,14 @@ object SocialFriendsManager {
     }
 
     fun dismissInvite(inviteId: String) {
-        dismissedInviteIds.add(inviteId)
-        _incomingInvites.value = _incomingInvites.value.filterNot { it.id == inviteId }
+        val safeId = inviteId.trim()
+        if (!strictFirebaseKeyRegex.matches(safeId)) return
+        dismissedInviteIds.add(safeId)
+        _incomingInvites.value = _incomingInvites.value.filterNot { it.id == safeId }
         lastMailboxRaw = ""
         scope.launch {
             try {
-                deletePath("/rooms/USR${_myFriendCode.value}/invites/$inviteId.json")
+                deletePath("/rooms/USR${_myFriendCode.value}/invites/$safeId.json")
             } catch (_: Throwable) {
             }
         }
@@ -761,29 +773,30 @@ object SocialFriendsManager {
             val keys = invObj.keys()
             while (keys.hasNext()) {
                 val k = keys.next()
+                if (!strictFirebaseKeyRegex.matches(k)) continue
                 val o = invObj.optJSONObject(k) ?: continue
-                val id = o.optString("id", k).ifBlank { k }
-                if (dismissedInviteIds.contains(id)) continue
+                if (dismissedInviteIds.contains(k)) continue
                 val ts = o.optLong("createdAtMs", 0L)
                 if (ts > 0L && kotlin.math.abs(nowServer - ts) > 15 * 60_000L) {
                     try { deletePath("/rooms/USR$myCode/invites/$k.json") } catch (_: Throwable) {}
                     continue
                 }
-                val roomCode = o.optString("roomCode", "").trim()
+                val roomCode = WatchPartyManager.extractRoomCode(o.optString("roomCode", "")) ?: continue
                 val vid = o.optString("videoId", "").trim()
-                if (roomCode.length < 6 || vid.length != 11) continue
+                if (!strictVideoIdRegex.matches(vid)) continue
                 if (WatchPartyManager.state.value.isActive && WatchPartyManager.state.value.roomCode == roomCode) continue
+                val safeFromCode = o.optString("fromCode", "").trim().uppercase(Locale.US).takeIf { strictFriendCodeRegex.matches(it) }.orEmpty()
                 parsedInvites.add(
                     WatchInvite(
-                        id = id,
-                        fromCode = o.optString("fromCode", ""),
+                        id = k,
+                        fromCode = safeFromCode,
                         fromName = o.optString("fromName", "Друг").ifBlank { "Друг" },
                         roomCode = roomCode,
                         videoId = vid,
-                        videoUrl = o.optString("videoUrl", "https://www.youtube.com/watch?v=$vid"),
+                        videoUrl = safeYoutubeUrl(vid),
                         title = o.optString("title", "Видео YouTube"),
                         channel = o.optString("channel", "YouTube"),
-                        thumbnailUrl = o.optString("thumbnailUrl", "https://i.ytimg.com/vi/$vid/hqdefault.jpg"),
+                        thumbnailUrl = safeThumbUrl(vid),
                         createdAtMs = ts
                     )
                 )
@@ -798,11 +811,11 @@ object SocialFriendsManager {
             val keys = reqObj.keys()
             while (keys.hasNext()) {
                 val k = keys.next()
+                val fc = k.trim().uppercase(Locale.US)
+                if (!strictFriendCodeRegex.matches(fc) || fc == myCode) continue
                 val o = reqObj.optJSONObject(k) ?: continue
-                val fc = o.optString("fromCode", k).trim().uppercase(Locale.US)
-                if (fc.length != 6 || fc == myCode) continue
                 if (existingCodes.contains(fc)) {
-                    try { deletePath("/rooms/USR$myCode/friendReqs/$k.json") } catch (_: Throwable) {}
+                    try { deletePath("/rooms/USR$myCode/friendReqs/$fc.json") } catch (_: Throwable) {}
                     continue
                 }
                 parsedReqs.add(

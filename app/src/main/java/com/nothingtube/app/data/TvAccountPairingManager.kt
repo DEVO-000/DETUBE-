@@ -9,18 +9,11 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
-import java.io.BufferedInputStream
-import java.io.ByteArrayOutputStream
 import java.net.Inet4Address
 import java.net.InetAddress
-import java.net.Socket
-import java.net.URI
 import java.security.SecureRandom
 import java.util.Locale
 import java.util.concurrent.TimeUnit
-import javax.net.ssl.SNIHostName
-import javax.net.ssl.SSLSocket
-import javax.net.ssl.SSLSocketFactory
 
 data class PairedTvAccountPayload(
     val cookie: String,
@@ -86,58 +79,14 @@ object TvAccountPairingManager {
         } catch (err: Throwable) {
             val port = NativeByeDpiEngine.getRunningPort()
             if (port <= 0 || NothingDpiProxy.isVpnActive.value) throw err
-            executeViaSocks5(port, method, url, jsonBody)
-        }
-    }
-
-    private fun executeViaSocks5(port: Int, method: String, url: String, jsonBody: String?): Pair<Int, String> {
-        var rawSock: Socket? = null
-        var sslSock: SSLSocket? = null
-        try {
-            val uri = URI(url)
-            val host = uri.host ?: throw IllegalArgumentException("Bad host")
-            val path = uri.rawPath?.takeIf { it.isNotEmpty() } ?: "/"
-            val ipv4 = try { InetAddress.getAllByName(host).firstOrNull { it is Inet4Address } } catch (_: Throwable) { null }
-            rawSock = NativeByeDpiEngine.openSocks5Tunnel(port, host, 443, ipv4, 7_000)
-            val factory = SSLSocketFactory.getDefault() as SSLSocketFactory
-            sslSock = factory.createSocket(rawSock, host, 443, true) as SSLSocket
-            sslSock.soTimeout = 10_000
-            val params = sslSock.sslParameters
-            params.serverNames = listOf(SNIHostName(host))
-            sslSock.sslParameters = params
-            sslSock.startHandshake()
-            val bodyBytes = jsonBody?.toByteArray(Charsets.UTF_8)
-            val head = buildString {
-                append("$method $path HTTP/1.1\r\n")
-                append("Host: $host\r\n")
-                append("Accept: application/json\r\n")
-                append("Accept-Encoding: identity\r\n")
-                if (bodyBytes != null) {
-                    append("Content-Type: application/json; charset=utf-8\r\n")
-                    append("Content-Length: ${bodyBytes.size}\r\n")
-                }
-                append("Connection: close\r\n\r\n")
-            }
-            sslSock.outputStream.write(head.toByteArray(Charsets.ISO_8859_1))
-            if (bodyBytes != null) sslSock.outputStream.write(bodyBytes)
-            sslSock.outputStream.flush()
-            val bis = BufferedInputStream(sslSock.inputStream, 16_384)
-            val out = ByteArrayOutputStream()
-            val buf = ByteArray(8_192)
-            while (true) {
-                val n = bis.read(buf)
-                if (n <= 0) break
-                out.write(buf, 0, n)
-            }
-            val text = String(out.toByteArray(), Charsets.UTF_8)
-            val sep = text.indexOf("\r\n\r\n")
-            if (sep < 0) return 0 to ""
-            val statusLine = text.substring(0, sep).lineSequence().firstOrNull().orEmpty()
-            val code = statusLine.split(" ").getOrNull(1)?.toIntOrNull() ?: 0
-            return code to text.substring(sep + 4).trim()
-        } finally {
-            try { sslSock?.close() } catch (_: Throwable) {}
-            try { rawSock?.close() } catch (_: Throwable) {}
+            Socks5TlsClient.execute(
+                proxyPort = port,
+                method = method,
+                url = url,
+                jsonBody = jsonBody,
+                userAgent = "NothingTube-TvPair/2.5",
+                maxResponseBytes = 256 * 1024
+            )
         }
     }
 
@@ -147,7 +96,7 @@ object TvAccountPairingManager {
         try {
             val body = JSONObject().apply {
                 put("status", "waiting")
-                put("enc", 2)
+                put("enc", 3)
                 put("ts", System.currentTimeMillis())
             }
             val (httpCode, _) = executeSmart(context, "PUT", pairUrl(norm), body.toString())
@@ -180,7 +129,9 @@ object TvAccountPairingManager {
             val saltB64 = o.optString("salt", "").trim()
             val payloadB64 = o.optString("payload", "").trim()
             if (saltB64.isBlank() || payloadB64.isBlank()) return@withContext null
-            val plain = SecureStorage.aesGcmDecryptWithPassphrase(payloadB64, saltB64, "nt_tv_e2ee_v2:$norm")
+            val encVer = o.optInt("enc", 3)
+            val iters = if (encVer >= 3) SecureStorage.DEFAULT_E2EE_ITERATIONS else 12_000
+            val plain = SecureStorage.aesGcmDecryptWithPassphrase(payloadB64, saltB64, "nt_tv_e2ee_v2:$norm", iters)
                 ?: return@withContext null
             val inner = JSONObject(plain)
             val cookie = inner.optString("cookie", "").trim()
@@ -213,6 +164,9 @@ object TvAccountPairingManager {
                 return@withContext Result.failure(IllegalStateException("Код не найден — проверь символы на экране ТВ"))
             }
             val existing = JSONObject(checkRaw)
+            if (existing.optString("status") != "waiting") {
+                return@withContext Result.failure(IllegalStateException("Код уже использован — нажми «Новый код» на ТВ"))
+            }
             val createdAt = existing.optLong("ts", 0L)
             if (createdAt > 0L && (System.currentTimeMillis() - createdAt) > CODE_TTL_MS + 30_000L) {
                 return@withContext Result.failure(IllegalStateException("Срок действия кода истёк — нажми «Новый код» на ТВ"))
@@ -224,10 +178,12 @@ object TvAccountPairingManager {
                 put("handle", active?.handle ?: "")
                 put("avatar", active?.avatarUrl ?: "")
             }.toString()
-            val (saltB64, cipherB64) = SecureStorage.aesGcmEncryptWithPassphrase(secretJson, "nt_tv_e2ee_v2:$code")
+            val targetEnc = if (existing.optInt("enc", 2) >= 3) 3 else 2
+            val iters = if (targetEnc >= 3) SecureStorage.DEFAULT_E2EE_ITERATIONS else 12_000
+            val (saltB64, cipherB64) = SecureStorage.aesGcmEncryptWithPassphrase(secretJson, "nt_tv_e2ee_v2:$code", iters)
             val payload = JSONObject().apply {
                 put("status", "ready")
-                put("enc", 2)
+                put("enc", targetEnc)
                 put("ts", System.currentTimeMillis())
                 put("salt", saltB64)
                 put("payload", cipherB64)

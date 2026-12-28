@@ -11,8 +11,8 @@ android {
         applicationId = "com.nothingtube.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 197
-        versionName = "2.5.0-beta6"
+        versionCode = 198
+        versionName = "2.5.0-beta7"
         val devPinHashEnv = (System.getenv("DEV_PASS_HASH") ?: "").trim().replace("\"", "")
         buildConfigField("String", "DEV_PIN_HASH", "\"$devPinHashEnv\"")
 
@@ -53,7 +53,7 @@ android {
 
     buildTypes {
         release {
-            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+            signingConfigs.findByName("release")?.let { signingConfig = it }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
@@ -110,6 +110,17 @@ val buildByeDpiNative by tasks.registering(Exec::class) {
     commandLine("bash", scriptFile.absolutePath, outDir.absolutePath)
     outputs.dir(outDir)
     onlyIf { scriptFile.exists() }
+}
+
+gradle.taskGraph.whenReady {
+    val buildingRelease = allTasks.any { it.name.startsWith("assemble") && it.name.endsWith("Release") }
+    if (buildingRelease) {
+        val kp = System.getenv("NOTHINGTUBE_KEYSTORE_PATH")
+        val kf = if (!kp.isNullOrBlank()) file(kp) else null
+        if (kf == null || !kf.exists()) {
+            throw org.gradle.api.GradleException("Release keystore не настроен (NOTHINGTUBE_KEYSTORE_PATH) — подпись debug-ключом запрещена")
+        }
+    }
 }
 
 tasks.matching {

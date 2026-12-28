@@ -110,6 +110,7 @@ object YouTubeAuthManager {
         applyCookiesToWebView(_activeAccount.value?.cookie)
     }
 
+    @Synchronized
     fun syncFromCookieManager(): Boolean {
         return try {
             val cm = CookieManager.getInstance()
@@ -167,6 +168,7 @@ object YouTubeAuthManager {
         }
     }
 
+    @Synchronized
     fun importPairedAccount(
         cookie: String,
         name: String = "Аккаунт Google",
@@ -207,6 +209,7 @@ object YouTubeAuthManager {
         return true
     }
 
+    @Synchronized
     fun updateActiveAccountProfile(name: String, handle: String, avatarUrl: String?) {
         val curId = _activeAccountId.value ?: return
         val cleanName = name.trim()
@@ -232,6 +235,7 @@ object YouTubeAuthManager {
         persistAccounts()
     }
 
+    @Synchronized
     fun switchToAccount(accountId: String?): Boolean {
         if (accountId == null) {
             _activeAccountId.value = null
@@ -251,6 +255,7 @@ object YouTubeAuthManager {
         return true
     }
 
+    @Synchronized
     fun removeAccount(accountId: String) {
         val remaining = _accounts.value.filterNot { it.id == accountId }
         _accounts.value = remaining
@@ -279,13 +284,18 @@ object YouTubeAuthManager {
     private fun applyCookiesToWebView(cookieStr: String?) {
         try {
             val cm = CookieManager.getInstance()
+            val latch = java.util.concurrent.CountDownLatch(1)
             cm.removeAllCookies {
                 try {
                     if (!cookieStr.isNullOrBlank()) {
                         for (part in cookieStr.split(";")) {
                             val trimmed = part.trim()
-                            if (trimmed.contains("=")) {
-                                cm.setCookie("https://youtube.com", "$trimmed; Path=/; Domain=.youtube.com; Secure")
+                            val eq = trimmed.indexOf('=')
+                            if (eq > 0) {
+                                val name = trimmed.substring(0, eq).trim()
+                                if (!name.startsWith("__Host-")) {
+                                    cm.setCookie("https://youtube.com", "$trimmed; Path=/; Domain=.youtube.com; Secure")
+                                }
                                 cm.setCookie("https://www.youtube.com", "$trimmed; Path=/; Secure")
                                 cm.setCookie("https://m.youtube.com", "$trimmed; Path=/; Secure")
                             }
@@ -293,7 +303,12 @@ object YouTubeAuthManager {
                     }
                     cm.flush()
                 } catch (_: Throwable) {
+                } finally {
+                    latch.countDown()
                 }
+            }
+            if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
+                try { latch.await(800L, java.util.concurrent.TimeUnit.MILLISECONDS) } catch (_: Throwable) {}
             }
         } catch (_: Throwable) {
         }
@@ -310,7 +325,12 @@ object YouTubeAuthManager {
         if (cookie.isNullOrBlank()) {
             prefs?.edit()?.remove(KEY_COOKIE)?.apply()
         } else {
-            prefs?.edit()?.putString(KEY_COOKIE, SecureStorage.encrypt(cookie))?.apply()
+            val enc = SecureStorage.encryptOrNull(cookie)
+            if (!enc.isNullOrBlank()) {
+                prefs?.edit()?.putString(KEY_COOKIE, enc)?.apply()
+            } else {
+                NetworkClient.log("KeyStore ERR: куки не записаны на диск")
+            }
         }
     }
 
@@ -326,10 +346,15 @@ object YouTubeAuthManager {
                 put("ts", a.addedAtMs)
             })
         }
-        prefs?.edit()
-            ?.putString(KEY_ACCOUNTS, SecureStorage.encrypt(arr.toString()))
-            ?.putString(KEY_ACTIVE_ID, _activeAccountId.value ?: "__guest__")
-            ?.apply()
+        val enc = SecureStorage.encryptOrNull(arr.toString())
+        if (enc != null) {
+            prefs?.edit()
+                ?.putString(KEY_ACCOUNTS, enc)
+                ?.putString(KEY_ACTIVE_ID, _activeAccountId.value ?: "__guest__")
+                ?.apply()
+        } else {
+            NetworkClient.log("KeyStore ERR: аккаунты оставлены только в RAM")
+        }
     }
 
     private fun decodeAccounts(raw: String?): List<SavedGoogleAccount> {

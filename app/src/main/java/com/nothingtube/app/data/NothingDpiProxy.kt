@@ -132,7 +132,7 @@ object NothingDpiProxy {
 
     private val pool = java.util.concurrent.ThreadPoolExecutor(
         0,
-        512,
+        192,
         15L,
         java.util.concurrent.TimeUnit.SECONDS,
         java.util.concurrent.SynchronousQueue<Runnable>(),
@@ -142,12 +142,7 @@ object NothingDpiProxy {
                 priority = Thread.NORM_PRIORITY
             }
         },
-        java.util.concurrent.RejectedExecutionHandler { r, _ ->
-            Thread(r, "NothingDpiProxy-Overflow").apply {
-                isDaemon = true
-                priority = Thread.NORM_PRIORITY
-            }.start()
-        }
+        java.util.concurrent.ThreadPoolExecutor.AbortPolicy()
     )
 
     private val sniTargets = listOf(
@@ -221,7 +216,7 @@ object NothingDpiProxy {
 
     private fun prewarmDnsAsync() {
         for (h in prewarmHosts) {
-            pool.execute { resolveHostFast(h) }
+            try { pool.execute { resolveHostFast(h) } } catch (_: Throwable) {}
         }
     }
 
@@ -695,11 +690,13 @@ object NothingDpiProxy {
 
     private fun acceptLoop(srv: ServerSocket) {
         while (!srv.isClosed) {
+            val client = try { srv.accept() } catch (_: Throwable) { break }
             try {
-                val client = srv.accept()
                 pool.execute { handleClient(client) }
+            } catch (_: java.util.concurrent.RejectedExecutionException) {
+                try { client.close() } catch (_: Throwable) {}
             } catch (_: Throwable) {
-                break
+                try { client.close() } catch (_: Throwable) {}
             }
         }
     }
@@ -927,6 +924,7 @@ object NothingDpiProxy {
 
     private fun connectUpstream(host: String, port: Int, isMediaHost: Boolean): Socket? {
         val addr = resolveHostFast(host)
+        if (addr == null || isBogusIpv4(addr)) return null
         val sockBuf = if (isMediaHost) 524_288 else 262_144
         if (isSniTargetHost(host) && activeMode == "native_byedpi") {
             var socksPort = NativeByeDpiEngine.getRunningPort()
