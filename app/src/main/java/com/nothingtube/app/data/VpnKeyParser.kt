@@ -3,7 +3,6 @@ package com.nothingtube.app.data
 import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.URI
 import java.net.URLDecoder
 import java.util.Locale
 
@@ -20,34 +19,91 @@ data class ParsedVpnProfile(
         val namePart = if (remark.isNotBlank()) " • \"${remark.take(22)}\"" else ""
         return "$protocol • $maskedHost:$port$namePart"
     }
+
+    fun shortNodeLabel(index: Int): String {
+        val title = remark.trim().take(24).ifBlank { maskHostName(server) }
+        return "${index + 1}. [$protocol] $title"
+    }
 }
 
+data class ParsedVpnBundle(
+    val profiles: List<ParsedVpnProfile>,
+    val totalCandidates: Int,
+    val skippedUnsupported: Int,
+    val firstError: String? = null
+)
+
 object VpnKeyParser {
+    private const val MAX_URLTEST_NODES = 45
     private val allowedSsMethods = setOf(
         "2022-blake3-aes-128-gcm",
         "2022-blake3-aes-256-gcm",
         "2022-blake3-chacha20-poly1305",
         "aes-256-gcm",
         "aes-128-gcm",
-        "chacha20-ietf-poly1305"
+        "chacha20-ietf-poly1305",
+        "aes-192-gcm",
+        "xchacha20-ietf-poly1305"
     )
     private val safeHexRegex = Regex("^[0-9a-fA-F]{0,16}$")
+    private val supportedSchemeRegex = Regex("^(?i)(vless|vmess|hy2|hysteria2|ss|trojan)://")
+
+    fun isSubscriptionUrl(raw: String): Boolean {
+        val t = raw.trim()
+        return t.startsWith("https://", ignoreCase = true) && !t.any { it.isWhitespace() }
+    }
 
     fun parse(rawInput: String, allowInsecureTls: Boolean = false): Result<ParsedVpnProfile> {
         val clean = rawInput.trim()
-        if (clean.isEmpty()) return Result.failure(IllegalArgumentException("Вставь VPN-ключ"))
-        if (clean.length > 4_096) return Result.failure(IllegalArgumentException("Слишком длинный ключ"))
-        if (clean.startsWith("http://", true) || clean.startsWith("https://", true)) {
-            return Result.failure(IllegalArgumentException("Вставь один ключ (vless://, hy2://, ss://, trojan://), а не ссылку-подписку"))
+        if (clean.isEmpty()) return Result.failure(IllegalArgumentException("Вставь VPN-ключ или https:// подписку"))
+        if (clean.length > 8_192) return Result.failure(IllegalArgumentException("Слишком длинный ключ"))
+        if (clean.startsWith("http://", true)) {
+            return Result.failure(IllegalArgumentException("Подписки по незащищённому http:// запрещены — используй https://"))
         }
         val scheme = clean.substringBefore("://", "").lowercase(Locale.US)
         return when (scheme) {
             "vless" -> parseVless(clean, allowInsecureTls)
+            "vmess" -> parseVmess(clean, allowInsecureTls)
             "hy2", "hysteria2" -> parseHysteria2(clean, allowInsecureTls)
             "ss" -> parseShadowsocks(clean)
             "trojan" -> parseTrojan(clean, allowInsecureTls)
-            else -> Result.failure(IllegalArgumentException("Поддерживаются vless://, hy2://, hysteria2://, ss://, trojan://"))
+            else -> Result.failure(IllegalArgumentException("Поддерживаются vless://, vmess://, hy2://, hysteria2://, ss://, trojan://"))
         }
+    }
+
+    fun parseBundle(rawBody: String, allowInsecureTls: Boolean = false): ParsedVpnBundle {
+        val trimmed = rawBody.trim().removePrefix("\uFEFF")
+        if (trimmed.isEmpty()) return ParsedVpnBundle(emptyList(), 0, 0, "Пустой список ключей")
+
+        val text = if (supportedSchemeRegex.containsMatchIn(trimmed)) {
+            trimmed
+        } else {
+            val compact = trimmed.replace(Regex("\\s+"), "")
+            val decoded = decodeBase64Flexible(compact)
+            if (supportedSchemeRegex.containsMatchIn(decoded)) decoded else trimmed
+        }
+
+        val lines = text.lines()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && !it.startsWith("#") && !it.startsWith("//") }
+
+        val parsed = ArrayList<ParsedVpnProfile>()
+        var total = 0
+        var skipped = 0
+        var firstErr: String? = null
+
+        for (line in lines) {
+            if (!supportedSchemeRegex.containsMatchIn(line)) continue
+            total++
+            val res = parse(line, allowInsecureTls)
+            res.onSuccess { p ->
+                if (parsed.size < MAX_URLTEST_NODES) parsed.add(p)
+            }.onFailure { err ->
+                skipped++
+                if (firstErr == null) firstErr = err.message
+            }
+        }
+        return ParsedVpnBundle(parsed, total, skipped, firstErr)
     }
 
     fun buildSingBoxConfig(
@@ -55,9 +111,56 @@ object VpnKeyParser {
         listenPort: Int,
         socksUser: String,
         socksPass: String
+    ): String = buildSingBoxConfig(listOf(profile), -1, listenPort, socksUser, socksPass)
+
+    fun buildSingBoxConfig(
+        profiles: List<ParsedVpnProfile>,
+        selectedIndex: Int,
+        listenPort: Int,
+        socksUser: String,
+        socksPass: String
     ): String {
+        val safeProfiles = profiles.take(MAX_URLTEST_NODES)
+        require(safeProfiles.isNotEmpty()) { "Нет валидных узлов VPN" }
+
+        val outbounds = JSONArray()
+        val finalTag: String
+
+        if (safeProfiles.size == 1 || selectedIndex in safeProfiles.indices) {
+            val chosen = if (selectedIndex in safeProfiles.indices) safeProfiles[selectedIndex] else safeProfiles.first()
+            val copy = JSONObject(chosen.outboundJson.toString()).put("tag", "proxy")
+            outbounds.put(copy)
+            finalTag = "proxy"
+        } else {
+            val nodeTags = JSONArray()
+            safeProfiles.forEachIndexed { idx, p ->
+                val tag = "node_$idx"
+                nodeTags.put(tag)
+                val copy = JSONObject(p.outboundJson.toString()).put("tag", tag)
+                outbounds.put(copy)
+            }
+            outbounds.put(JSONObject().apply {
+                put("type", "urltest")
+                put("tag", "auto")
+                put("outbounds", nodeTags)
+                put("url", "https://www.youtube.com/generate_204")
+                put("interval", "3m")
+                put("tolerance", 150)
+            })
+            finalTag = "auto"
+        }
+        outbounds.put(JSONObject().put("type", "direct").put("tag", "direct"))
+
+        val rules = JSONArray().apply {
+            put(JSONObject().put("action", "sniff"))
+            put(JSONObject().apply {
+                put("ip_is_private", true)
+                put("action", "reject")
+            })
+        }
+
         val root = JSONObject().apply {
-            put("log", JSONObject().put("level", "error"))
+            put("log", JSONObject().put("level", "warn"))
             put("inbounds", JSONArray().put(JSONObject().apply {
                 put("type", "socks")
                 put("tag", "socks-in")
@@ -68,45 +171,90 @@ object VpnKeyParser {
                     put("password", socksPass)
                 }))
             }))
-            put("outbounds", JSONArray().apply {
-                put(profile.outboundJson)
-                put(JSONObject().put("type", "direct").put("tag", "direct"))
-            })
+            put("outbounds", outbounds)
             put("route", JSONObject().apply {
-                put("final", "proxy")
-                put("rules", JSONArray().put(JSONObject().apply {
-                    put("ip_is_private", true)
-                    put("action", "reject")
-                }))
+                put("final", finalTag)
+                put("rules", rules)
             })
         }
         return root.toString()
     }
 
-    private fun parseVless(raw: String, allowInsecureTls: Boolean): Result<ParsedVpnProfile> {
-        val uri = try { URI(raw) } catch (_: Throwable) { return Result.failure(IllegalArgumentException("Некорректный VLESS URI")) }
-        val uuid = decodePart(uri.rawUserInfo.orEmpty()).trim()
-        val host = uri.host?.trim()?.trim('[', ']').orEmpty()
-        val port = uri.port
-        if (uuid.length !in 8..64 || host.isBlank() || port !in 1..65535) {
-            return Result.failure(IllegalArgumentException("VLESS: проверь UUID, хост и порт"))
+    private data class SplitUriParts(
+        val userInfo: String,
+        val host: String,
+        val port: Int,
+        val portRangeRaw: String,
+        val query: Map<String, String>,
+        val remark: String
+    )
+
+    private fun splitGenericUri(raw: String, defaultPort: Int = -1): Result<SplitUriParts> {
+        val withoutScheme = raw.substringAfter("://", "")
+        if (withoutScheme.isBlank()) return Result.failure(IllegalArgumentException("Пустой URI"))
+        val fragIdx = withoutScheme.indexOf('#')
+        val beforeFrag = if (fragIdx >= 0) withoutScheme.substring(0, fragIdx) else withoutScheme
+        val remark = if (fragIdx >= 0) decodePart(withoutScheme.substring(fragIdx + 1)).trim() else ""
+
+        val qIdx = beforeFrag.indexOf('?')
+        val authHostPath = if (qIdx >= 0) beforeFrag.substring(0, qIdx) else beforeFrag
+        val rawQuery = if (qIdx >= 0) beforeFrag.substring(qIdx + 1) else ""
+
+        val atIdx = authHostPath.lastIndexOf('@')
+        val userInfo = if (atIdx >= 0) decodePart(authHostPath.substring(0, atIdx)).trim() else ""
+        val hostPortAndPath = if (atIdx >= 0) authHostPath.substring(atIdx + 1) else authHostPath
+        val hostPort = hostPortAndPath.substringBefore('/').trim()
+
+        val host: String
+        val portStr: String
+        if (hostPort.startsWith("[")) {
+            val closeIdx = hostPort.indexOf(']')
+            if (closeIdx <= 1) return Result.failure(IllegalArgumentException("Некорректный IPv6 адрес"))
+            host = hostPort.substring(1, closeIdx).trim()
+            val afterBracket = hostPort.substring(closeIdx + 1)
+            portStr = if (afterBracket.startsWith(":")) afterBracket.substring(1).trim() else ""
+        } else {
+            val colonIdx = hostPort.lastIndexOf(':')
+            if (colonIdx > 0) {
+                host = hostPort.substring(0, colonIdx).trim()
+                portStr = hostPort.substring(colonIdx + 1).trim()
+            } else {
+                host = hostPort
+                portStr = ""
+            }
         }
-        val q = parseQuery(uri.rawQuery)
+        if (host.isBlank()) return Result.failure(IllegalArgumentException("Отсутствует хост сервера"))
+
+        val firstPortToken = portStr.substringBefore(',').substringBefore('-').trim()
+        val port = firstPortToken.toIntOrNull() ?: defaultPort
+        if (port !in 1..65535) return Result.failure(IllegalArgumentException("Некорректный порт ($portStr)"))
+        val rangeRaw = if (portStr.contains(',') || portStr.contains('-')) portStr else ""
+
+        return Result.success(SplitUriParts(userInfo, host, port, rangeRaw, parseQuery(rawQuery), remark))
+    }
+
+    private fun parseVless(raw: String, allowInsecureTls: Boolean): Result<ParsedVpnProfile> {
+        val parts = splitGenericUri(raw).getOrElse { return Result.failure(IllegalArgumentException("VLESS: ${it.message}")) }
+        val uuid = parts.userInfo
+        if (uuid.length !in 8..64) return Result.failure(IllegalArgumentException("VLESS: некорректный UUID"))
+        val q = parts.query
         val security = q["security"]?.lowercase(Locale.US).orEmpty().ifBlank { "none" }
         val transport = q["type"]?.lowercase(Locale.US).orEmpty().ifBlank { "tcp" }
-        val sni = q["sni"]?.trim()?.ifBlank { host } ?: host
+        if (transport == "xhttp" || transport == "splithttp") {
+            return Result.failure(IllegalArgumentException("Транспорт $transport не поддерживается sing-box"))
+        }
+        val sni = q["sni"]?.trim()?.ifBlank { parts.host } ?: parts.host
         val fp = q["fp"]?.trim().orEmpty().ifBlank { "chrome" }
         val flow = q["flow"]?.trim().orEmpty()
         val reqInsecure = q["allowinsecure"] == "1" || q["insecure"] == "1"
-        val remark = decodePart(uri.rawFragment.orEmpty()).trim()
 
         val outbound = JSONObject().apply {
             put("type", "vless")
             put("tag", "proxy")
-            put("server", host)
-            put("server_port", port)
+            put("server", parts.host)
+            put("server_port", parts.port)
             put("uuid", uuid)
-            if (flow.isNotBlank() && transport == "tcp") put("flow", flow)
+            if (flow.isNotBlank() && (transport == "tcp" || transport == "raw")) put("flow", flow)
         }
 
         when (security) {
@@ -137,31 +285,93 @@ object VpnKeyParser {
         }
 
         applyTransport(outbound, transport, q, sni)
-        val protoLabel = if (security == "reality") "VLESS Reality" else if (security == "tls") "VLESS TLS" else "VLESS"
-        return Result.success(ParsedVpnProfile(protoLabel, host, port, remark, outbound, reqInsecure))
+        val protoLabel = when (security) {
+            "reality" -> "VLESS Reality"
+            "tls" -> "VLESS TLS"
+            else -> "VLESS"
+        }
+        return Result.success(ParsedVpnProfile(protoLabel, parts.host, parts.port, parts.remark, outbound, reqInsecure))
+    }
+
+    private fun parseVmess(raw: String, allowInsecureTls: Boolean): Result<ParsedVpnProfile> {
+        val b64 = raw.removePrefix("vmess://").removePrefix("VMESS://").trim()
+        val jsonStr = decodeBase64Flexible(b64).trim()
+        if (!jsonStr.startsWith("{")) return Result.failure(IllegalArgumentException("VMess: некорректный Base64 JSON"))
+        return try {
+            val o = JSONObject(jsonStr)
+            val host = o.optString("add", "").trim()
+            val port = o.optString("port", "").toIntOrNull() ?: o.optInt("port", -1)
+            val uuid = o.optString("id", "").trim()
+            val aid = o.optString("aid", "0").toIntOrNull() ?: o.optInt("aid", 0)
+            val sec = o.optString("scy", "auto").trim().ifBlank { "auto" }
+            val net = o.optString("net", "tcp").trim().lowercase(Locale.US)
+            if (net == "xhttp" || net == "splithttp") {
+                return Result.failure(IllegalArgumentException("VMess транспорт $net не поддерживается"))
+            }
+            val tls = o.optString("tls", "").trim().lowercase(Locale.US)
+            val sni = o.optString("sni", "").trim().ifBlank { o.optString("host", "").trim() }.ifBlank { host }
+            val fp = o.optString("fp", "").trim().ifBlank { "chrome" }
+            val remark = o.optString("ps", "").trim()
+            val reqInsecure = o.optString("allowInsecure", "0") == "1" || o.optBoolean("allowInsecure", false)
+            if (host.isBlank() || port !in 1..65535 || uuid.length !in 8..64) {
+                return Result.failure(IllegalArgumentException("VMess: проверь хост, порт и UUID"))
+            }
+            val outbound = JSONObject().apply {
+                put("type", "vmess")
+                put("tag", "proxy")
+                put("server", host)
+                put("server_port", port)
+                put("uuid", uuid)
+                put("security", sec)
+                put("alter_id", aid.coerceAtLeast(0))
+                if (tls == "tls") {
+                    put("tls", JSONObject().apply {
+                        put("enabled", true)
+                        put("server_name", sni)
+                        put("insecure", allowInsecureTls && reqInsecure)
+                        put("utls", JSONObject().put("enabled", true).put("fingerprint", fp))
+                    })
+                }
+            }
+            val qMap = mapOf(
+                "path" to o.optString("path", "/"),
+                "host" to o.optString("host", host),
+                "servicename" to o.optString("path", "grpc")
+            )
+            applyTransport(outbound, net, qMap, sni)
+            Result.success(ParsedVpnProfile("VMess", host, port, remark, outbound, reqInsecure))
+        } catch (_: Throwable) {
+            Result.failure(IllegalArgumentException("VMess: ошибка разбора JSON"))
+        }
     }
 
     private fun parseHysteria2(raw: String, allowInsecureTls: Boolean): Result<ParsedVpnProfile> {
-        val uri = try { URI(raw) } catch (_: Throwable) { return Result.failure(IllegalArgumentException("Некорректный Hysteria2 URI")) }
-        val password = decodePart(uri.rawUserInfo.orEmpty()).trim()
-        val host = uri.host?.trim()?.trim('[', ']').orEmpty()
-        val port = uri.port.takeIf { it in 1..65535 } ?: 443
-        if (password.isBlank() || host.isBlank()) {
-            return Result.failure(IllegalArgumentException("Hysteria2: проверь пароль и хост"))
+        val parts = splitGenericUri(raw, defaultPort = 443).getOrElse {
+            return Result.failure(IllegalArgumentException("Hysteria2: ${it.message}"))
         }
-        val q = parseQuery(uri.rawQuery)
-        val sni = q["sni"]?.trim()?.ifBlank { host } ?: host
+        if (parts.userInfo.isBlank()) return Result.failure(IllegalArgumentException("Hysteria2: отсутствует пароль"))
+        val q = parts.query
+        val sni = q["sni"]?.trim()?.ifBlank { parts.host } ?: parts.host
         val obfsType = q["obfs"]?.trim()?.lowercase(Locale.US).orEmpty()
         val obfsPass = q["obfs-password"]?.trim().orEmpty()
         val reqInsecure = q["insecure"] == "1" || q["allowinsecure"] == "1"
-        val remark = decodePart(uri.rawFragment.orEmpty()).trim()
+        val mportRaw = q["mport"]?.trim().orEmpty().ifBlank { parts.portRangeRaw }
 
         val outbound = JSONObject().apply {
             put("type", "hysteria2")
             put("tag", "proxy")
-            put("server", host)
-            put("server_port", port)
-            put("password", password)
+            put("server", parts.host)
+            if (mportRaw.contains('-') || mportRaw.contains(',')) {
+                val portsArr = JSONArray()
+                mportRaw.split(',').forEach { seg ->
+                    val s = seg.trim().replace('-', ':')
+                    if (Regex("^\\d{1,5}(:\\d{1,5})?$").matches(s)) portsArr.put(s)
+                }
+                if (portsArr.length() > 0) put("server_ports", portsArr) else put("server_port", parts.port)
+            } else {
+                put("server_port", parts.port)
+            }
+            put("password", parts.userInfo)
             if (obfsType == "salamander" && obfsPass.isNotBlank()) {
                 put("obfs", JSONObject().put("type", "salamander").put("password", obfsPass))
             }
@@ -171,45 +381,48 @@ object VpnKeyParser {
                 put("insecure", allowInsecureTls && reqInsecure)
             })
         }
-        return Result.success(ParsedVpnProfile("Hysteria2", host, port, remark, outbound, reqInsecure))
+        return Result.success(ParsedVpnProfile("Hysteria2", parts.host, parts.port, parts.remark, outbound, reqInsecure))
     }
 
     private fun parseTrojan(raw: String, allowInsecureTls: Boolean): Result<ParsedVpnProfile> {
-        val uri = try { URI(raw) } catch (_: Throwable) { return Result.failure(IllegalArgumentException("Некорректный Trojan URI")) }
-        val password = decodePart(uri.rawUserInfo.orEmpty()).trim()
-        val host = uri.host?.trim()?.trim('[', ']').orEmpty()
-        val port = uri.port.takeIf { it in 1..65535 } ?: 443
-        if (password.isBlank() || host.isBlank()) {
-            return Result.failure(IllegalArgumentException("Trojan: проверь пароль и хост"))
+        val parts = splitGenericUri(raw, defaultPort = 443).getOrElse {
+            return Result.failure(IllegalArgumentException("Trojan: ${it.message}"))
         }
-        val q = parseQuery(uri.rawQuery)
-        val sni = q["sni"]?.trim()?.ifBlank { host } ?: host
+        if (parts.userInfo.isBlank()) return Result.failure(IllegalArgumentException("Trojan: отсутствует пароль"))
+        val q = parts.query
+        val sni = q["sni"]?.trim()?.ifBlank { parts.host } ?: parts.host
+        val fp = q["fp"]?.trim().orEmpty().ifBlank { "chrome" }
         val transport = q["type"]?.lowercase(Locale.US).orEmpty().ifBlank { "tcp" }
+        if (transport == "xhttp" || transport == "splithttp") {
+            return Result.failure(IllegalArgumentException("Trojan транспорт $transport не поддерживается"))
+        }
         val reqInsecure = q["allowinsecure"] == "1" || q["insecure"] == "1"
-        val remark = decodePart(uri.rawFragment.orEmpty()).trim()
 
         val outbound = JSONObject().apply {
             put("type", "trojan")
             put("tag", "proxy")
-            put("server", host)
-            put("server_port", port)
-            put("password", password)
+            put("server", parts.host)
+            put("server_port", parts.port)
+            put("password", parts.userInfo)
             put("tls", JSONObject().apply {
                 put("enabled", true)
                 put("server_name", sni)
                 put("insecure", allowInsecureTls && reqInsecure)
+                put("utls", JSONObject().put("enabled", true).put("fingerprint", fp))
             })
         }
         applyTransport(outbound, transport, q, sni)
-        return Result.success(ParsedVpnProfile("Trojan", host, port, remark, outbound, reqInsecure))
+        return Result.success(ParsedVpnProfile("Trojan", parts.host, parts.port, parts.remark, outbound, reqInsecure))
     }
 
     private fun parseShadowsocks(raw: String): Result<ParsedVpnProfile> {
-        val bodyWithFrag = raw.removePrefix("ss://")
+        val bodyWithFrag = raw.substringAfter("://", "")
         val fragIdx = bodyWithFrag.indexOf('#')
         val mainPart = if (fragIdx >= 0) bodyWithFrag.substring(0, fragIdx) else bodyWithFrag
         val remark = if (fragIdx >= 0) decodePart(bodyWithFrag.substring(fragIdx + 1)).trim() else ""
-        val beforeQuery = mainPart.substringBefore('?')
+        val qIdx = mainPart.indexOf('?')
+        val beforeQuery = if (qIdx >= 0) mainPart.substring(0, qIdx) else mainPart
+        val queryMap = if (qIdx >= 0) parseQuery(mainPart.substring(qIdx + 1)) else emptyMap()
 
         val method: String
         val password: String
@@ -219,33 +432,32 @@ object VpnKeyParser {
         if (beforeQuery.contains('@')) {
             val atIdx = beforeQuery.lastIndexOf('@')
             val userInfoRaw = beforeQuery.substring(0, atIdx)
-            val hostPort = beforeQuery.substring(atIdx + 1)
+            val hostPort = beforeQuery.substring(atIdx + 1).substringBefore('/').trim()
             val decodedUserInfo = if (userInfoRaw.contains(':')) decodePart(userInfoRaw) else decodeBase64Flexible(userInfoRaw)
             val colon = decodedUserInfo.indexOf(':')
             if (colon <= 0) return Result.failure(IllegalArgumentException("Shadowsocks: неверный метод/пароль"))
             method = decodedUserInfo.substring(0, colon).trim().lowercase(Locale.US)
             password = decodedUserInfo.substring(colon + 1)
-            val hpColon = hostPort.lastIndexOf(':')
-            if (hpColon <= 0) return Result.failure(IllegalArgumentException("Shadowsocks: неверный host:port"))
-            host = hostPort.substring(0, hpColon).trim('[', ']')
-            port = hostPort.substring(hpColon + 1).toIntOrNull() ?: -1
+            val hp = splitHostPort(hostPort) ?: return Result.failure(IllegalArgumentException("Shadowsocks: неверный host:port"))
+            host = hp.first
+            port = hp.second
         } else {
             val decoded = decodeBase64Flexible(beforeQuery)
             val atIdx = decoded.lastIndexOf('@')
             if (atIdx <= 0) return Result.failure(IllegalArgumentException("Shadowsocks: некорректный Base64"))
             val left = decoded.substring(0, atIdx)
-            val right = decoded.substring(atIdx + 1)
+            val right = decoded.substring(atIdx + 1).substringBefore('/').trim()
             val colon = left.indexOf(':')
-            val hpColon = right.lastIndexOf(':')
-            if (colon <= 0 || hpColon <= 0) return Result.failure(IllegalArgumentException("Shadowsocks: некорректный формат"))
+            val hp = splitHostPort(right) ?: return Result.failure(IllegalArgumentException("Shadowsocks: неверный host:port"))
+            if (colon <= 0) return Result.failure(IllegalArgumentException("Shadowsocks: некорректный формат"))
             method = left.substring(0, colon).trim().lowercase(Locale.US)
             password = left.substring(colon + 1)
-            host = right.substring(0, hpColon).trim('[', ']')
-            port = right.substring(hpColon + 1).toIntOrNull() ?: -1
+            host = hp.first
+            port = hp.second
         }
 
         if (method !in allowedSsMethods) {
-            return Result.failure(IllegalArgumentException("Shadowsocks: устаревший или неподдерживаемый шифр ($method)"))
+            return Result.failure(IllegalArgumentException("Shadowsocks: устаревший шифр ($method)"))
         }
         if (host.isBlank() || port !in 1..65535 || password.isBlank()) {
             return Result.failure(IllegalArgumentException("Shadowsocks: проверь хост, порт и пароль"))
@@ -257,19 +469,54 @@ object VpnKeyParser {
             put("server_port", port)
             put("method", method)
             put("password", password)
+            val pluginRaw = queryMap["plugin"]?.trim().orEmpty()
+            if (pluginRaw.isNotBlank()) {
+                val pName = pluginRaw.substringBefore(';').trim()
+                val pOpts = pluginRaw.substringAfter(';', "").trim()
+                if (pName in setOf("obfs-local", "v2ray-plugin")) {
+                    put("plugin", pName)
+                    if (pOpts.isNotBlank()) put("plugin_opts", pOpts)
+                }
+            }
         }
         return Result.success(ParsedVpnProfile("Shadowsocks", host, port, remark, outbound, false))
+    }
+
+    private fun splitHostPort(raw: String): Pair<String, Int>? {
+        val clean = raw.trim()
+        return if (clean.startsWith("[")) {
+            val close = clean.indexOf(']')
+            if (close <= 1 || close + 2 > clean.length || clean[close + 1] != ':') return null
+            val h = clean.substring(1, close).trim()
+            val p = clean.substring(close + 2).trim().toIntOrNull() ?: return null
+            if (h.isBlank() || p !in 1..65535) null else h to p
+        } else {
+            val colon = clean.lastIndexOf(':')
+            if (colon <= 0) return null
+            val h = clean.substring(0, colon).trim()
+            val p = clean.substring(colon + 1).trim().toIntOrNull() ?: return null
+            if (h.isBlank() || p !in 1..65535) null else h to p
+        }
     }
 
     private fun applyTransport(outbound: JSONObject, transport: String, q: Map<String, String>, defaultHost: String) {
         when (transport) {
             "ws" -> {
-                val path = q["path"]?.ifBlank { "/" } ?: "/"
+                val rawPath = q["path"]?.ifBlank { "/" } ?: "/"
+                val edMatch = Regex("[?&]ed=(\\d+)").find(rawPath)
+                val maxEarlyData = edMatch?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                val cleanPath = if (edMatch != null) {
+                    rawPath.replace(Regex("[?&]ed=\\d+"), "").ifBlank { "/" }
+                } else rawPath
                 val wsHost = q["host"]?.ifBlank { defaultHost } ?: defaultHost
                 outbound.put("transport", JSONObject().apply {
                     put("type", "ws")
-                    put("path", path)
+                    put("path", cleanPath)
                     if (wsHost.isNotBlank()) put("headers", JSONObject().put("Host", wsHost))
+                    if (maxEarlyData > 0) {
+                        put("max_early_data", maxEarlyData.coerceAtMost(4096))
+                        put("early_data_header_name", "Sec-WebSocket-Protocol")
+                    }
                 })
             }
             "httpupgrade" -> {

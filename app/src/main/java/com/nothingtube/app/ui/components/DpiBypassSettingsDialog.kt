@@ -73,9 +73,15 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
     val bypassMode by com.nothingtube.app.data.CustomProxyEngine.bypassMode.collectAsState()
     val proxySummary by com.nothingtube.app.data.CustomProxyEngine.proxySummary.collectAsState()
     val vpnSummary by com.nothingtube.app.data.CustomProxyEngine.vpnSummary.collectAsState()
+    val vpnNodeLabels by com.nothingtube.app.data.CustomProxyEngine.vpnNodeLabels.collectAsState()
+    val selectedNodeIdx by com.nothingtube.app.data.CustomProxyEngine.selectedVpnNodeIndex.collectAsState()
+    val hasSubUrl by com.nothingtube.app.data.CustomProxyEngine.hasSubscriptionUrl.collectAsState()
     val routeAll by com.nothingtube.app.data.CustomProxyEngine.routeAllTraffic.collectAsState()
     val overSysVpn by com.nothingtube.app.data.CustomProxyEngine.useOverSystemVpn.collectAsState()
     val allowInsecure by com.nothingtube.app.data.CustomProxyEngine.allowInsecureTls.collectAsState()
+    val hybridOn by com.nothingtube.app.data.CustomProxyEngine.hybridModeEnabled.collectAsState()
+    val ipStrategy by com.nothingtube.app.data.CustomProxyEngine.ipStrategy.collectAsState()
+    var showNodePicker by remember { mutableStateOf(false) }
     val singBoxReady = remember { com.nothingtube.app.data.NativeVpnEngine.isBinaryAvailable(context) }
     val dpiMode by AppSettings.dpiBypassMode.collectAsState()
     val autopilotOn = bypassMode == "auto_free"
@@ -358,7 +364,7 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
                             androidx.compose.material3.OutlinedTextField(
                                 value = vpnKeyInput,
                                 onValueChange = { vpnKeyInput = it; customStatus = null },
-                                placeholder = { Text("vless://, hy2://, ss:// или trojan://", color = NothingColors.TextMuted, fontSize = 11.sp) },
+                                placeholder = { Text("Ключ (vless/vmess/hy2/ss/trojan) или https:// подписка", color = NothingColors.TextMuted, fontSize = 10.5.sp) },
                                 singleLine = true,
                                 visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                                 shape = RoundedCornerShape(12.dp),
@@ -367,25 +373,129 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                                 Box(
                                     contentAlignment = Alignment.Center,
-                                    modifier = Modifier.weight(1f).background(NothingColors.Surface, CircleShape).border(1.dp, NothingColors.Border, CircleShape).tvClickable(shape = CircleShape) {
+                                    modifier = Modifier.weight(1f).background(NothingColors.Surface, CircleShape).border(1.dp, NothingColors.Border, CircleShape).tvClickable(shape = CircleShape, enabled = !customTesting) {
                                         vpnKeyInput = clipboard.getText()?.text?.trim().orEmpty()
                                     }.padding(vertical = 8.dp)
                                 ) { Text("Вставить", color = NothingColors.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
                                 Box(
                                     contentAlignment = Alignment.Center,
-                                    modifier = Modifier.weight(1f).background(Color(0xFF30D158), CircleShape).tvClickable(shape = CircleShape) {
-                                        val res = com.nothingtube.app.data.CustomProxyEngine.saveVpnKey(context, vpnKeyInput)
-                                        res.onSuccess {
-                                            vpnKeyInput = ""
+                                    modifier = Modifier.weight(1f).background(Color(0xFF30D158), CircleShape).tvClickable(shape = CircleShape, enabled = !customTesting) {
+                                        val raw = vpnKeyInput.trim()
+                                        if (com.nothingtube.app.data.VpnKeyParser.isSubscriptionUrl(raw)) {
+                                            customTesting = true
                                             customStatusErr = false
-                                            customStatus = "Ключ сохранён: ${it.maskedSummary()}"
-                                            NothingDpiProxy.setBypassMode("custom_vpn")
-                                        }.onFailure {
-                                            customStatusErr = true
-                                            customStatus = it.message ?: "Некорректный ключ"
+                                            customStatus = "Загрузка подписки..."
+                                            scope.launch {
+                                                val dl = com.nothingtube.app.data.NativeVpnEngine.fetchSubscription(context, raw)
+                                                dl.onSuccess { body ->
+                                                    val saved = com.nothingtube.app.data.CustomProxyEngine.saveVpnKey(context, body, sourceSubUrl = raw)
+                                                    saved.onSuccess { b ->
+                                                        vpnKeyInput = ""
+                                                        customStatusErr = false
+                                                        val skipInfo = if (b.skippedUnsupported > 0) " (пропущено ${b.skippedUnsupported})" else ""
+                                                        customStatus = "Загружено узлов: ${b.profiles.size} из ${b.totalCandidates}$skipInfo"
+                                                        NothingDpiProxy.setBypassMode("custom_vpn")
+                                                    }.onFailure {
+                                                        customStatusErr = true
+                                                        customStatus = it.message ?: "Не удалось разобрать подписку"
+                                                    }
+                                                }.onFailure {
+                                                    customStatusErr = true
+                                                    customStatus = "Ошибка подписки: ${it.message ?: "нет ответа"}"
+                                                }
+                                                customTesting = false
+                                            }
+                                        } else {
+                                            val res = com.nothingtube.app.data.CustomProxyEngine.saveVpnKey(context, raw, sourceSubUrl = null)
+                                            res.onSuccess { b ->
+                                                vpnKeyInput = ""
+                                                customStatusErr = false
+                                                val msg = if (b.profiles.size > 1) "Сохранено узлов: ${b.profiles.size} (Авто urltest)" else "Ключ сохранён: ${b.profiles.first().maskedSummary()}"
+                                                customStatus = msg
+                                                NothingDpiProxy.setBypassMode("custom_vpn")
+                                            }.onFailure {
+                                                customStatusErr = true
+                                                customStatus = it.message ?: "Некорректный ключ"
+                                            }
                                         }
                                     }.padding(vertical = 8.dp)
-                                ) { Text("Сохранить", color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                                ) { Text(if (customTesting) "Загрузка..." else "Сохранить", color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                            }
+                            if (hasSubUrl || vpnNodeLabels.size > 1) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                    if (hasSubUrl) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier.weight(1f).background(NothingColors.Surface, CircleShape).border(1.dp, NothingColors.Border, CircleShape).tvClickable(shape = CircleShape, enabled = !customTesting) {
+                                                val subUrl = com.nothingtube.app.data.CustomProxyEngine.getSavedSubscriptionUrl()
+                                                if (subUrl.isBlank()) return@tvClickable
+                                                customTesting = true
+                                                customStatusErr = false
+                                                customStatus = "Обновление подписки..."
+                                                scope.launch {
+                                                    val dl = com.nothingtube.app.data.NativeVpnEngine.fetchSubscription(context, subUrl)
+                                                    dl.onSuccess { body ->
+                                                        val saved = com.nothingtube.app.data.CustomProxyEngine.saveVpnKey(context, body, sourceSubUrl = subUrl)
+                                                        saved.onSuccess { b ->
+                                                            customStatusErr = false
+                                                            customStatus = "Обновлено: ${b.profiles.size} узлов"
+                                                            NothingDpiProxy.refreshNetworkState(forceReset = true)
+                                                        }.onFailure {
+                                                            customStatusErr = true
+                                                            customStatus = it.message ?: "Ошибка разбора"
+                                                        }
+                                                    }.onFailure {
+                                                        customStatusErr = true
+                                                        customStatus = "Ошибка обновления: ${it.message ?: "нет связи"}"
+                                                    }
+                                                    customTesting = false
+                                                }
+                                            }.padding(vertical = 7.dp)
+                                        ) { Text("Обновить подписку", color = Color(0xFF30D158), fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold) }
+                                    }
+                                    if (vpnNodeLabels.size > 1) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier.weight(1f).background(NothingColors.Surface, CircleShape).border(1.dp, NothingColors.Border, CircleShape).tvClickable(shape = CircleShape) {
+                                                showNodePicker = !showNodePicker
+                                            }.padding(vertical = 7.dp)
+                                        ) { Text(if (showNodePicker) "Скрыть узлы" else "Узлы (${vpnNodeLabels.size})", color = NothingColors.White, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold) }
+                                    }
+                                }
+                            }
+                            if (showNodePicker && vpnNodeLabels.size > 1) {
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+                                    val autoSel = selectedNodeIdx < 0
+                                    Box(
+                                        modifier = Modifier.fillMaxWidth()
+                                            .background(if (autoSel) Color(0x2830D158) else NothingColors.Surface, RoundedCornerShape(9.dp))
+                                            .border(1.dp, if (autoSel) Color(0xFF30D158) else NothingColors.Border, RoundedCornerShape(9.dp))
+                                            .tvClickable(shape = RoundedCornerShape(9.dp)) {
+                                                com.nothingtube.app.data.CustomProxyEngine.setSelectedVpnNodeIndex(-1)
+                                                NothingDpiProxy.refreshNetworkState(forceReset = true)
+                                                showNodePicker = false
+                                            }
+                                            .padding(horizontal = 10.dp, vertical = 7.dp)
+                                    ) {
+                                        Text("Авто (urltest — лучший живой узел)", color = if (autoSel) Color(0xFF30D158) else NothingColors.White, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                    vpnNodeLabels.take(15).forEachIndexed { idx, lbl ->
+                                        val sel = selectedNodeIdx == idx
+                                        Box(
+                                            modifier = Modifier.fillMaxWidth()
+                                                .background(if (sel) Color(0x2830D158) else NothingColors.Surface, RoundedCornerShape(9.dp))
+                                                .border(1.dp, if (sel) Color(0xFF30D158) else NothingColors.Border, RoundedCornerShape(9.dp))
+                                                .tvClickable(shape = RoundedCornerShape(9.dp)) {
+                                                    com.nothingtube.app.data.CustomProxyEngine.setSelectedVpnNodeIndex(idx)
+                                                    NothingDpiProxy.refreshNetworkState(forceReset = true)
+                                                    showNodePicker = false
+                                                }
+                                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                        ) {
+                                            Text(lbl, color = if (sel) Color(0xFF30D158) else NothingColors.White, fontSize = 10.sp, maxLines = 1)
+                                        }
+                                    }
+                                }
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                                 Box(
@@ -401,7 +511,7 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
                                         customStatus = "Проверка VPN-ключа..."
                                         customStatusErr = false
                                         scope.launch {
-                                            val msg = com.nothingtube.app.data.NativeVpnEngine.testVpnKey(context, keyToTest, allowInsecure)
+                                            val msg = com.nothingtube.app.data.NativeVpnEngine.testVpnKey(context, keyToTest, allowInsecure, selectedNodeIdx)
                                             customStatusErr = !msg.startsWith("YouTube")
                                             customStatus = msg
                                             customTesting = false
@@ -456,6 +566,27 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
                                 }
                             )
                         }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text("Гибридный режим (экономия скорости)", color = NothingColors.White, fontWeight = FontWeight.SemiBold, fontSize = 11.5.sp)
+                                Text(
+                                    text = "API через VPN/Прокси, видео через ByeDPI (при 16КБ — автоперевод в туннель)",
+                                    color = NothingColors.TextSecondary,
+                                    fontSize = 10.sp
+                                )
+                            }
+                            Switch(
+                                checked = hybridOn,
+                                onCheckedChange = {
+                                    com.nothingtube.app.data.CustomProxyEngine.setHybridModeEnabled(it)
+                                    NothingDpiProxy.refreshNetworkState(forceReset = true)
+                                }
+                            )
+                        }
                         if (!customStatus.isNullOrBlank()) {
                             Text(
                                 text = customStatus.orEmpty(),
@@ -466,6 +597,36 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
                     }
                 }
 
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(NothingColors.SurfaceElevated)
+                        .border(1.dp, NothingColors.Border, RoundedCornerShape(14.dp))
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Text("Стратегия IP", color = NothingColors.White, fontWeight = FontWeight.SemiBold, fontSize = 11.5.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("auto" to "Авто", "ipv4" to "IPv4", "ipv6" to "IPv6").forEach { (id, lbl) ->
+                            val sel = ipStrategy == id
+                            Box(
+                                modifier = Modifier
+                                    .background(if (sel) NothingColors.Red else NothingColors.Surface, CircleShape)
+                                    .tvClickable(shape = CircleShape, scaleOnFocus = 1.05f) {
+                                        com.nothingtube.app.data.CustomProxyEngine.setIpStrategy(id)
+                                        NothingDpiProxy.clearDnsCache()
+                                        NetworkClient.evictAllConnections(prewarm = true)
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Text(lbl, color = Color.White, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 9.5.sp)
+                            }
+                        }
+                    }
+                }
                 Spacer(modifier = Modifier.height(10.dp))
 
                 Column(

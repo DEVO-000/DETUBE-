@@ -661,12 +661,18 @@ object InnerTubeFallback {
                     throw ce
                 } catch (t: Throwable) {
                     val rawErr = t.message ?: t.javaClass.simpleName
-                    if (!profile.supportsWebAuth && (
-                            rawErr.contains("не бот", ignoreCase = true) ||
-                            rawErr.contains("not a bot", ignoreCase = true) ||
-                            rawErr.contains("LOGIN_REQUIRED", ignoreCase = true)
-                        )
-                    ) {
+                    val onTunnel = isVpn || NothingDpiProxy.effectiveMode.value == "custom_proxy" || NothingDpiProxy.effectiveMode.value == "custom_vpn"
+                    val isBotOrBlocked = rawErr.contains("не бот", ignoreCase = true) ||
+                        rawErr.contains("not a bot", ignoreCase = true) ||
+                        rawErr.contains("LOGIN_REQUIRED", ignoreCase = true) ||
+                        rawErr.contains("UNPLAYABLE", ignoreCase = true) ||
+                        rawErr.contains("HTTP 403", ignoreCase = true)
+                    if (isBotOrBlocked && onTunnel) {
+                        brokenProfiles[profile.label] = System.currentTimeMillis()
+                        if (lastWorkingProfileLabel == profile.label) lastWorkingProfileLabel = null
+                        if (lastWorkingProfileVpn == profile.label) lastWorkingProfileVpn = null
+                        if (lastWorkingProfileDpi == profile.label) lastWorkingProfileDpi = null
+                    } else if (!profile.supportsWebAuth && isBotOrBlocked) {
                         botCheckDetectedAtMs = System.currentTimeMillis()
                         botCheckSignal.complete(Unit)
                     }

@@ -47,7 +47,10 @@ object NetworkClient {
             val addresses = Dns.SYSTEM.lookup(hostname)
             val v4 = addresses.filterIsInstance<Inet4Address>()
             val other = addresses.filter { it !is Inet4Address }
-            val ordered = if (v4.isNotEmpty()) v4 + other else addresses
+            val ordered = when (CustomProxyEngine.ipStrategy.value) {
+                "ipv6" -> if (other.isNotEmpty()) other + v4 else addresses
+                else -> if (v4.isNotEmpty()) v4 + other else addresses
+            }
             if (ordered.isNotEmpty()) {
                 if (dnsResultCache.size > 160) dnsResultCache.clear()
                 dnsResultCache[hostname] = ordered to now

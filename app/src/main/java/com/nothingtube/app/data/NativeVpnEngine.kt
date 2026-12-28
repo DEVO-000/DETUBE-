@@ -3,6 +3,8 @@ package com.nothingtube.app.data
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import java.io.BufferedReader
 import java.io.File
 import java.io.InputStreamReader
@@ -17,9 +19,11 @@ import java.util.concurrent.atomic.AtomicInteger
 object NativeVpnEngine {
     private const val CRED_ALPHABET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
     private const val RUN_CONFIG_NAME = "sb_run.json"
+    private const val MAX_SUB_BYTES = 512 * 1024
     private val secureRandom = SecureRandom()
     private val portCursor = AtomicInteger(31_100 + (System.currentTimeMillis() % 4_000L).toInt())
     private val spawnedProcesses = ConcurrentHashMap.newKeySet<Process>()
+    private val recentLogs = ArrayDeque<String>()
 
     @Volatile private var process: Process? = null
     @Volatile private var activeConfigFile: File? = null
@@ -31,6 +35,16 @@ object NativeVpnEngine {
         private set
     @Volatile var lastError: String? = null
         private set
+
+    private val subHttpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(12, TimeUnit.SECONDS)
+            .callTimeout(15, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
+    }
 
     fun resolveBinary(context: Context): File? {
         return try {
@@ -57,6 +71,33 @@ object NativeVpnEngine {
         return if (cur != null && cur.isAlive) activePort else 0
     }
 
+    fun getRecentCoreLogs(): List<String> = synchronized(recentLogs) { recentLogs.toList() }
+
+    private fun recordCoreLog(rawLine: String) {
+        val clean = SecureStorage.redactSensitive(rawLine.trim()).take(180)
+        if (clean.isBlank()) return
+        synchronized(recentLogs) {
+            recentLogs.addLast(clean)
+            while (recentLogs.size > 20) recentLogs.removeFirst()
+        }
+    }
+
+    private fun diagnoseCoreFailure(lines: List<String>): String {
+        val joined = lines.joinToString(" ").lowercase(java.util.Locale.US)
+        return when {
+            joined.contains("decode config") || joined.contains("unknown field") || joined.contains("parse") ->
+                "Ошибка конфига ядра (несовместимый параметр ключа)"
+            joined.contains("x509") || joined.contains("certificate") || joined.contains("tls") ->
+                "Отклонён TLS-сертификат сервера"
+            joined.contains("timeout") || joined.contains("deadline") ->
+                "Таймаут handshake — сервер не отвечает"
+            joined.contains("bind") || joined.contains("address already in use") ->
+                "Локальный порт занят — попробуй ещё раз"
+            lines.isNotEmpty() -> "Ядро sing-box: ${lines.last().take(90)}"
+            else -> "sing-box не смог запуститься — проверь формат ключа"
+        }
+    }
+
     fun openTunnel(targetHost: String, targetPort: Int, timeoutMs: Int = 8_000): Socket? {
         val p = getRunningPort()
         val u = sessionUser
@@ -69,17 +110,108 @@ object NativeVpnEngine {
         }
     }
 
+    suspend fun fetchSubscription(context: Context, rawUrl: String): Result<String> = withContext(Dispatchers.IO) {
+        val url = rawUrl.trim()
+        if (!url.startsWith("https://", ignoreCase = true)) {
+            return@withContext Result.failure(IllegalArgumentException("Разрешены только https:// подписки"))
+        }
+        val uas = listOf("v2rayNG/1.8.5", "sing-box/1.11.14")
+        var lastErr: Throwable? = null
+
+        for (ua in uas) {
+            val directBody = try {
+                fetchSubDirect(url, ua)
+            } catch (t: Throwable) {
+                lastErr = t
+                null
+            }
+            if (!directBody.isNullOrBlank() && !looksLikeHtml(directBody)) {
+                return@withContext Result.success(directBody)
+            }
+            if (!NothingDpiProxy.isVpnActive.value) {
+                val dpiBody = try {
+                    fetchSubViaByeDpi(context, url, ua)
+                } catch (t: Throwable) {
+                    lastErr = t
+                    null
+                }
+                if (!dpiBody.isNullOrBlank() && !looksLikeHtml(dpiBody)) {
+                    return@withContext Result.success(dpiBody)
+                }
+            }
+        }
+        Result.failure(IllegalStateException(lastErr?.message ?: "Сервер подписки вернул пустой ответ или HTML-страницу"))
+    }
+
+    private fun looksLikeHtml(raw: String): Boolean {
+        val head = raw.trimStart().take(120).lowercase(java.util.Locale.US)
+        return head.startsWith("<!doctype") || head.startsWith("<html") || head.startsWith("<head")
+    }
+
+    private fun fetchSubDirect(url: String, ua: String): String {
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", ua)
+            .header("Accept", "text/plain, */*")
+            .get()
+            .build()
+        subHttpClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
+            val ins = resp.body?.byteStream() ?: throw IllegalStateException("Пустой ответ")
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(8_192)
+            var total = 0
+            while (true) {
+                val n = ins.read(buf)
+                if (n <= 0) break
+                total += n
+                if (total > MAX_SUB_BYTES) throw IllegalStateException("Подписка превышает лимит 512 КБ")
+                out.write(buf, 0, n)
+            }
+            return String(out.toByteArray(), Charsets.UTF_8).trim()
+        }
+    }
+
+    private fun fetchSubViaByeDpi(context: Context, url: String, ua: String): String {
+        var port = NativeByeDpiEngine.getRunningPort()
+        var startedTemp = false
+        if (port <= 0 && NativeByeDpiEngine.isBinaryAvailable(context)) {
+            val preset = AppSettings.getPresetForNetwork(NothingDpiProxy.currentNetType())
+            port = NativeByeDpiEngine.hotSwap(context.applicationContext, preset)
+            startedTemp = port > 0
+        }
+        if (port <= 0) throw IllegalStateException("ByeDPI недоступен для загрузки подписки")
+        try {
+            val (code, body) = Socks5TlsClient.execute(
+                proxyPort = port,
+                method = "GET",
+                url = url,
+                accept = "text/plain, */*",
+                userAgent = ua,
+                maxResponseBytes = MAX_SUB_BYTES
+            )
+            if (code !in 200..299) throw IllegalStateException("HTTP $code (ByeDPI)")
+            return body.trim()
+        } finally {
+            if (startedTemp && CustomProxyEngine.getSavedBypassMode() == "custom_vpn" && !CustomProxyEngine.hybridModeEnabled.value) {
+                NativeByeDpiEngine.stop()
+            }
+        }
+    }
+
     @Synchronized
-    fun start(context: Context, rawKey: String, allowInsecureTls: Boolean): Int {
+    fun start(context: Context, rawKeyOrBundle: String, allowInsecureTls: Boolean, selectedIndex: Int = CustomProxyEngine.selectedVpnNodeIndex.value): Int {
         val appCtx = context.applicationContext
         stop()
         lastError = null
+        synchronized(recentLogs) { recentLogs.clear() }
         val bin = resolveBinary(appCtx) ?: run {
             lastError = "Модуль sing-box (libsingbox.so) недоступен в этой сборке"
             return 0
         }
-        val profile = VpnKeyParser.parse(rawKey, allowInsecureTls).getOrElse {
-            lastError = it.message ?: "Некорректный VPN-ключ"
+        val bundle = VpnKeyParser.parseBundle(rawKeyOrBundle, allowInsecureTls)
+        if (bundle.profiles.isEmpty()) {
+            lastError = bundle.firstError ?: "Некорректный VPN-ключ"
             return 0
         }
         val port = allocateFreePort()
@@ -89,20 +221,22 @@ object NativeVpnEngine {
         }
         val user = randomSecret(24)
         val pass = randomSecret(24)
-        val cfgJson = VpnKeyParser.buildSingBoxConfig(profile, port, user, pass)
+        val cfgJson = VpnKeyParser.buildSingBoxConfig(bundle.profiles, selectedIndex, port, user, pass)
         val cfgFile = writePrivateConfig(appCtx, RUN_CONFIG_NAME, cfgJson) ?: run {
             lastError = "Ошибка записи конфига"
             return 0
         }
-        val proc = launchSingBox(bin, cfgFile) ?: run {
+        val errCapture = ArrayList<String>()
+        val proc = launchSingBox(bin, cfgFile, errCapture) ?: run {
             cfgFile.delete()
             return 0
         }
-        if (!waitForSocksReady(proc, port, 3_200L)) {
+        if (!waitForSocksReady(proc, port, 3_600L)) {
             killProcess(proc)
             cfgFile.delete()
-            lastError = "sing-box не смог запуститься (проверь формат ключа)"
-            NetworkClient.log("sing-box: ошибка старта локального туннеля")
+            val diag = diagnoseCoreFailure(synchronized(errCapture) { errCapture.toList() })
+            lastError = diag
+            NetworkClient.log("sing-box: $diag")
             return 0
         }
         process = proc
@@ -110,7 +244,13 @@ object NativeVpnEngine {
         activePort = port
         sessionUser = user
         sessionPass = pass
-        NetworkClient.log("VPN-ключ запущен (${profile.protocol}, :$port)")
+        val modeTag = if (bundle.profiles.size > 1 && selectedIndex !in bundle.profiles.indices) {
+            "urltest (${bundle.profiles.size} узлов)"
+        } else {
+            val p = bundle.profiles.getOrElse(selectedIndex) { bundle.profiles.first() }
+            p.protocol
+        }
+        NetworkClient.log("VPN запущен: $modeTag (:$port)")
         return port
     }
 
@@ -129,43 +269,47 @@ object NativeVpnEngine {
         }
     }
 
-    suspend fun testVpnKey(context: Context, rawKey: String, allowInsecureTls: Boolean): String = withContext(Dispatchers.IO) {
+    suspend fun testVpnKey(context: Context, rawKeyOrBundle: String, allowInsecureTls: Boolean, selectedIndex: Int = CustomProxyEngine.selectedVpnNodeIndex.value): String = withContext(Dispatchers.IO) {
         val appCtx = context.applicationContext
         val bin = resolveBinary(appCtx)
             ?: return@withContext "Модуль VPN-ключей (libsingbox.so) недоступен в этой локальной сборке"
-        val profile = VpnKeyParser.parse(rawKey, allowInsecureTls).getOrElse {
-            return@withContext "Ошибка ключа: ${it.message ?: "неверный формат"}"
+        val bundle = VpnKeyParser.parseBundle(rawKeyOrBundle, allowInsecureTls)
+        if (bundle.profiles.isEmpty()) {
+            return@withContext "Ошибка ключа: ${bundle.firstError ?: "неверный формат"}"
         }
         val testPort = allocateFreePort()
         if (testPort <= 0) return@withContext "Не удалось выделить порт для теста"
         val u = randomSecret(24)
         val pw = randomSecret(24)
-        val cfgJson = VpnKeyParser.buildSingBoxConfig(profile, testPort, u, pw)
+        val cfgJson = VpnKeyParser.buildSingBoxConfig(bundle.profiles, selectedIndex, testPort, u, pw)
         val testCfg = writePrivateConfig(appCtx, "sb_test_${System.currentTimeMillis()}.json", cfgJson)
             ?: return@withContext "Ошибка подготовки тестового конфига"
         var testProc: Process? = null
+        val errCapture = ArrayList<String>()
         try {
-            testProc = launchSingBox(bin, testCfg)
+            testProc = launchSingBox(bin, testCfg, errCapture)
                 ?: return@withContext "Не удалось запустить sing-box"
-            if (!waitForSocksReady(testProc, testPort, 3_500L)) {
-                return@withContext "Ядро sing-box не запустилось — проверь параметры ключа"
+            if (!waitForSocksReady(testProc, testPort, 3_800L)) {
+                return@withContext diagnoseCoreFailure(synchronized(errCapture) { errCapture.toList() })
             }
-            val (ytOk, ytMs) = CustomProxyEngine.probeHttpsOverTunnel(
-                { h, p -> CustomProxyEngine.openSocks5Tunnel("127.0.0.1", testPort, u, pw, h, p, 8_000) },
-                "www.youtube.com"
-            )
-            if (!ytOk) return@withContext "Туннель поднят, но YouTube не ответил"
+            val opener: (String, Int) -> Socket = { h, p ->
+                CustomProxyEngine.openSocks5Tunnel("127.0.0.1", testPort, u, pw, h, p, 8_500)
+            }
+            val (ytOk, ytMs) = CustomProxyEngine.probeHttpsOverTunnel(opener, "www.youtube.com")
+            if (!ytOk) return@withContext "Туннель поднят, но YouTube не ответил (${diagnoseCoreFailure(synchronized(errCapture) { errCapture.toList() })})"
             val (gvOk, gvMs) = try {
-                CustomProxyEngine.probeHttpsOverTunnel(
-                    { h, p -> CustomProxyEngine.openSocks5Tunnel("127.0.0.1", testPort, u, pw, h, p, 8_000) },
-                    "manifest.googlevideo.com"
-                )
+                CustomProxyEngine.probeHttpsOverTunnel(opener, "manifest.googlevideo.com")
             } catch (_: Throwable) {
                 false to 0L
             }
-            if (gvOk) "YouTube ${ytMs} мс • Видео OK (${gvMs} мс)" else "YouTube ${ytMs} мс • Видео ограничено"
+            val banWarn = CustomProxyEngine.probeYouTubeIpBanOverTunnel(opener)
+            when {
+                banWarn != null -> banWarn
+                gvOk -> "YouTube ${ytMs} мс • Видео OK (${gvMs} мс)"
+                else -> "YouTube ${ytMs} мс • Видео ограничено"
+            }
         } catch (t: Throwable) {
-            "Ошибка теста VPN: ${SecureStorage.redactSensitive(t.message ?: t.javaClass.simpleName).take(80)}"
+            "Ошибка теста VPN: ${SecureStorage.redactSensitive(t.message ?: t.javaClass.simpleName).take(85)}"
         } finally {
             if (testProc != null) killProcess(testProc)
             try { testCfg.delete() } catch (_: Throwable) {}
@@ -187,7 +331,7 @@ object NativeVpnEngine {
         }
     }
 
-    private fun launchSingBox(bin: File, configFile: File): Process? {
+    private fun launchSingBox(bin: File, configFile: File, errCapture: MutableList<String>): Process? {
         return try {
             val proc = ProcessBuilder(bin.absolutePath, "run", "-c", configFile.absolutePath)
                 .redirectErrorStream(true)
@@ -196,13 +340,20 @@ object NativeVpnEngine {
             Thread({
                 try {
                     BufferedReader(InputStreamReader(proc.inputStream)).use { br ->
-                        while (br.readLine() != null) {
-                            // Дренаж stdout/stderr без записи секретов в лог
+                        while (true) {
+                            val line = br.readLine() ?: break
+                            val safe = SecureStorage.redactSensitive(line.trim()).take(180)
+                            if (safe.isNotBlank()) {
+                                recordCoreLog(safe)
+                                synchronized(errCapture) {
+                                    if (errCapture.size < 20) errCapture.add(safe)
+                                }
+                            }
                         }
                     }
                 } catch (_: Throwable) {
                 }
-            }, "SingBox-Drain").apply {
+            }, "SingBox-Log").apply {
                 isDaemon = true
                 start()
             }

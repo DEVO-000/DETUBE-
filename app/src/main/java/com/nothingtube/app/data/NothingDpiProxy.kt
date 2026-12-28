@@ -109,6 +109,8 @@ object NothingDpiProxy {
     @Volatile
     private var preferDohForTargets: Boolean = false
 
+    private val hybridFallbackHosts = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
     fun recordObservedMediaNode(host: String) {
         val low = host.lowercase(Locale.US)
         if (low.endsWith(".googlevideo.com") && low.contains("---sn-")) {
@@ -404,6 +406,7 @@ object NothingDpiProxy {
         val resetNeeded = modeChanged || networkChanged || netTypeChanged
         if (resetNeeded) {
             preferDohForTargets = false
+            hybridFallbackHosts.clear()
             dnsCache.evictAll()
             YouTubeRepository.clearStreamCache()
             InnerTubeFallback.lastWorkingProfileLabel = null
@@ -468,14 +471,21 @@ object NothingDpiProxy {
                 verifyJob?.cancel()
                 verifyJob = null
                 consecutiveFailures.set(0)
-                NativeByeDpiEngine.stop()
                 NativeVpnEngine.stop()
+                val ctx = appContext
+                val hybridOn = CustomProxyEngine.hybridModeEnabled.value && !vpn
+                if (!hybridOn) NativeByeDpiEngine.stop()
                 val httpPort = ensureServerStarted()
                 if (httpPort > 0) desiredWebViewRule = "http://127.0.0.1:$httpPort"
                 val routeTag = if (CustomProxyEngine.routeAllTraffic.value) "#all" else "#yt"
                 if (lastAppliedWebViewRule != "$desiredWebViewRule$routeTag") {
                     lastAppliedWebViewRule = "$desiredWebViewRule$routeTag"
                     applyWebViewProxyRule(desiredWebViewRule)
+                }
+                if (hybridOn && ctx != null) {
+                    autoScope.launch {
+                        NativeByeDpiEngine.hotSwap(ctx, AppSettings.getPresetForNetwork(netType))
+                    }
                 }
                 if (resetNeeded) {
                     NetworkClient.evictAllConnections(prewarm = true)
@@ -485,8 +495,9 @@ object NothingDpiProxy {
                 verifyJob?.cancel()
                 verifyJob = null
                 consecutiveFailures.set(0)
-                NativeByeDpiEngine.stop()
                 val ctx = appContext
+                val hybridOn = CustomProxyEngine.hybridModeEnabled.value && !vpn
+                if (!hybridOn) NativeByeDpiEngine.stop()
                 val httpPort = ensureServerStarted()
                 if (httpPort > 0) desiredWebViewRule = "http://127.0.0.1:$httpPort"
                 val routeTag = if (CustomProxyEngine.routeAllTraffic.value) "#all" else "#yt"
@@ -498,7 +509,10 @@ object NothingDpiProxy {
                     autoScope.launch {
                         val rawKey = CustomProxyEngine.getSavedVpnKeyRaw()
                         if (rawKey.isNotBlank() && activeMode == "custom_vpn") {
-                            NativeVpnEngine.start(ctx, rawKey, CustomProxyEngine.allowInsecureTls.value)
+                            NativeVpnEngine.start(ctx, rawKey, CustomProxyEngine.allowInsecureTls.value, CustomProxyEngine.selectedVpnNodeIndex.value)
+                        }
+                        if (hybridOn) {
+                            NativeByeDpiEngine.hotSwap(ctx, AppSettings.getPresetForNetwork(netType))
                         }
                         if (resetNeeded) {
                             NetworkClient.evictAllConnections(prewarm = true)
@@ -564,9 +578,14 @@ object NothingDpiProxy {
     }
 
     fun reportVideo16kStall(host: String) {
-        if (activeMode != "native_byedpi" || _isVpnActive.value || loginBypassPaused) return
         val clean = host.trim().lowercase(Locale.US)
         if (clean.isBlank() || !clean.contains("googlevideo.com")) return
+        if ((activeMode == "custom_proxy" || activeMode == "custom_vpn") && CustomProxyEngine.hybridModeEnabled.value) {
+            hybridFallbackHosts.add(clean)
+            NetworkClient.log("Гибрид: 16КБ на $clean -> перевод видеоузла в VPN/Прокси")
+            return
+        }
+        if (activeMode != "native_byedpi" || _isVpnActive.value || loginBypassPaused) return
         InnerTubeFallback.clearVerifiedHosts()
         InnerTubeFallback.lastWorkingProfileLabel = null
         YouTubeRepository.clearStreamCache()
@@ -964,38 +983,41 @@ object NothingDpiProxy {
 
     private fun resolveViaDoh(host: String): InetAddress? {
         if (!strictHostRegex.matches(host)) return null
-        val endpoints = listOf(
-            "https://94.140.14.14/resolve?name=$host&type=A",
-            "https://8.8.8.8/resolve?name=$host&type=A",
-            "https://8.8.4.4/resolve?name=$host&type=A",
-            "https://9.9.9.9:5053/dns-query?name=$host&type=A",
-            "https://1.1.1.1/dns-query?name=$host&type=A"
-        )
-        for (ep in endpoints) {
-            try {
-                val conn = java.net.URL(ep)
-                    .openConnection(Proxy.NO_PROXY) as javax.net.ssl.HttpsURLConnection
-                conn.connectTimeout = 1_800
-                conn.readTimeout = 1_800
-                conn.setRequestProperty("Accept", "application/dns-json")
+        val wantV6 = CustomProxyEngine.ipStrategy.value == "ipv6"
+        val qTypes = if (wantV6) listOf("AAAA" to 28, "A" to 1) else listOf("A" to 1)
+        for ((qType, ansCode) in qTypes) {
+            val endpoints = listOf(
+                "https://94.140.14.14/resolve?name=$host&type=$qType",
+                "https://8.8.8.8/resolve?name=$host&type=$qType",
+                "https://9.9.9.9:5053/dns-query?name=$host&type=$qType",
+                "https://1.1.1.1/dns-query?name=$host&type=$qType"
+            )
+            for (ep in endpoints) {
                 try {
-                    if (conn.responseCode !in 200..299) continue
-                    val raw = conn.inputStream.bufferedReader().use { it.readText() }
-                    val answers = org.json.JSONObject(raw).optJSONArray("Answer") ?: continue
-                    for (i in 0 until answers.length()) {
-                        val item = answers.optJSONObject(i) ?: continue
-                        if (item.optInt("type", 0) == 1) {
-                            val ip = item.optString("data", "").trim()
-                            if (ip.isNotBlank()) {
-                                val parsed = InetAddress.getByName(ip)
-                                if (!isBogusIpv4(parsed)) return parsed
+                    val conn = java.net.URL(ep)
+                        .openConnection(Proxy.NO_PROXY) as javax.net.ssl.HttpsURLConnection
+                    conn.connectTimeout = 1_800
+                    conn.readTimeout = 1_800
+                    conn.setRequestProperty("Accept", "application/dns-json")
+                    try {
+                        if (conn.responseCode !in 200..299) continue
+                        val raw = conn.inputStream.bufferedReader().use { it.readText() }
+                        val answers = org.json.JSONObject(raw).optJSONArray("Answer") ?: continue
+                        for (i in 0 until answers.length()) {
+                            val item = answers.optJSONObject(i) ?: continue
+                            if (item.optInt("type", 0) == ansCode) {
+                                val ip = item.optString("data", "").trim()
+                                if (ip.isNotBlank()) {
+                                    val parsed = InetAddress.getByName(ip)
+                                    if (!isBogusIpv4(parsed)) return parsed
+                                }
                             }
                         }
+                    } finally {
+                        conn.disconnect()
                     }
-                } finally {
-                    conn.disconnect()
+                } catch (_: Throwable) {
                 }
-            } catch (_: Throwable) {
             }
         }
         return null
@@ -1008,21 +1030,21 @@ object NothingDpiProxy {
             return cached.first
         }
         val preferDoh = isSniTargetHost(host) || (lastFailedMediaNode != null && host.equals(lastFailedMediaNode, ignoreCase = true))
-        val resolved = if (preferDoh) {
-            resolveViaDoh(host) ?: try {
-                val addrs = InetAddress.getAllByName(host)
-                val v4 = addrs.firstOrNull { it is Inet4Address } ?: addrs.firstOrNull()
-                if (!isBogusIpv4(v4)) v4 else null
-            } catch (_: Throwable) { null }
-        } else {
-            val sysAddr = try {
-                val addrs = InetAddress.getAllByName(host)
-                val v4 = addrs.firstOrNull { it is Inet4Address } ?: addrs.firstOrNull()
-                if (!isBogusIpv4(v4)) v4 else null
-            } catch (_: Throwable) {
-                null
+        fun pickSystemAddr(): InetAddress? = try {
+            val addrs = InetAddress.getAllByName(host)
+            val chosen = if (CustomProxyEngine.ipStrategy.value == "ipv6") {
+                addrs.firstOrNull { it is java.net.Inet6Address } ?: addrs.firstOrNull()
+            } else {
+                addrs.firstOrNull { it is Inet4Address } ?: addrs.firstOrNull()
             }
-            sysAddr ?: resolveViaDoh(host)
+            if (!isBogusIpv4(chosen)) chosen else null
+        } catch (_: Throwable) {
+            null
+        }
+        val resolved = if (preferDoh) {
+            resolveViaDoh(host) ?: pickSystemAddr()
+        } else {
+            pickSystemAddr() ?: resolveViaDoh(host)
         }
         if (resolved != null) {
             dnsCache.put(host, resolved to now)
@@ -1034,6 +1056,27 @@ object NothingDpiProxy {
     private fun connectUpstream(host: String, port: Int, isMediaHost: Boolean): Socket? {
         if (isBlockedTargetHost(host)) return null
         val sockBuf = if (isMediaHost) 524_288 else 262_144
+        val isTunnelMode = activeMode == "custom_proxy" || activeMode == "custom_vpn"
+        val lowHost = host.lowercase(Locale.US)
+        val tryHybridByeDpi = isTunnelMode &&
+            CustomProxyEngine.hybridModeEnabled.value &&
+            !_isVpnActive.value &&
+            lowHost.contains("googlevideo.com") &&
+            !hybridFallbackHosts.contains(lowHost)
+        if (tryHybridByeDpi) {
+            val byePort = NativeByeDpiEngine.getRunningPort()
+            val mediaAddr = resolveHostFast(host)
+            if (byePort > 0 && mediaAddr != null && !isBogusIpv4(mediaAddr)) {
+                try {
+                    return NativeByeDpiEngine.openSocks5Tunnel(byePort, host, port, mediaAddr, 4_500).apply {
+                        receiveBufferSize = sockBuf
+                        sendBufferSize = sockBuf
+                    }
+                } catch (_: Throwable) {
+                    hybridFallbackHosts.add(lowHost)
+                }
+            }
+        }
         if (activeMode == "custom_proxy" && (CustomProxyEngine.routeAllTraffic.value || isSniTargetHost(host))) {
             return CustomProxyEngine.openSavedProxyTunnel(host, port, 9_000)?.apply {
                 receiveBufferSize = sockBuf
@@ -1046,7 +1089,7 @@ object NothingDpiProxy {
                 val ctx = appContext
                 val key = CustomProxyEngine.getSavedVpnKeyRaw()
                 if (ctx != null && key.isNotBlank()) {
-                    sbPort = NativeVpnEngine.start(ctx, key, CustomProxyEngine.allowInsecureTls.value)
+                    sbPort = NativeVpnEngine.start(ctx, key, CustomProxyEngine.allowInsecureTls.value, CustomProxyEngine.selectedVpnNodeIndex.value)
                 }
             }
             if (sbPort > 0) {

@@ -988,6 +988,7 @@ private fun NothingTubeApp() {
     var feedError by remember { mutableStateOf<String?>(null) }
     var feedRefreshNonce by remember { mutableStateOf(0) }
     var lastFeedLoadedAtMs by remember { mutableStateOf(if (AppSessionCache.feedItems.isNotEmpty()) System.currentTimeMillis() else 0L) }
+    var lastHomeRefreshCont by remember(isLoggedIn) { mutableStateOf<String?>(null) }
     val shownFeedKeys = remember { HashSet<String>() }
     val dpiReconnectState by com.nothingtube.app.data.DpiAutoReconnect.state.collectAsState()
     LaunchedEffect(dpiReconnectState.reconnectedNonce) {
@@ -1135,47 +1136,71 @@ private fun NothingTubeApp() {
         feedError = null
         feedNextPage = null
         feedContinuation = null
-        suspend fun prioritizeFreshVideos(raw: List<VideoCardItem>): List<VideoCardItem> {
+        suspend fun prioritizeFreshVideos(raw: List<VideoCardItem>, pageCont: String? = null): List<VideoCardItem> {
             if (raw.isEmpty() || feedRefreshNonce <= 0) return raw
             val watchedMap = WatchHistoryManager.buildProgressMap(WatchHistoryManager.history.value)
             val seenInBatch = HashSet<String>()
             val unseen = ArrayList<VideoCardItem>()
             val previouslyShown = ArrayList<VideoCardItem>()
-            for (item in raw) {
-                val k = WatchHistoryManager.canonicalKey(item.url)
-                if (!seenInBatch.add(k)) continue
-                if (k !in shownFeedKeys && (watchedMap[k] ?: 0f) < 0.72f) unseen.add(item) else previouslyShown.add(item)
+            fun absorb(list: List<VideoCardItem>) {
+                for (item in list) {
+                    val k = WatchHistoryManager.canonicalKey(item.url)
+                    if (!seenInBatch.add(k)) continue
+                    if (k !in shownFeedKeys && (watchedMap[k] ?: 0f) < 0.72f) unseen.add(item) else previouslyShown.add(item)
+                }
             }
-            if (unseen.size < 6 && selectedCategory != "ИСТОРИЯ") {
+            absorb(raw)
+            if (unseen.size < 14 && selectedCategory == "РЕКОМЕНДАЦИИ" && isLoggedIn && !pageCont.isNullOrBlank()) {
                 try {
-                    val seeds = (raw.take(6) + feedItems.take(6)).map { it.url }.distinct()
-                    val (extra, _) = GoogleSyncApi.fetchInfiniteRecommendations(
-                        seenKeys = shownFeedKeys + seenInBatch,
-                        step = feedRefreshNonce,
-                        category = selectedCategory,
-                        seedVideoUrls = seeds
-                    )
-                    for (e in extra) {
-                        val k = WatchHistoryManager.canonicalKey(e.url)
-                        if (seenInBatch.add(k)) unseen.add(0, e)
+                    val nextPage = YouTubeAccountApi.fetchHomeFeed(pageCont)
+                    if (nextPage.items.isNotEmpty()) {
+                        absorb(nextPage.items)
+                        lastHomeRefreshCont = nextPage.continuation
+                        feedContinuation = nextPage.continuation
                     }
                 } catch (_: Throwable) {
                 }
             }
-            return (unseen + previouslyShown).ifEmpty { raw }
+            if (unseen.size < 14 && selectedCategory != "ИСТОРИЯ") {
+                val seeds = (raw.take(8) + feedItems.take(8)).map { it.url }.distinct()
+                for (attempt in 0 until 2) {
+                    if (unseen.size >= 16) break
+                    try {
+                        val (extra, _) = GoogleSyncApi.fetchInfiniteRecommendations(
+                            seenKeys = shownFeedKeys + seenInBatch,
+                            step = feedRefreshNonce * 2 + attempt,
+                            category = selectedCategory,
+                            seedVideoUrls = seeds
+                        )
+                        for (e in extra) {
+                            val k = WatchHistoryManager.canonicalKey(e.url)
+                            if (seenInBatch.add(k)) unseen.add(e)
+                        }
+                    } catch (_: Throwable) {
+                    }
+                }
+            }
+            return if (unseen.size >= 8) unseen else (unseen + previouslyShown).ifEmpty { raw }
         }
         try {
             when {
                 selectedCategory == "РЕКОМЕНДАЦИИ" && isLoggedIn -> {
-                    val page = YouTubeAccountApi.fetchHomeFeed()
-                    if (page.items.isNotEmpty()) {
-                        feedItems = prioritizeFreshVideos(page.items)
-                        feedContinuation = page.continuation
+                    val firstPage = if (feedRefreshNonce > 0 && !lastHomeRefreshCont.isNullOrBlank()) {
+                        val contRes = YouTubeAccountApi.fetchHomeFeed(lastHomeRefreshCont)
+                        if (contRes.items.isNotEmpty()) contRes else YouTubeAccountApi.fetchHomeFeed()
+                    } else {
+                        YouTubeAccountApi.fetchHomeFeed()
+                    }
+                    if (firstPage.items.isNotEmpty()) {
+                        lastHomeRefreshCont = firstPage.continuation
+                        feedContinuation = firstPage.continuation
+                        feedItems = prioritizeFreshVideos(firstPage.items, firstPage.continuation)
                     } else {
                         val gHome = GoogleSyncApi.fetchGoogleHomeRecommendations()
                         if (gHome != null && gHome.videos.isNotEmpty()) {
-                            feedItems = prioritizeFreshVideos(gHome.videos)
+                            lastHomeRefreshCont = gHome.continuation
                             feedContinuation = gHome.continuation
+                            feedItems = prioritizeFreshVideos(gHome.videos, gHome.continuation)
                         } else {
                             val fallbackQuery = GoogleSyncApi.buildFreshCategoryQuery("РЕКОМЕНДАЦИИ", feedRefreshNonce)
                             feedQuery = fallbackQuery
@@ -1226,8 +1251,11 @@ private fun NothingTubeApp() {
             isPullRefreshingFeed = false
             if (feedItems.isNotEmpty()) {
                 lastFeedLoadedAtMs = System.currentTimeMillis()
-                feedItems.take(20).forEach { shownFeedKeys.add(WatchHistoryManager.canonicalKey(it.url)) }
-                if (shownFeedKeys.size > 240) shownFeedKeys.clear()
+                feedItems.take(30).forEach { shownFeedKeys.add(WatchHistoryManager.canonicalKey(it.url)) }
+                if (shownFeedKeys.size > 400) shownFeedKeys.clear()
+                if (softRefresh) {
+                    try { feedListState.scrollToItem(0) } catch (_: Throwable) {}
+                }
                 AppSessionCache.cachedCategory = selectedCategory
                 AppSessionCache.cachedLoggedIn = isLoggedIn
                 AppSessionCache.feedItems = feedItems
@@ -2908,8 +2936,15 @@ private fun NothingTubeApp() {
                             canPull = { feedListState.firstVisibleItemIndex == 0 && feedListState.firstVisibleItemScrollOffset == 0 },
                             onRefresh = {
                                 if (!isPullRefreshingFeed && !feedLoading) {
-                                    feedItems.take(30).forEach { shownFeedKeys.add(WatchHistoryManager.canonicalKey(it.url)) }
-                                    if (shownFeedKeys.size > 240) shownFeedKeys.clear()
+                                    (feedItems + extraFeedItems.take(20)).forEach { shownFeedKeys.add(WatchHistoryManager.canonicalKey(it.url)) }
+                                    if (shownFeedKeys.size > 400) shownFeedKeys.clear()
+                                    extraFeedItems = emptyList()
+                                    AppSessionCache.extraFeedItems = emptyList()
+                                    extraFeedStep = 0
+                                    AppSessionCache.extraFeedStep = 0
+                                    extraFeedGoogleCont = null
+                                    AppSessionCache.extraFeedGoogleCont = null
+                                    consecutiveEmptyFeedSteps = 0
                                     isPullRefreshingFeed = true
                                     feedRefreshNonce++
                                 }
