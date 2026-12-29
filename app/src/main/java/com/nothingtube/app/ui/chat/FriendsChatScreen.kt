@@ -176,11 +176,11 @@ fun FriendsChatScreen(
     val imeOpen = WindowInsets.ime.getBottom(density) > 0
     val bottomPad = if (hasMiniPlayer) 238.dp else 108.dp
     val chatBottomPad = if (imeOpen) 8.dp else bottomPad
-    val glassCardBg = if (isLight) Color(0xF2FFFFFF) else Color(0xCC14161F)
+    val glassCardBg = if (isLight) Color(0xFFFFFFFF) else Color(0xFF191A1D)
     val glassBorder = remember(isLight) {
         Brush.verticalGradient(
-            if (isLight) listOf(Color(0xFFD5D5E2), Color(0xFFE6E6EF))
-            else listOf(Color(0x30FFFFFF), Color(0x10FFFFFF))
+            if (isLight) listOf(Color(0xFFE6E6E2), Color(0xFFE6E6E2))
+            else listOf(Color(0xFF26272B), Color(0xFF26272B))
         )
     }
 
@@ -723,17 +723,17 @@ fun FriendsChatScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .background(NothingColors.Red)
+                                .background(if (isLight) Color(0xFF141518) else Color.White)
                                 .bounceClickable(scaleDown = 0.94f) { showAddPanel = !showAddPanel }
-                                .padding(horizontal = 12.dp, vertical = 7.dp)
+                                .padding(horizontal = 13.dp, vertical = 8.dp)
                         ) {
-                            Icon(Icons.Rounded.PersonAdd, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                            Icon(Icons.Rounded.PersonAdd, contentDescription = null, tint = if (isLight) Color.White else Color(0xFF121316), modifier = Modifier.size(15.dp))
                             Spacer(modifier = Modifier.width(5.dp))
                             Text(
                                 text = "Добавить",
-                                color = Color.White,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 11.5.sp
+                                color = if (isLight) Color.White else Color(0xFF121316),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp
                             )
                         }
                     }

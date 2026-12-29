@@ -1794,13 +1794,6 @@ private fun NothingTubeApp() {
                         )
                     )
             )
-        } else if (!isTvUi && !isYoutubePreset && selectedTab != "shorts" && !isPlayerFullscreenOverlayNow && activeShortsItems.isEmpty() && effectiveTopGlow) {
-            com.nothingtube.app.ui.components.PremiumAuroraBackdrop(
-                artTheme = parallaxArtTheme,
-                accent = NothingColors.Red,
-                isLight = NothingColors.isLightTheme,
-                liteMode = liteModeEnabled || turboScrollEnabled
-            )
         }
         if (showNewYearNow) {
             com.nothingtube.app.ui.components.NewYearSnowfallOverlay(
@@ -2788,14 +2781,8 @@ private fun NothingTubeApp() {
 
                         }
                     }
-                    val hdrBtnFill = if (isYoutubePreset) Color.Transparent else if (NothingColors.isLightTheme) Color(0xEBFFFFFF) else Color(0xA6191B24)
-                    val hdrBtnRim = androidx.compose.ui.graphics.Brush.verticalGradient(
-                        when {
-                            isYoutubePreset -> listOf(Color.Transparent, Color.Transparent)
-                            NothingColors.isLightTheme -> listOf(Color(0xFFD8DDE8), Color(0xFFECEFF5))
-                            else -> listOf(Color(0x3DFFFFFF), Color(0x0EFFFFFF))
-                        }
-                    )
+                    val hdrBtnFill = if (isYoutubePreset) Color.Transparent else if (NothingColors.isLightTheme) Color(0xFFE9E9E6) else Color(0xFF1E1F23)
+                    val hdrBtnRim = androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent))
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -4121,23 +4108,6 @@ private fun NothingTubeApp() {
         }
         if (!isSearchOpen && !showSideRail && !isTvUi && navBarPosition == "bottom" && !(isYoutubePreset && selectedTab == "system")) {
             val isEdgeBar = effectiveNavStyle == "dock" || effectiveNavStyle == "youtube"
-            if (!isEdgeBar && selectedTab != "shorts") {
-                val scrimBase = if (NothingColors.isLightTheme) Color(0xFFF2F2F7) else Color(0xFF05060A)
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .height(118.dp)
-                        .background(
-                            androidx.compose.ui.graphics.Brush.verticalGradient(
-                                0f to Color.Transparent,
-                                0.42f to scrimBase.copy(alpha = 0.45f),
-                                0.78f to scrimBase.copy(alpha = 0.84f),
-                                1f to scrimBase.copy(alpha = 0.95f)
-                            )
-                        )
-                )
-            }
             CustomMainNavBar(
                 activeTab = selectedTab,
                 tabOrder = navTabOrder,

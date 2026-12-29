@@ -871,18 +871,6 @@ fun SettingsScreen(
                             }
                         }
                         item {
-                            GroupLabel("Живые 4K-сцены (Aurora)", sectionAccent, isYtMode)
-                            AuroraScenePickerCard(
-                                accent = switchAccent,
-                                isLight = isLight,
-                                hasCustomWall = hasWall,
-                                onSelected = { title ->
-                                    if (hasWall) AppSettings.setWallpaperPath("")
-                                    statusNote = "Активна сцена «$title»"
-                                }
-                            )
-                        }
-                        item {
                             GroupLabel("Обои и эффекты", sectionAccent, isYtMode)
                             AdaptiveGroupContainer(isYtMode, isLight) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(14.dp)) {
@@ -1088,17 +1076,17 @@ fun SettingsScreen(
                     item {
                         GroupLabel("Разрешение видео и аудио", sectionAccent, isYtMode)
                         AdaptiveGroupContainer(isYtMode, isLight) {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(14.dp)) {
-                                Text(if (isTvSettings) "Качество видео" else "По Wi-Fi", color = secondaryFg, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(vertical = 14.dp)) {
+                                Text(if (isTvSettings) "Качество видео" else "По Wi-Fi", color = secondaryFg, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(horizontal = 14.dp))
+                                LazyRow(contentPadding = PaddingValues(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                     items(listOf(0 to "Авто", 2160 to "4K", 1440 to "2K", 1080 to "1080p", 720 to "720p", 480 to "480p")) { (h, lbl) ->
                                         AdaptiveChip(lbl, wifiQ == h, switchAccent, isLight, isYtMode) { AppSettings.setWifiQualityHeight(h) }
                                     }
                                 }
                                 if (!isTvSettings) {
                                     Spacer(modifier = Modifier.height(2.dp))
-                                    Text("По мобильной сети (4G/5G)", color = secondaryFg, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
-                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text("По мобильной сети (4G/5G)", color = secondaryFg, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(horizontal = 14.dp))
+                                    LazyRow(contentPadding = PaddingValues(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                         items(listOf(0 to "Авто", 1080 to "1080p", 720 to "720p", 480 to "480p", 360 to "360p")) { (h, lbl) ->
                                             AdaptiveChip(lbl, mobileQ == h, switchAccent, isLight, isYtMode) { AppSettings.setMobileQualityHeight(h) }
                                         }
@@ -1152,9 +1140,9 @@ fun SettingsScreen(
                             }
                             AdaptiveSwitchRow("Лёгкий режим (Lite)", "Меньше RAM и тяжёлых анимаций", liteMode, primaryFg, secondaryFg, switchAccent) { AppSettings.applyPerformancePreset(it) }
                             AdaptiveDivider(isYtMode, isLight, indented = false)
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(14.dp)) {
-                                Text("Частота кадров экрана", color = secondaryFg, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 14.dp)) {
+                                Text("Частота кадров экрана", color = secondaryFg, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(horizontal = 14.dp))
+                                LazyRow(contentPadding = PaddingValues(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                     items(availFps) { hz ->
                                         AdaptiveChip(AppSettings.fpsLabel(hz), targetFps == hz, switchAccent, isLight, isYtMode) { AppSettings.setTargetFps(hz) }
                                     }
@@ -1852,7 +1840,6 @@ private fun MainSettingsHub(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(if (isMainScrolled) (if (isLight) Color(0xD9FFFFFF) else Color(0xB80A0C12)) else Color.Transparent)
                     .padding(start = 18.dp, end = 16.dp, top = hdrTopPad, bottom = 6.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
@@ -2309,10 +2296,10 @@ private fun AdaptiveDivider(isYtMode: Boolean, isLight: Boolean, indented: Boole
 
 @Composable
 private fun InsetGroupCard(isLight: Boolean, content: @Composable ColumnScope.() -> Unit) {
-    val fill = if (isLight) Color(0xF0FFFFFF) else Color(0xCC14161F)
-    val rim = if (isLight) BorderStroke(0.6.dp, Color(0xFFE5E5EA)) else BorderStroke(0.75.dp, androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0x33FFFFFF), Color(0x0DFFFFFF))))
+    val fill = if (isLight) Color(0xFFFFFFFF) else Color(0xFF191A1D)
+    val rim = if (isLight) BorderStroke(0.6.dp, Color(0xFFE6E6E2)) else null
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(24.dp),
         color = fill,
         border = rim,
         modifier = Modifier.fillMaxWidth()
@@ -2323,7 +2310,7 @@ private fun InsetGroupCard(isLight: Boolean, content: @Composable ColumnScope.()
 
 @Composable
 private fun InsetDivider(isLight: Boolean, indented: Boolean = true) {
-    Box(modifier = Modifier.fillMaxWidth().padding(start = if (indented) 60.dp else 16.dp, end = 0.dp).height(0.5.dp).background(if (isLight) Color(0xFFE5E5EA) else Color(0x1EFFFFFF)))
+    Box(modifier = Modifier.fillMaxWidth().padding(start = if (indented) 62.dp else 16.dp, end = 16.dp).height(0.6.dp).background(if (isLight) Color(0xFFE8E8E4) else Color(0xFF25262A)))
 }
 
 @Composable
@@ -2357,28 +2344,18 @@ private fun AdaptiveNavRow(
             )
             Spacer(modifier = Modifier.width(16.dp))
         } else {
-            val baseCol = if (tint.luminance() > 0.78f || tint == Color(0xFFC6CBD6) || tint == Color(0xFF3E4350)) {
-                if (isLight) Color(0xFF7A7E8A) else Color(0xFF565A66)
-            } else tint
-            val deepCol = Color(
-                red = (baseCol.red * 0.72f).coerceIn(0f, 1f),
-                green = (baseCol.green * 0.72f).coerceIn(0f, 1f),
-                blue = (baseCol.blue * 0.78f).coerceIn(0f, 1f),
-                alpha = 1f
-            )
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(31.dp)
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(baseCol, deepCol)))
-                    .border(0.6.dp, Color(0x45FFFFFF), RoundedCornerShape(9.dp))
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (isLight) Color(0xFFE9E9E6) else Color(0xFF25262A))
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(17.dp)
+                    tint = if (isLight) Color(0xFF191A1D) else Color(0xFFE4E5E9),
+                    modifier = Modifier.size(19.dp)
                 )
             }
             Spacer(modifier = Modifier.width(13.dp))
@@ -2445,11 +2422,11 @@ private fun AdaptiveActionRow(title: String, subtitle: String, actionLabel: Stri
             modifier = Modifier
                 .tvFocusOutline(shape = CircleShape, scaleOnFocus = 1.05f, borderWidth = 1.8.dp)
                 .clip(CircleShape)
-                .background(if (isLight) Color(0xFFE5E5EA) else Color(0xFF2C2C2E))
+                .background(if (isLight) Color(0xFFE9E9E6) else Color(0xFF28292E))
                 .bounceClickable(scaleDown = 0.94f, onClick = onAction)
                 .padding(horizontal = 14.dp, vertical = 7.dp)
         ) {
-            Text(actionLabel, color = Color(0xFF0A84FF), fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1, softWrap = false)
+            Text(actionLabel, color = primaryFg, fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp, maxLines = 1, softWrap = false)
         }
     }
 }
@@ -2457,32 +2434,27 @@ private fun AdaptiveActionRow(title: String, subtitle: String, actionLabel: Stri
 @Composable
 private fun AdaptiveChip(label: String, selected: Boolean, accent: Color, isLight: Boolean, isYtMode: Boolean, onClick: () -> Unit) {
     val bg = when {
-        isYtMode && selected && isLight -> Color(0xFF0F0F0F)
-        isYtMode && selected -> Color.White
-        isYtMode && isLight -> Color(0xFFEEEEEE)
-        isYtMode -> Color(0xFF272727)
-        selected -> accent
-        isLight -> Color(0xFFECECF2)
-        else -> Color(0xFF232632)
+        selected && isLight -> Color(0xFF141518)
+        selected -> Color(0xFFFFFFFF)
+        isLight -> Color(0xFFE9E9E6)
+        else -> Color(0xFF25262A)
     }
     val fg = when {
-        isYtMode && selected && isLight -> Color.White
-        isYtMode && selected -> Color(0xFF0F0F0F)
-        selected && accent.luminance() > 0.72f -> Color(0xFF111116)
-        selected -> Color.White
-        isLight -> Color(0xFF111116)
-        else -> Color(0xFFEAEAF0)
+        selected && isLight -> Color(0xFFFFFFFF)
+        selected -> Color(0xFF121316)
+        isLight -> Color(0xFF1C1D20)
+        else -> Color(0xFFD0D2D8)
     }
-    val chipShape = RoundedCornerShape(if (isYtMode) 8.dp else 10.dp)
+    val chipShape = if (isYtMode) RoundedCornerShape(8.dp) else CircleShape
     Box(
         modifier = Modifier
             .tvFocusOutline(shape = chipShape, scaleOnFocus = 1.05f, borderWidth = 1.8.dp)
             .clip(chipShape)
             .background(bg)
             .bounceClickable(scaleDown = 0.95f, onClick = onClick)
-            .padding(horizontal = 13.dp, vertical = 7.dp)
+            .padding(horizontal = 14.dp, vertical = 8.dp)
     ) {
-        Text(label, color = fg, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium, fontSize = 13.sp, maxLines = 1, softWrap = false)
+        Text(label, color = fg, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, fontSize = 13.sp, maxLines = 1, softWrap = false)
     }
 }
 
@@ -2511,130 +2483,106 @@ private fun SettingsPremiumHeroCard(
             ?: myCode.takeIf { it.length == 6 }?.let { com.nothingtube.app.data.DevModeManager.resolveCustomBadgeForAuthor("USR$it") }
             ?: com.nothingtube.app.data.YouTubeInteractionsApi.currentClientBadgeType()
     }
-    val shape = RoundedCornerShape(22.dp)
-    Box(
+    val shape = RoundedCornerShape(26.dp)
+    val heroBg = if (isLight) Color(0xFFE6E6E2) else Color(0xFFE2E3E0)
+    val heroInk = Color(0xFF121316)
+    val heroSub = Color(0xFF52545C)
+    Surface(
+        shape = shape,
+        color = heroBg,
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .border(
-                0.85.dp,
-                androidx.compose.ui.graphics.Brush.verticalGradient(
-                    if (isLight) listOf(Color(0xFFFFFFFF), Color(0xFFD8DDE8))
-                    else listOf(Color(0x45FFFFFF), Color(0x12FFFFFF))
-                ),
-                shape
-            )
-            .bounceClickable(scaleDown = 0.98f, onClick = onClick)
+            .bounceClickable(scaleDown = 0.985f, onClick = onClick)
     ) {
-        com.nothingtube.app.ui.components.PremiumAuroraBackdrop(
-            artTheme = artTheme,
-            accent = accent,
-            isLight = isLight,
-            liteMode = false,
-            modifier = Modifier.matchParentSize()
-        )
-        Box(
-            modifier = Modifier
-                .matchParentSize()
-                .background(if (isLight) Color(0x88FFFFFF) else Color(0x780B0C12))
-        )
-        Column(modifier = Modifier.fillMaxWidth().padding(15.dp)) {
+        Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Box(
-                    modifier = Modifier
-                        .size(52.dp)
-                        .clip(CircleShape)
-                        .border(1.5.dp, Color(0x66FFFFFF), CircleShape)
-                        .padding(2.dp)
-                ) {
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.size(54.dp)) {
+                    AvatarShapePreview(shapeId = "cookie", color = Color.White, modifier = Modifier.fillMaxSize())
                     com.nothingtube.app.ui.components.YouTubeAvatar(
                         name = displayName,
                         avatarUrl = activeAccount?.avatarUrl,
-                        size = 48.dp,
-                        fontSize = 19.sp
+                        size = 42.dp,
+                        fontSize = 17.sp
                     )
                 }
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
-                            text = displayName,
-                            color = if (isLight) Color(0xFF0F1117) else Color.White,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 17.sp,
-                            letterSpacing = (-0.3).sp,
+                            text = "Привет, $displayName",
+                            color = heroInk,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 18.sp,
+                            letterSpacing = (-0.4).sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false)
                         )
                         com.nothingtube.app.ui.components.PremiumCommentBadge(badgeSpec = heroBadge)
                     }
-                    Spacer(modifier = Modifier.height(3.dp))
+                    Spacer(modifier = Modifier.height(4.dp))
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = subLine,
-                            color = if (isLight) Color(0xFF474C59) else Color(0xB8FFFFFF),
-                            fontSize = 11.5.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
                         if (myCode.length == 6) {
                             Box(
                                 modifier = Modifier
                                     .clip(CircleShape)
-                                    .background(if (isLight) Color(0xCCFFFFFF) else Color(0x30FFFFFF))
-                                    .border(0.6.dp, Color(0x45FFFFFF), CircleShape)
+                                    .background(Color.White)
                                     .clickable {
                                         clipboard.setText(androidx.compose.ui.text.AnnotatedString(myCode))
                                         NothingHaptics.confirm()
                                         com.nothingtube.app.ui.components.GlassToastManager.show("ID $myCode скопирован")
                                     }
-                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                                    .padding(horizontal = 9.dp, vertical = 3.dp)
                             ) {
                                 Text(
                                     text = "ID $myCode",
-                                    color = if (isLight) Color(0xFF111318) else Color.White,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 10.sp,
+                                    color = heroInk,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.5.sp,
                                     maxLines = 1,
                                     softWrap = false
                                 )
                             }
                         }
+                        Text(
+                            text = subLine,
+                            color = heroSub,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
                     }
                 }
                 Icon(
                     imageVector = Icons.Rounded.ChevronRight,
                     contentDescription = null,
-                    tint = if (isLight) Color(0xFF5E6472) else Color(0x99FFFFFF),
+                    tint = heroSub,
                     modifier = Modifier.size(20.dp)
                 )
             }
             Spacer(modifier = Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                val pillBg = if (isLight) Color(0xB8FFFFFF) else Color(0x28FFFFFF)
-                val pillFg = if (isLight) Color(0xFF111318) else Color.White
-                val pillSub = if (isLight) Color(0xFF5A6070) else Color(0xB8FFFFFF)
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(13.dp))
-                        .background(pillBg)
-                        .padding(horizontal = 11.dp, vertical = 7.dp)
+                        .clip(RoundedCornerShape(15.dp))
+                        .background(Color(0x99FFFFFF))
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
                 ) {
-                    Text("В приложении", color = pillSub, fontSize = 10.5.sp)
-                    Text(UsageStatsManager.formatDurationRu(stats.totalAppSec), color = pillFg, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                    Text("В приложении", color = heroSub, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                    Text(UsageStatsManager.formatDurationRu(stats.totalAppSec), color = heroInk, fontWeight = FontWeight.ExtraBold, fontSize = 14.5.sp)
                 }
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(13.dp))
-                        .background(pillBg)
-                        .padding(horizontal = 11.dp, vertical = 7.dp)
+                        .clip(RoundedCornerShape(15.dp))
+                        .background(Color(0x99FFFFFF))
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
                 ) {
-                    Text("Без рекламы", color = pillSub, fontSize = 10.5.sp)
-                    Text(UsageStatsManager.formatDurationRu(stats.sponsorSavedSec), color = Color(0xFF34C759), fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                    Text("Без рекламы", color = heroSub, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                    Text(UsageStatsManager.formatDurationRu(stats.sponsorSavedSec), color = Color(0xFF1B8A3D), fontWeight = FontWeight.ExtraBold, fontSize = 14.5.sp)
                 }
             }
         }

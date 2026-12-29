@@ -461,14 +461,14 @@ fun ProfileScreen(
         verticalArrangement = Arrangement.spacedBy(20.dp),
         modifier = Modifier.fillMaxSize()
     ) {
-        // 1. Аккуратная карточка профиля в стиле YouTube + Liquid Glass
+        // 1. Карточка профиля в стиле Material 3 Expressive
         item {
             val isLightProf = NothingColors.isLightTheme
-            val profCardFill = if (isLightProf) Color(0xF2FFFFFF) else Color(0xCC14161F)
-            val profCardRim = if (isLightProf) BorderStroke(0.75.dp, NothingColors.BorderSubtle) else BorderStroke(0.8.dp, Brush.verticalGradient(listOf(Color(0x38FFFFFF), Color(0x10FFFFFF))))
+            val profCardFill = if (isLightProf) Color(0xFFFFFFFF) else Color(0xFF191A1D)
+            val profCardRim = if (isLightProf) BorderStroke(0.6.dp, Color(0xFFE6E6E2)) else null
             val accentGlow = if (isLoggedIn) Color(0xFF34C759) else NothingColors.Red
             Surface(
-                shape = RoundedCornerShape(24.dp),
+                shape = RoundedCornerShape(26.dp),
                 color = profCardFill,
                 border = profCardRim,
                 modifier = Modifier
@@ -479,14 +479,6 @@ fun ProfileScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(
-                                    accentGlow.copy(alpha = if (NothingColors.isLightTheme) 0.08f else 0.12f),
-                                    Color.Transparent
-                                )
-                            )
-                        )
                         .padding(16.dp)
                 ) {
                     Row(
@@ -686,9 +678,9 @@ fun ProfileScreen(
             var handoffExpanded by remember { mutableStateOf(false) }
             val isLightHo = NothingColors.isLightTheme
             Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = if (isLightHo) Color(0xF2FFFFFF) else Color(0xCC14161F),
-                border = if (isLightHo) BorderStroke(0.75.dp, NothingColors.BorderSubtle) else BorderStroke(0.75.dp, Brush.verticalGradient(listOf(Color(0x33FFFFFF), Color(0x0EFFFFFF)))),
+                shape = RoundedCornerShape(22.dp),
+                color = if (isLightHo) Color(0xFFFFFFFF) else Color(0xFF191A1D),
+                border = if (isLightHo) BorderStroke(0.6.dp, Color(0xFFE6E6E2)) else null,
                 modifier = Modifier.fillMaxWidth().staggeredEntrance(profileAnim, 1, 26f, 410).animateContentSize()
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
@@ -1224,9 +1216,9 @@ private fun ProfileUsageStatsCard(modifier: Modifier = Modifier) {
 
     val isLightSt = NothingColors.isLightTheme
     Surface(
-        shape = RoundedCornerShape(22.dp),
-        color = if (isLightSt) Color(0xF2FFFFFF) else Color(0xCC14161F),
-        border = if (isLightSt) BorderStroke(0.75.dp, NothingColors.BorderSubtle) else BorderStroke(0.75.dp, Brush.verticalGradient(listOf(Color(0x33FFFFFF), Color(0x0EFFFFFF)))),
+        shape = RoundedCornerShape(24.dp),
+        color = if (isLightSt) Color(0xFFFFFFFF) else Color(0xFF191A1D),
+        border = if (isLightSt) BorderStroke(0.6.dp, Color(0xFFE6E6E2)) else null,
         modifier = modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.fillMaxWidth().padding(15.dp)) {

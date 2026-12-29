@@ -420,7 +420,7 @@ fun CustomMainNavBar(
             }
         }
         else -> {
-            LiquidGlassFloatingNavBar(
+            ExpressivePillDockNavBar(
                 items = items,
                 activeTab = activeTab,
                 onSelectTab = onSelectTab,
@@ -428,6 +428,139 @@ fun CustomMainNavBar(
                 chatsBadgeCount = chatsBadgeCount,
                 minimized = minimized && !isTopBar
             )
+        }
+    }
+}
+
+@Composable
+fun ExpressivePillDockNavBar(
+    items: List<Triple<String, String, ImageVector>>,
+    activeTab: String,
+    onSelectTab: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    chatsBadgeCount: Int = 0,
+    minimized: Boolean = false
+) {
+    val isLight = NothingColors.isLightTheme
+    val liteMode by AppSettings.liteModeEnabled.collectAsState()
+    val currentOnSelect by rememberUpdatedState(onSelectTab)
+    val currentItems by rememberUpdatedState(items)
+    val currentActiveTab by rememberUpdatedState(activeTab)
+    var rowWidthPx by remember { mutableStateOf(0f) }
+    val minProgress by animateFloatAsState(
+        targetValue = if (minimized) 1f else 0f,
+        animationSpec = if (liteMode) tween(0) else spring(dampingRatio = 0.82f, stiffness = 380f),
+        label = "expDockMin"
+    )
+    val activeBg = if (isLight) Color(0xFF141518) else Color(0xFFFFFFFF)
+    val activeFg = if (isLight) Color(0xFFFFFFFF) else Color(0xFF121316)
+    val inactiveBg = if (isLight) Color(0xFFF6F6F4) else Color(0xFF1B1C20)
+    val inactiveFg = if (isLight) Color(0xFF5B5D66) else Color(0xFF93969F)
+    val inactiveBorder = if (isLight) BorderStroke(0.7.dp, Color(0xFFE2E2DE)) else BorderStroke(0.5.dp, Color(0xFF28292E))
+    val compactSlot = items.size >= 6
+    val tileHeight = if (compactSlot) 48.dp else 52.dp
+    val inactiveWidth = if (compactSlot) 44.dp else 50.dp
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(if (compactSlot) 6.dp else 8.dp, Alignment.CenterHorizontally),
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp)
+            .onSizeChanged { if (it.width > 0) rowWidthPx = it.width.toFloat() }
+            .graphicsLayer {
+                val sc = 1f - 0.08f * minProgress
+                scaleX = sc
+                scaleY = sc
+                translationY = minProgress * 10.dp.toPx()
+            }
+            .pointerInput(items.size) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val startX = down.position.x
+                    var dragging = false
+                    var lastIdx = -1
+                    while (true) {
+                        val ev = awaitPointerEvent()
+                        val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!ch.pressed) break
+                        val dx = abs(ch.position.x - startX)
+                        if (!dragging && dx > 22f) dragging = true
+                        if (dragging && rowWidthPx > 1f) {
+                            ch.consume()
+                            val idx = ((ch.position.x / rowWidthPx) * currentItems.size).toInt().coerceIn(0, currentItems.lastIndex)
+                            if (idx != lastIdx) {
+                                lastIdx = idx
+                                val targetId = currentItems[idx].first
+                                if (targetId != currentActiveTab) {
+                                    NothingHaptics.tick()
+                                    currentOnSelect(targetId)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    ) {
+        items.forEach { (id, rawLabel, icon) ->
+            val selected = id == activeTab
+            val shortLabel = when (id) {
+                "feed" -> "Главная"
+                "system" -> "Опции"
+                else -> rawLabel
+            }
+            val shape = if (selected) CircleShape else RoundedCornerShape(16.dp)
+            Surface(
+                shape = shape,
+                color = if (selected) activeBg else inactiveBg,
+                border = if (selected) null else inactiveBorder,
+                shadowElevation = if (selected) 8.dp else 3.dp,
+                modifier = Modifier
+                    .height(tileHeight)
+                    .then(if (selected) Modifier else Modifier.width(inactiveWidth))
+                    .then(if (liteMode) Modifier else Modifier.androidx.compose.animation.animateContentSize(spring(dampingRatio = 0.80f, stiffness = 420f)))
+                    .clip(shape)
+                    .clickable {
+                        if (!selected) NothingHaptics.tick()
+                        onSelectTab(id)
+                    }
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                    modifier = Modifier.padding(horizontal = if (selected) (if (compactSlot) 13.dp else 16.dp) else 0.dp)
+                ) {
+                    Box {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = shortLabel,
+                            tint = if (selected) activeFg else inactiveFg,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        if (id == "chats" && chatsBadgeCount > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFFFF453A))
+                            )
+                        }
+                    }
+                    if (selected) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = shortLabel,
+                            color = activeFg,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = if (compactSlot) 12.5.sp else 13.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
         }
     }
 }

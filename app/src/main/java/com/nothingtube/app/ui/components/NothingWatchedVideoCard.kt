@@ -183,15 +183,15 @@ fun NothingWatchedVideoCard(
     val cardFill = when {
         isTvCard -> Color(0xFF161616)
         isYtEdgeCard -> Color.Transparent
-        isCustomPreset -> (if (isLight) NothingColors.Surface else Color(0xFF13161F)).copy(alpha = customCardAlpha)
-        isLight -> Color(0xF2FFFFFF)
-        else -> Color(0xCC14161F)
+        isCustomPreset -> (if (isLight) NothingColors.Surface else Color(0xFF191A1D)).copy(alpha = customCardAlpha)
+        isLight -> Color(0xFFFFFFFF)
+        else -> Color(0xFF191A1D)
     }
     val cardBorder = when {
         isTvCard -> null
         isYtEdgeCard -> null
-        isLight -> BorderStroke(0.75.dp, NothingColors.BorderSubtle)
-        else -> BorderStroke(0.75.dp, androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0x28FFFFFF), Color(0x0BFFFFFF))))
+        isLight -> BorderStroke(0.6.dp, Color(0xFFE6E6E2))
+        else -> null
     }
     val resolvedQuickUrl = remember(videoUrl, thumbnailUrl) {
         videoUrl?.takeIf { it.isNotBlank() && !it.startsWith("file://") }

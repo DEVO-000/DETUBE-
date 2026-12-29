@@ -133,25 +133,41 @@ fun IosSwitch(
     checkedTrackColor: Color = Color(0xFF34C759)
 ) {
     val isLight = NothingColors.isLightTheme
-    val offTrack = if (isLight) Color(0xFFE5E5EA) else Color(0xFF39393D)
+    val onTrack = if (isLight) Color(0xFF141518) else Color(0xFFFFFFFF)
+    val offTrack = if (isLight) Color(0xFFE6E6E2) else Color(0xFF28292E)
     val trackColor by animateColorAsState(
-        targetValue = if (checked) checkedTrackColor else offTrack,
-        animationSpec = tween(210, easing = CalmEaseOut),
-        label = "iosSwTrack"
+        targetValue = if (checked) onTrack else offTrack,
+        animationSpec = tween(190, easing = CalmEaseOut),
+        label = "m3SwTrack"
+    )
+    val thumbSize by animateDpAsState(
+        targetValue = if (checked) 24.dp else 16.dp,
+        animationSpec = spring(dampingRatio = 0.70f, stiffness = 520f),
+        label = "m3SwSize"
     )
     val thumbOffset by animateDpAsState(
-        targetValue = if (checked) 22.dp else 2.dp,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 540f),
-        label = "iosSwThumb"
+        targetValue = if (checked) 25.dp else 7.dp,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 520f),
+        label = "m3SwOffset"
     )
-    val borderCol = if (checked) Color(0x28FFFFFF) else if (isLight) Color(0x14000000) else Color(0x20FFFFFF)
+    val thumbCol by animateColorAsState(
+        targetValue = when {
+            checked && isLight -> Color.White
+            checked -> Color(0xFF141518)
+            isLight -> Color(0xFF6E7078)
+            else -> Color(0xFF93969F)
+        },
+        animationSpec = tween(180),
+        label = "m3SwThumbCol"
+    )
+    val borderCol = if (checked) Color.Transparent else if (isLight) Color(0xFFB5B6BA) else Color(0xFF63656E)
     Box(
         modifier = modifier
-            .size(width = 50.dp, height = 30.dp)
+            .size(width = 52.dp, height = 30.dp)
             .graphicsLayer { alpha = if (enabled) 1f else 0.45f }
             .clip(CircleShape)
             .background(trackColor)
-            .border(0.6.dp, borderCol, CircleShape)
+            .border(if (checked) 0.dp else 1.5.dp, borderCol, CircleShape)
             .clickable(
                 enabled = enabled,
                 interactionSource = remember { MutableInteractionSource() },
@@ -162,10 +178,9 @@ fun IosSwitch(
             modifier = Modifier
                 .align(Alignment.CenterStart)
                 .offset(x = thumbOffset)
-                .size(26.dp)
-                .shadow(elevation = 3.dp, shape = CircleShape, clip = false)
+                .size(thumbSize)
                 .clip(CircleShape)
-                .background(Color.White)
+                .background(thumbCol)
         )
     }
 }
@@ -364,62 +379,43 @@ fun NothingPillTag(
     onClick: (() -> Unit)? = null
 ) {
     val isLight = NothingColors.isLightTheme
-    val targetBg = if (accent) {
-        NothingColors.Red
-    } else {
-        if (isLight) Color(0xEBFFFFFF) else Color(0xA6191B24)
+    val targetBg = when {
+        accent && isLight -> Color(0xFF141518)
+        accent -> Color(0xFFFFFFFF)
+        isLight -> Color(0xFFE9E9E6)
+        else -> Color(0xFF1E1F23)
     }
-    val bg by animateColorAsState(
-        targetValue = targetBg,
-        animationSpec = tween(180, easing = CalmEaseOut),
-        label = "pillBg"
-    )
-    val onAccentFg = if (NothingColors.Red.luminance() > 0.62f) Color(0xFF111318) else Color(0xFFFFFFFF)
-    val fg by animateColorAsState(
-        targetValue = if (accent) onAccentFg else NothingColors.TextPrimary,
-        animationSpec = tween(160, easing = CalmEaseOut),
-        label = "pillFg"
-    )
-    val glassRim = remember(accent, isLight) {
-        when {
-            accent -> Brush.verticalGradient(listOf(Color(0x66FFFFFF), Color(0x14FFFFFF)))
-            isLight -> Brush.verticalGradient(listOf(Color(0xFFD5DAE6), Color(0xFFE9ECF2)))
-            else -> Brush.verticalGradient(listOf(Color(0x38FFFFFF), Color(0x0EFFFFFF)))
-        }
+    val targetFg = when {
+        accent && isLight -> Color(0xFFFFFFFF)
+        accent -> Color(0xFF121316)
+        isLight -> Color(0xFF1C1D20)
+        else -> Color(0xFFD0D2D8)
     }
-    val bgBrush = remember(bg, accent) {
-        if (accent) {
-            Brush.verticalGradient(listOf(bg.copy(alpha = 1f), bg.copy(alpha = 0.86f)))
-        } else {
-            Brush.verticalGradient(listOf(bg, bg))
-        }
-    }
+    val bg by animateColorAsState(targetValue = targetBg, animationSpec = tween(160, easing = CalmEaseOut), label = "pillBg")
+    val fg by animateColorAsState(targetValue = targetFg, animationSpec = tween(150, easing = CalmEaseOut), label = "pillFg")
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .then(if (accent) Modifier.shadow(elevation = 6.dp, shape = CircleShape, ambientColor = bg, spotColor = bg) else Modifier)
             .then(
                 if (onClick != null) {
                     Modifier
                         .tvFocusOutline(shape = CircleShape, scaleOnFocus = 1.05f, borderWidth = 2.dp, accentColor = if (accent) Color.White else NothingColors.Red)
                         .clip(CircleShape)
-                        .background(bgBrush)
-                        .border(0.75.dp, glassRim, CircleShape)
-                        .bounceClickable(scaleDown = 0.94f, haptic = false, onClick = onClick)
+                        .background(bg)
+                        .bounceClickable(scaleDown = 0.95f, haptic = false, onClick = onClick)
                 } else {
                     Modifier
                         .clip(CircleShape)
-                        .background(bgBrush)
-                        .border(0.75.dp, glassRim, CircleShape)
+                        .background(bg)
                 }
             )
-            .padding(horizontal = 14.dp, vertical = 7.dp)
+            .padding(horizontal = 15.dp, vertical = 8.dp)
     ) {
         Text(
             text = text,
             color = fg,
-            fontWeight = FontWeight.SemiBold,
-            fontSize = 12.5.sp,
+            fontWeight = if (accent) FontWeight.Bold else FontWeight.Medium,
+            fontSize = 13.sp,
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
