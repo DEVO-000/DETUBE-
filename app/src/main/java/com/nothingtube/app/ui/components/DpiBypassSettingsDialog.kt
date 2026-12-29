@@ -2926,15 +2926,18 @@ private fun DevAclTab(
         }
 
         SmoothSegmentedControl(
-            options = listOf("users" to "Пользователи", "base" to "Базовые (DEV/BETA/NT)"),
+            options = listOf("users" to "Юзеры", "invites" to "Ссылки", "base" to "Базовые"),
             selectedId = subMode,
             onSelect = {
                 subMode = it
                 if (it == "base") loadBaseStyle(baseBadgeType)
+                if (it == "invites") com.nothingtube.app.data.DevModeManager.syncInvitesAsync()
             }
         )
 
-        if (subMode == "base") {
+        if (subMode == "invites") {
+            DevInvitesSubTab(devBtnText = devBtnText)
+        } else if (subMode == "base") {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                 listOf("dev" to "DEV", "beta" to "BETA", "nt" to "NT").forEach { (id, lbl) ->
                     val sel = baseBadgeType == id
@@ -3206,6 +3209,249 @@ private fun DevAclTab(
                 fontFamily = FontFamily.Monospace,
                 fontSize = 10.sp
             )
+        }
+    }
+}
+
+@Composable
+private fun DevInvitesSubTab(
+    devBtnText: Color
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
+    val invites by com.nothingtube.app.data.DevModeManager.invites.collectAsState()
+    var invLabel by remember { mutableStateOf("BETA") }
+    var invIcon by remember { mutableStateOf("spark") }
+    var invColor1 by remember { mutableStateOf("#7C3AED") }
+    var invColor2 by remember { mutableStateOf("#06B6D4") }
+    var invBeta by remember { mutableStateOf(true) }
+    var invMaxUses by remember { mutableStateOf(1) }
+    var invNote by remember { mutableStateOf("") }
+    var invBusy by remember { mutableStateOf(false) }
+    var invStatus by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        com.nothingtube.app.data.DevModeManager.syncInvitesAsync()
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+        DevBadgeColorStudio(
+            badgeLabel = invLabel,
+            onBadgeLabelChange = { invLabel = it },
+            iconKey = invIcon,
+            onIconKeyChange = { invIcon = it },
+            color1Hex = invColor1,
+            color2Hex = invColor2,
+            onColorsChange = { c1, c2 -> invColor1 = c1; invColor2 = c2 },
+            previewAuthor = "@Тестер"
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(NothingColors.SurfaceElevated)
+                .border(1.dp, if (invBeta) Color(0xFF7C3AED) else NothingColors.Border, RoundedCornerShape(12.dp))
+                .clickable { invBeta = !invBeta }
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+        ) {
+            Text("Разрешить бета-обновления", color = NothingColors.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            IosSwitch(checked = invBeta, onCheckedChange = { invBeta = it }, checkedTrackColor = Color(0xFF7C3AED))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+            listOf(1 to "1 раз", 5 to "5 раз", 20 to "20 раз", 0 to "∞").forEach { (lim, lbl) ->
+                val sel = invMaxUses == lim
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(CircleShape)
+                        .background(if (sel) NothingColors.Red else NothingColors.SurfaceElevated)
+                        .border(1.dp, if (sel) NothingColors.Red else NothingColors.Border, CircleShape)
+                        .clickable {
+                            com.nothingtube.app.data.NothingHaptics.tick()
+                            invMaxUses = lim
+                        }
+                        .padding(vertical = 7.dp)
+                ) {
+                    Text(lbl, color = if (sel) Color.White else NothingColors.White, fontWeight = FontWeight.Bold, fontSize = 10.5.sp)
+                }
+            }
+        }
+        androidx.compose.material3.OutlinedTextField(
+            value = invNote,
+            onValueChange = { invNote = it.take(40) },
+            singleLine = true,
+            placeholder = { Text("Заметка (для кого ссылка)", color = NothingColors.TextMuted, fontSize = 12.sp) },
+            shape = RoundedCornerShape(12.dp),
+            colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = NothingColors.SurfaceElevated,
+                unfocusedContainerColor = NothingColors.SurfaceElevated,
+                focusedBorderColor = NothingColors.Red,
+                unfocusedBorderColor = NothingColors.Border,
+                focusedTextColor = NothingColors.White,
+                unfocusedTextColor = NothingColors.White,
+                cursorColor = NothingColors.Red
+            ),
+            modifier = Modifier.fillMaxWidth()
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (invBusy) NothingColors.Border else NothingColors.Red)
+                    .clickable(enabled = !invBusy) {
+                        com.nothingtube.app.data.NothingHaptics.confirm()
+                        invBusy = true
+                        invStatus = null
+                        val encodedBadge = if (invLabel.trim().isNotBlank()) "$invIcon:${invLabel.trim()}" else ""
+                        scope.launch {
+                            val res = com.nothingtube.app.data.DevModeManager.createInviteLink(
+                                badge = encodedBadge,
+                                colorHex = "$invColor1-$invColor2",
+                                beta = invBeta,
+                                maxUses = invMaxUses,
+                                note = invNote
+                            )
+                            invBusy = false
+                            res.onSuccess { created ->
+                                invNote = ""
+                                clipboard.setText(androidx.compose.ui.text.AnnotatedString(com.nothingtube.app.data.DevModeManager.buildInviteShareText(created)))
+                                invStatus = "Создано и скопировано: ${com.nothingtube.app.data.DevModeManager.buildInviteUrl(created.code)}"
+                            }.onFailure { err ->
+                                invStatus = "Ошибка: ${err.message ?: "сбой"}"
+                            }
+                        }
+                    }
+                    .padding(vertical = 10.dp)
+            ) {
+                Text(
+                    text = if (invBusy) "СОЗДАНИЕ..." else "СОЗДАТЬ И СКОПИРОВАТЬ",
+                    color = devBtnText,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 10.5.sp
+                )
+            }
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(NothingColors.SurfaceElevated)
+                    .border(1.dp, NothingColors.Border, RoundedCornerShape(12.dp))
+                    .clickable {
+                        com.nothingtube.app.data.NothingHaptics.tick()
+                        com.nothingtube.app.data.DevModeManager.syncInvitesAsync()
+                        invStatus = "Ссылки обновлены"
+                    }
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+            ) {
+                Text("↻", color = NothingColors.White, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            }
+        }
+        if (invStatus != null) {
+            Text(
+                text = invStatus.orEmpty(),
+                color = if (invStatus?.startsWith("Ошибка") == true) NothingColors.Red else Color(0xFF4ADE80),
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.sp
+            )
+        }
+        Text("ССЫЛКИ (${invites.size})", color = NothingColors.TextMuted, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+        if (invites.isEmpty()) {
+            Text("Активных пригласительных ссылок пока нет", color = NothingColors.TextMuted, fontSize = 11.sp)
+        } else {
+            invites.forEach { entry ->
+                val exhausted = entry.maxUses > 0 && entry.usedCount >= entry.maxUses
+                val limStr = if (entry.maxUses <= 0) "${entry.usedCount}/∞" else "${entry.usedCount}/${entry.maxUses}"
+                val badgeSpec = if (entry.badge.isNotBlank()) {
+                    if (entry.colorHex.isNotBlank()) "custom:${entry.badge}|${entry.colorHex}" else "custom:${entry.badge}"
+                } else ""
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(NothingColors.SurfaceElevated)
+                        .border(1.dp, if (exhausted) NothingColors.Border else Color(0x4434C759), RoundedCornerShape(12.dp))
+                        .padding(10.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = "NTI-${entry.code}" + if (entry.note.isNotBlank()) " • ${entry.note}" else "",
+                            color = if (exhausted) NothingColors.TextMuted else NothingColors.White,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.5.sp,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(limStr, color = if (exhausted) NothingColors.Red else Color(0xFF34C759), fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        if (badgeSpec.isNotBlank()) PremiumCommentBadge(badgeSpec = badgeSpec)
+                        if (entry.beta) PremiumCommentBadge(badgeSpec = "beta")
+                        Spacer(modifier = Modifier.weight(1f))
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(NothingColors.Surface)
+                                .border(1.dp, NothingColors.Border, CircleShape)
+                                .clickable {
+                                    clipboard.setText(androidx.compose.ui.text.AnnotatedString(com.nothingtube.app.data.DevModeManager.buildInviteShareText(entry)))
+                                    com.nothingtube.app.data.NothingHaptics.confirm()
+                                    invStatus = "Скопировано: NTI-${entry.code}"
+                                }
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                        ) {
+                            Text("КОПИР.", color = NothingColors.White, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 9.sp)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(NothingColors.Surface)
+                                .border(1.dp, NothingColors.Border, CircleShape)
+                                .clickable {
+                                    try {
+                                        val share = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                            type = "text/plain"
+                                            putExtra(android.content.Intent.EXTRA_TEXT, com.nothingtube.app.data.DevModeManager.buildInviteShareText(entry))
+                                            addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                        context.startActivity(android.content.Intent.createChooser(share, "Поделиться ссылкой"))
+                                    } catch (_: Throwable) {
+                                    }
+                                }
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                        ) {
+                            Text("ПОДЕЛ.", color = Color(0xFF34C759), fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 9.sp)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(Color(0x33D71921))
+                                .clickable {
+                                    com.nothingtube.app.data.NothingHaptics.tick()
+                                    scope.launch {
+                                        val r = com.nothingtube.app.data.DevModeManager.deleteInviteLink(entry.code)
+                                        invStatus = r.fold({ it }, { "Ошибка: ${it.message}" })
+                                    }
+                                }
+                                .padding(horizontal = 7.dp, vertical = 3.dp)
+                        ) {
+                            Text("✕", color = NothingColors.Red, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 9.5.sp)
+                        }
+                    }
+                    if (entry.usedBy.isNotBlank()) {
+                        Text("Активировали: ${entry.usedBy}", color = NothingColors.TextMuted, fontSize = 10.sp, maxLines = 2)
+                    }
+                }
+            }
         }
     }
 }

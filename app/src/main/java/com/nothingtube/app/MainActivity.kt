@@ -560,7 +560,9 @@ class MainActivity : ComponentActivity() {
             isInPipModeFlow.value = false
         }
         setIntent(intent)
-        IncomingLinkHandler.handleIntent(intent)
+        if (!com.nothingtube.app.data.DevModeManager.handleIncomingIntent(intent)) {
+            IncomingLinkHandler.handleIntent(intent)
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -621,7 +623,9 @@ class MainActivity : ComponentActivity() {
         UserLibraryManager.init(applicationContext)
         YouTubeAuthManager.init(applicationContext)
         YouTubeRepository.initStreamCache(applicationContext)
-        IncomingLinkHandler.handleIntent(intent)
+        if (!com.nothingtube.app.data.DevModeManager.handleIncomingIntent(intent)) {
+            IncomingLinkHandler.handleIntent(intent)
+        }
         com.nothingtube.app.data.UsageStatsManager.init(applicationContext)
         com.nothingtube.app.data.DevModeManager.init(applicationContext)
         com.nothingtube.app.data.WatchPartyManager.init(applicationContext)
@@ -782,6 +786,25 @@ private fun NothingTubeApp() {
     val hideOldVideos by com.nothingtube.app.data.UiStyleExtras.hideOldVideos.collectAsState()
     val turboScrollEnabled by com.nothingtube.app.data.DevModeManager.turboScrollEnabled.collectAsState()
     val updaterState by AppUpdater.state.collectAsState()
+    val pendingInviteCode by com.nothingtube.app.data.DevModeManager.pendingInviteCode.collectAsState()
+    var inviteDialogBusy by remember { mutableStateOf(false) }
+    var inviteDialogResult by remember { mutableStateOf<com.nothingtube.app.data.DevModeManager.InviteRedeemResult?>(null) }
+    var inviteDialogError by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(pendingInviteCode) {
+        val code = pendingInviteCode ?: return@LaunchedEffect
+        com.nothingtube.app.data.DevModeManager.clearPendingInviteCode()
+        inviteDialogBusy = true
+        inviteDialogResult = null
+        inviteDialogError = null
+        val res = com.nothingtube.app.data.DevModeManager.redeemInviteCode(context, code)
+        inviteDialogBusy = false
+        res.onSuccess {
+            NothingHaptics.confirm()
+            inviteDialogResult = it
+        }.onFailure {
+            inviteDialogError = it.message ?: "Не удалось активировать приглашение"
+        }
+    }
     LaunchedEffect(Unit) {
         delay(2_200L)
         AppUpdater.checkForUpdates(context, manual = false)
@@ -1402,6 +1425,15 @@ private fun NothingTubeApp() {
             showDevModeDialog = true
             return
         }
+        com.nothingtube.app.data.DevModeManager.extractInviteCode(trimmed)?.let { invCode ->
+            keyboardController?.hide()
+            searchInput = ""
+            showSearchSuggestions = false
+            isSearchOpen = false
+            NothingHaptics.confirm()
+            com.nothingtube.app.data.DevModeManager.queueInviteCode(invCode)
+            return
+        }
         keyboardController?.hide()
         searchInput = trimmed
         activeSearchQuery = trimmed
@@ -1564,9 +1596,10 @@ private fun NothingTubeApp() {
         }
         if (AppSessionCache.cachedSubsSyncedAccountId != activeAccountId) {
             launch {
-                val wl = try { YouTubeAccountApi.fetchBrowseFeed("VLWL").items } catch (_: Throwable) { emptyList() }
-                val ll = try { YouTubeAccountApi.fetchBrowseFeed("VLLL").items } catch (_: Throwable) { emptyList() }
+                val wl = try { YouTubeAccountApi.fetchPlaylistItems("VLWL", maxPages = 3) } catch (_: Throwable) { null }
+                val ll = try { YouTubeAccountApi.fetchPlaylistItems("VLLL", maxPages = 2) } catch (_: Throwable) { null }
                 UserLibraryManager.syncFromYouTube(wl, ll)
+                AppSessionCache.lastLibrarySyncMs = System.currentTimeMillis()
             }
             val googleSubs = GoogleSyncApi.fetchGoogleSubscriptions()
             if (googleSubs.isNotEmpty()) {
@@ -2126,6 +2159,76 @@ private fun NothingTubeApp() {
                 appVersion = appVersion,
                 onDismiss = { showDevModeDialog = false }
             )
+        }
+        if (inviteDialogBusy || inviteDialogResult != null || inviteDialogError != null) {
+            Dialog(onDismissRequest = { if (!inviteDialogBusy) { inviteDialogResult = null; inviteDialogError = null } }) {
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = if (NothingColors.isLightTheme) Color.White else Color(0xFF1C1C1E),
+                    border = BorderStroke(0.75.dp, NothingColors.Border),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxWidth().padding(22.dp)
+                    ) {
+                        when {
+                            inviteDialogBusy -> {
+                                androidx.compose.material3.CircularProgressIndicator(color = NothingColors.Red, strokeWidth = 2.5.dp, modifier = Modifier.size(30.dp))
+                                Text("Активация приглашения...", color = NothingColors.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                            }
+                            inviteDialogError != null -> {
+                                Text("Приглашение не активировано", color = NothingColors.Red, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                                Text(inviteDialogError.orEmpty(), color = NothingColors.TextSecondary, fontSize = 13.5.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(CircleShape)
+                                        .background(NothingColors.SurfaceElevated)
+                                        .clickable { inviteDialogError = null }
+                                        .padding(vertical = 11.dp)
+                                ) {
+                                    Text("Закрыть", color = NothingColors.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                                }
+                            }
+                            inviteDialogResult != null -> {
+                                val res = inviteDialogResult!!
+                                Text("Доступ активирован!", color = Color(0xFF34C759), fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                                Text("Профиль: ${res.targetName}", color = NothingColors.TextSecondary, fontSize = 13.sp)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    if (res.badgeSpec.isNotBlank()) {
+                                        com.nothingtube.app.ui.components.PremiumCommentBadge(badgeSpec = res.badgeSpec)
+                                    }
+                                    if (res.betaGranted) {
+                                        com.nothingtube.app.ui.components.PremiumCommentBadge(badgeSpec = "beta")
+                                    }
+                                }
+                                if (res.betaGranted) {
+                                    Text(
+                                        text = "Бета-обновления включены — проверка новых сборок уже запущена.",
+                                        color = NothingColors.TextSecondary,
+                                        fontSize = 12.5.sp,
+                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                    )
+                                }
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(CircleShape)
+                                        .background(NothingColors.Red)
+                                        .clickable { inviteDialogResult = null }
+                                        .padding(vertical = 11.dp)
+                                ) {
+                                    Text("Отлично", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
         if (showWatchPartyDialog) {
             com.nothingtube.app.ui.player.WatchPartyDialog(

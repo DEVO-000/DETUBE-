@@ -126,20 +126,37 @@ fun YouTubeProfileScreen(
     var remoteListLoading by remember(subPage, activeAccount?.id) { mutableStateOf(false) }
 
     LaunchedEffect(subPage, activeAccount?.id, isLoggedIn) {
+        if (!isLoggedIn) {
+            remoteListItems = emptyList()
+            remoteListLoading = false
+            return@LaunchedEffect
+        }
+        if (subPage == "main") {
+            val nowMs = System.currentTimeMillis()
+            if (nowMs - com.nothingtube.app.data.AppSessionCache.lastLibrarySyncMs >= 15_000L) {
+                val wl = try { YouTubeAccountApi.fetchPlaylistItems("VLWL", maxPages = 3) } catch (_: Throwable) { null }
+                val ll = try { YouTubeAccountApi.fetchPlaylistItems("VLLL", maxPages = 2) } catch (_: Throwable) { null }
+                UserLibraryManager.syncFromYouTube(wl, ll)
+                com.nothingtube.app.data.AppSessionCache.lastLibrarySyncMs = System.currentTimeMillis()
+            }
+            return@LaunchedEffect
+        }
         val browseId = when (subPage) {
             "watch_later" -> "VLWL"
             "liked" -> "VLLL"
             "subscriptions" -> "FEsubscriptions"
             else -> null
         } ?: return@LaunchedEffect
-        if (!isLoggedIn) {
-            remoteListItems = emptyList()
-            remoteListLoading = false
-            return@LaunchedEffect
-        }
         remoteListLoading = true
         try {
-            remoteListItems = YouTubeAccountApi.fetchBrowseFeed(browseId).items
+            val loaded = if (browseId == "VLWL" || browseId == "VLLL") {
+                YouTubeAccountApi.fetchPlaylistItems(browseId, maxPages = 3)
+            } else {
+                YouTubeAccountApi.fetchBrowseFeed(browseId).items
+            }
+            remoteListItems = loaded
+            if (browseId == "VLWL") UserLibraryManager.syncFromYouTube(loaded, null)
+            else if (browseId == "VLLL") UserLibraryManager.syncFromYouTube(null, loaded)
         } catch (_: Throwable) {
             remoteListItems = emptyList()
         } finally {

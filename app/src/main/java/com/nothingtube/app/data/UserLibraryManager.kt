@@ -12,7 +12,7 @@ object UserLibraryManager {
     private const val PREFS_NAME = "nothingtube_user_library_v1"
     private const val KEY_WATCH_LATER = "watch_later_json"
     private const val KEY_LIKED = "liked_videos_json"
-    private const val MAX_ITEMS = 250
+    private const val MAX_ITEMS = 350
 
     @Volatile
     private var prefs: SharedPreferences? = null
@@ -68,20 +68,20 @@ object UserLibraryManager {
         YouTubeAccountApi.syncWatchLaterAsync(videoUrl, false)
     }
 
-    fun syncFromYouTube(watchLaterItems: List<VideoCardItem>, likedItems: List<VideoCardItem>) {
-        if (watchLaterItems.isNotEmpty()) {
-            val seen = HashSet<String>()
-            val mergedWl = (watchLaterItems + _watchLater.value).filter { seen.add(WatchHistoryManager.canonicalKey(it.url)) }.take(MAX_ITEMS)
-            _watchLater.value = mergedWl
-            _watchLaterKeys.value = mergedWl.mapTo(HashSet(mergedWl.size)) { WatchHistoryManager.canonicalKey(it.url) }
-            prefs?.edit()?.putString(KEY_WATCH_LATER, encodeList(mergedWl).toString())?.apply()
+    fun syncFromYouTube(watchLaterItems: List<VideoCardItem>?, likedItems: List<VideoCardItem>?) {
+        if (watchLaterItems != null && watchLaterItems.isNotEmpty()) {
+            val seen = HashSet<String>(watchLaterItems.size)
+            val freshWl = watchLaterItems.filter { seen.add(WatchHistoryManager.canonicalKey(it.url)) }.take(MAX_ITEMS)
+            _watchLater.value = freshWl
+            _watchLaterKeys.value = freshWl.mapTo(HashSet(freshWl.size)) { WatchHistoryManager.canonicalKey(it.url) }
+            prefs?.edit()?.putString(KEY_WATCH_LATER, encodeList(freshWl).toString())?.apply()
         }
-        if (likedItems.isNotEmpty()) {
-            val seen = HashSet<String>()
-            val mergedLk = (likedItems + _likedVideos.value).filter { seen.add(WatchHistoryManager.canonicalKey(it.url)) }.take(MAX_ITEMS)
-            _likedVideos.value = mergedLk
-            prefs?.edit()?.putString(KEY_LIKED, encodeList(mergedLk).toString())?.apply()
-            likedItems.take(80).forEach { v ->
+        if (likedItems != null && likedItems.isNotEmpty()) {
+            val seen = HashSet<String>(likedItems.size)
+            val freshLk = likedItems.filter { seen.add(WatchHistoryManager.canonicalKey(it.url)) }.take(MAX_ITEMS)
+            _likedVideos.value = freshLk
+            prefs?.edit()?.putString(KEY_LIKED, encodeList(freshLk).toString())?.apply()
+            freshLk.take(100).forEach { v ->
                 val k = WatchHistoryManager.canonicalKey(v.url)
                 if (WatchHistoryManager.getVideoReaction(k) == 0) {
                     WatchHistoryManager.setVideoReaction(k, 1)

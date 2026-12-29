@@ -336,6 +336,35 @@ object YouTubeAccountApi {
         }
     }
 
+    suspend fun fetchPlaylistItems(browseId: String, maxPages: Int = 3): List<VideoCardItem> = withTimeout(24_000L) {
+        withContext(Dispatchers.IO) {
+            val out = ArrayList<VideoCardItem>()
+            val seen = HashSet<String>()
+            var cont: String? = null
+            for (p in 0 until maxPages.coerceAtLeast(1)) {
+                val page = try {
+                    val root = postInnerTube(
+                        endpoint = "browse",
+                        browseId = if (p == 0) browseId else null,
+                        videoId = null,
+                        continuation = cont
+                    )
+                    parseFeedResponse(root)
+                } catch (_: Throwable) {
+                    break
+                }
+                for (it in page.items) {
+                    if (seen.add(WatchHistoryManager.canonicalKey(it.url))) out.add(it)
+                }
+                val next = page.continuation
+                if (next.isNullOrBlank() || next == cont) break
+                cont = next
+            }
+            NetworkClient.log("YT $browseId: загружено ${out.size} видео")
+            out
+        }
+    }
+
     suspend fun fetchAccountProfile(): AccountProfileInfo? = withTimeout(15_000L) {
         withContext(Dispatchers.IO) {
             if (!YouTubeAuthManager.isLoggedIn()) return@withContext null
@@ -501,7 +530,7 @@ object YouTubeAccountApi {
                     val key = keys.next()
                     val value = node.opt(key)
                     when (key) {
-                        "videoRenderer", "compactVideoRenderer" -> {
+                        "videoRenderer", "compactVideoRenderer", "playlistVideoRenderer", "gridVideoRenderer", "playlistPanelVideoRenderer" -> {
                             if (value is JSONObject) {
                                 parseClassicRenderer(value)?.let { card ->
                                     if ((!skipShorts || !card.isShort) && seen.add(card.id)) items.add(card)
@@ -663,7 +692,9 @@ object YouTubeAccountApi {
                 .ifBlank { extractText(obj.optJSONObject("viewCountText")) }
         )
         val published = YouTubeRepository.localizeRelativeDateRu(extractText(obj.optJSONObject("publishedTimeText")))
-        val meta = listOf(views, published).filter { it.isNotBlank() }.joinToString(" • ").ifBlank { "YouTube" }
+        val meta = listOf(views, published).filter { it.isNotBlank() }.joinToString(" • ").ifBlank {
+            YouTubeRepository.localizeRelativeDateRu(extractText(obj.optJSONObject("videoInfo"))).ifBlank { "YouTube" }
+        }
         if (isPaidOrMovieContent(channel, meta, obj)) return null
 
         val thumb = pickOptimalThumbnailUrl(obj.optJSONObject("thumbnail")?.optJSONArray("thumbnails"))

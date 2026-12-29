@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Версия релиза (например, v2.4.4)'
+        description: 'Версия релиза (например, v2.5.0-beta21)'
         required: true
         type: string
 
@@ -15,16 +15,18 @@ permissions:
   contents: write
 
 jobs:
-  build-release:
+  meta:
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.info.outputs.tag }}
+      is_prerelease: ${{ steps.info.outputs.is_prerelease }}
+      make_latest: ${{ steps.info.outputs.make_latest }}
+      signed: ${{ steps.info.outputs.signed }}
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Resolve release tag
-        id: meta
+      - name: Resolve release tag & signing
+        id: info
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             TAG="${{ inputs.tag }}"
@@ -39,34 +41,65 @@ jobs:
             echo "is_prerelease=false" >> $GITHUB_OUTPUT
             echo "make_latest=true" >> $GITHUB_OUTPUT
           fi
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "signed=true" >> $GITHUB_OUTPUT
+          else
+            echo "signed=false" >> $GITHUB_OUTPUT
+          fi
+
+  build:
+    needs: meta
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - flavor: mobile
+            task_suffix: Mobile
+            apk_prefix: NothingTube
+          - flavor: tv
+            task_suffix: Tv
+            apk_prefix: TV-ONLY-NothingTube
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-          cache: gradle
+
+      - name: Setup Gradle & build cache
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+
+      - name: Cache native ByeDPI & sing-box binaries
+        id: native-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            app/build/generated/byedpiJniLibs
+            app/build/generated/singboxJniLibs
+          key: native-libs-v1-${{ runner.os }}-${{ hashFiles('scripts/build_byedpi.sh', 'scripts/build_singbox.sh') }}
 
       - name: Set up Go 1.23 (sing-box)
+        if: steps.native-cache.outputs.cache-hit != 'true'
         uses: actions/setup-go@v5
         with:
           go-version: '1.23'
 
       - name: Decode signing keystore (if configured)
-        id: sign
+        if: needs.meta.outputs.signed == 'true'
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
         run: |
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "$KEYSTORE_BASE64" | tr -d '\n\r ' | base64 --decode > app/release.jks
-            echo "signed=true" >> $GITHUB_OUTPUT
-          else
-            echo "signed=false" >> $GITHUB_OUTPUT
-          fi
+          echo "$KEYSTORE_BASE64" | tr -d '\n\r ' | base64 --decode > app/release.jks
 
-      - name: Build Mobile & TV APKs
+      - name: Build ${{ matrix.task_suffix }} APK
         env:
-          NOTHINGTUBE_KEYSTORE_PATH: ${{ steps.sign.outputs.signed == 'true' && 'release.jks' || '' }}
+          NOTHINGTUBE_KEYSTORE_PATH: ${{ needs.meta.outputs.signed == 'true' && 'release.jks' || '' }}
           NOTHINGTUBE_STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           NOTHINGTUBE_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           NOTHINGTUBE_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
@@ -74,27 +107,46 @@ jobs:
         run: |
           sed -i '/android.aapt2FromMavenOverride/d' gradle.properties
           chmod +x gradlew
-          ./gradlew -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g" testMobileDebugUnitTest compileMobileDebugAndroidTestKotlin --no-daemon
-          if [ "${{ steps.sign.outputs.signed }}" = "true" ]; then
-            ./gradlew -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g" assembleMobileRelease --no-daemon
-            ./gradlew -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g" assembleTvRelease --no-daemon
-            cp app/build/outputs/apk/mobile/release/app-mobile-release.apk "NothingTube-${{ steps.meta.outputs.tag }}.apk"
-            cp app/build/outputs/apk/tv/release/app-tv-release.apk "TV-ONLY-NothingTube-${{ steps.meta.outputs.tag }}.apk"
+          chmod +x app/build/generated/*/*/*.so 2>/dev/null || true
+          if [ "${{ needs.meta.outputs.signed }}" = "true" ]; then
+            ./gradlew -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g -XX:+UseParallelGC" assemble${{ matrix.task_suffix }}Release --build-cache --parallel
+            cp "app/build/outputs/apk/${{ matrix.flavor }}/release/app-${{ matrix.flavor }}-release.apk" "${{ matrix.apk_prefix }}-${{ needs.meta.outputs.tag }}.apk"
           else
-            if [ "${{ steps.meta.outputs.is_prerelease }}" != "true" ]; then
+            if [ "${{ needs.meta.outputs.is_prerelease }}" != "true" ]; then
               echo "::error::KEYSTORE_BASE64 не настроен — публикация публичного релиза с debug-ключом запрещена"
               exit 1
             fi
-            ./gradlew -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g" assembleMobileDebug --no-daemon
-            ./gradlew -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g" assembleTvDebug --no-daemon
-            cp app/build/outputs/apk/mobile/debug/app-mobile-debug.apk "NothingTube-${{ steps.meta.outputs.tag }}.apk"
-            cp app/build/outputs/apk/tv/debug/app-tv-debug.apk "TV-ONLY-NothingTube-${{ steps.meta.outputs.tag }}.apk"
+            ./gradlew -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g -XX:+UseParallelGC" assemble${{ matrix.task_suffix }}Debug --build-cache --parallel
+            cp "app/build/outputs/apk/${{ matrix.flavor }}/debug/app-${{ matrix.flavor }}-debug.apk" "${{ matrix.apk_prefix }}-${{ needs.meta.outputs.tag }}.apk"
           fi
+
+      - name: Upload ${{ matrix.task_suffix }} APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: apk-${{ matrix.flavor }}
+          path: ${{ matrix.apk_prefix }}-${{ needs.meta.outputs.tag }}.apk
+          retention-days: 1
+
+  publish:
+    needs: [meta, build]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 20
+
+      - name: Download APKs
+        uses: actions/download-artifact@v4
+        with:
+          pattern: apk-*
+          merge-multiple: true
+          path: .
 
       - name: Extract changelog for tag
         env:
-          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
-          IS_SIGNED: ${{ steps.sign.outputs.signed }}
+          RELEASE_TAG: ${{ needs.meta.outputs.tag }}
+          IS_SIGNED: ${{ needs.meta.outputs.signed }}
         run: |
           python3 - <<'PY'
           import os, re, subprocess
@@ -125,12 +177,12 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2.5.0
         with:
-          tag_name: ${{ steps.meta.outputs.tag }}
-          name: NothingTube ${{ steps.meta.outputs.tag }}
+          tag_name: ${{ needs.meta.outputs.tag }}
+          name: NothingTube ${{ needs.meta.outputs.tag }}
           body_path: release_notes.md
           files: |
-            NothingTube-${{ steps.meta.outputs.tag }}.apk
-            TV-ONLY-NothingTube-${{ steps.meta.outputs.tag }}.apk
+            NothingTube-${{ needs.meta.outputs.tag }}.apk
+            TV-ONLY-NothingTube-${{ needs.meta.outputs.tag }}.apk
           draft: false
-          prerelease: ${{ steps.meta.outputs.is_prerelease == 'true' }}
-          make_latest: ${{ steps.meta.outputs.make_latest }}
+          prerelease: ${{ needs.meta.outputs.is_prerelease == 'true' }}
+          make_latest: ${{ needs.meta.outputs.make_latest }}

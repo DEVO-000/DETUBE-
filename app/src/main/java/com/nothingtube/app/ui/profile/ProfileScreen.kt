@@ -147,6 +147,15 @@ fun ProfileScreen(
                 com.nothingtube.app.data.CloudProfileManager.syncForGoogleAccountAsync(acc.name, acc.handle, acc.avatarUrl, force = true)
             }
         }
+        val nowMs = System.currentTimeMillis()
+        if (refreshNonce > 0 || nowMs - com.nothingtube.app.data.AppSessionCache.lastLibrarySyncMs >= 15_000L) {
+            launch {
+                val wl = try { YouTubeAccountApi.fetchPlaylistItems("VLWL", maxPages = 3) } catch (_: Throwable) { null }
+                val ll = try { YouTubeAccountApi.fetchPlaylistItems("VLLL", maxPages = 2) } catch (_: Throwable) { null }
+                UserLibraryManager.syncFromYouTube(wl, ll)
+                com.nothingtube.app.data.AppSessionCache.lastLibrarySyncMs = System.currentTimeMillis()
+            }
+        }
         if (refreshNonce > 0 || com.nothingtube.app.data.AppSessionCache.cachedSubsSyncedAccountId != accKey) {
             launch {
                 subsSyncing = true

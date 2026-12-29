@@ -274,6 +274,18 @@ fun ProfilePlaylistSectionFromManager(
     val isWatchLater = section == "watch_later"
     val items = if (isWatchLater) watchLater else liked
     var queueToast by remember { mutableStateOf<String?>(null) }
+    androidx.compose.runtime.LaunchedEffect(section) {
+        if (com.nothingtube.app.data.YouTubeAuthManager.isLoggedIn()) {
+            try {
+                val bid = if (isWatchLater) "VLWL" else "VLLL"
+                val fresh = com.nothingtube.app.data.YouTubeAccountApi.fetchPlaylistItems(bid, maxPages = 3)
+                if (isWatchLater) UserLibraryManager.syncFromYouTube(fresh, null)
+                else UserLibraryManager.syncFromYouTube(null, fresh)
+                com.nothingtube.app.data.AppSessionCache.lastLibrarySyncMs = System.currentTimeMillis()
+            } catch (_: Throwable) {
+            }
+        }
+    }
     val title = if (isWatchLater) "Смотреть позже" else "Понравившиеся"
     val emptyHint = if (isWatchLater) {
         "Нажми кнопку «ПОЗЖЕ» под любым видео, чтобы сохранить его сюда."

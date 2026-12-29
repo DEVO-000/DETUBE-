@@ -109,6 +109,7 @@ object AppSessionCache {
         }
     @Volatile var profileCloudHistoryCont: String? = null
     @Volatile var cachedSubsSyncedAccountId: String? = null
+    @Volatile var lastLibrarySyncMs: Long = 0L
 
     private var initialized = false
 
@@ -481,7 +482,34 @@ object DevModeManager {
     private const val SESSION_TTL_MS = 30L * 60_000L
     private const val CLOUD_DEV_URL = "https://nothingtube-sync-default-rtdb.europe-west1.firebasedatabase.app/rooms/NT_DEV_CFG.json"
     private const val CLOUD_ACL_URL = "https://nothingtube-sync-default-rtdb.europe-west1.firebasedatabase.app/rooms/NT_USER_ACL"
+    private const val CLOUD_INVITES_URL = "https://nothingtube-sync-default-rtdb.europe-west1.firebasedatabase.app/rooms/NT_INVITES"
     private const val KEY_ACL_CACHE = "user_acl_cache_json"
+    private const val INVITE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+
+    data class InviteLinkEntry(
+        val code: String,
+        val badge: String = "",
+        val colorHex: String = "",
+        val beta: Boolean = true,
+        val maxUses: Int = 1,
+        val usedCount: Int = 0,
+        val note: String = "",
+        val usedBy: String = "",
+        val createdAt: Long = 0L
+    )
+
+    data class InviteRedeemResult(
+        val code: String,
+        val badgeSpec: String,
+        val betaGranted: Boolean,
+        val targetName: String
+    )
+
+    private val _invites = MutableStateFlow<List<InviteLinkEntry>>(emptyList())
+    val invites: StateFlow<List<InviteLinkEntry>> = _invites.asStateFlow()
+
+    private val _pendingInviteCode = MutableStateFlow<String?>(null)
+    val pendingInviteCode: StateFlow<String?> = _pendingInviteCode.asStateFlow()
     private val BUILTIN_PASS_SHIFTED = intArrayOf(1094, 1093, 1089, 1079, 57, 57, 63, 55, 55)
 
     data class UserAclEntry(
@@ -868,6 +896,265 @@ object DevModeManager {
                     Result.failure(IllegalStateException("Firebase HTTP ${resp.code}"))
                 }
             }
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    fun extractInviteCode(raw: String?): String? {
+        val text = raw?.trim().orEmpty()
+        if (text.isBlank()) return null
+        val patterns = listOf(
+            Regex("[?&]nt_invite=([A-Za-z0-9]{6,12})", RegexOption.IGNORE_CASE),
+            Regex("nothingtube://(?:invite|beta)/([A-Za-z0-9]{6,12})", RegexOption.IGNORE_CASE),
+            Regex("^//nt:invite\\s+([A-Za-z0-9]{6,12})$", RegexOption.IGNORE_CASE),
+            Regex("^NTI-([A-Za-z0-9]{6,12})$", RegexOption.IGNORE_CASE)
+        )
+        for (rx in patterns) {
+            val m = rx.find(text)?.groupValues?.getOrNull(1)?.uppercase(Locale.US)
+            if (!m.isNullOrBlank()) return m
+        }
+        return null
+    }
+
+    fun handleIncomingIntent(intent: android.content.Intent?): Boolean {
+        if (intent == null) return false
+        val code = extractInviteCode(intent.dataString)
+            ?: extractInviteCode(intent.getStringExtra(android.content.Intent.EXTRA_TEXT))
+            ?: return false
+        _pendingInviteCode.value = code
+        return true
+    }
+
+    fun queueInviteCode(code: String) {
+        val clean = code.trim().uppercase(Locale.US)
+        if (clean.length in 6..12 && clean.all { it in 'A'..'Z' || it in '0'..'9' }) {
+            _pendingInviteCode.value = clean
+        }
+    }
+
+    fun clearPendingInviteCode() {
+        _pendingInviteCode.value = null
+    }
+
+    fun buildInviteUrl(code: String): String = "https://www.youtube.com/?nt_invite=$code"
+
+    fun buildDirectInviteUrl(code: String): String = "nothingtube://invite/$code"
+
+    fun buildInviteShareText(entry: InviteLinkEntry): String {
+        val perks = buildList {
+            if (entry.badge.isNotBlank()) {
+                val (_, lbl) = splitBadgeIconAndLabel(entry.badge)
+                add("бейдж $lbl")
+            }
+            if (entry.beta) add("бета-обновления")
+        }.joinToString(" + ").ifBlank { "доступ" }
+        return "Приглашение в NothingTube ($perks)!\nОткрой ссылку в приложении NothingTube или вставь её в поиск приложения:\n${buildInviteUrl(entry.code)}\nКод: NTI-${entry.code}"
+    }
+
+    private fun generateInviteCode(): String {
+        val sb = StringBuilder(8)
+        for (i in 0 until 8) sb.append(INVITE_ALPHABET[secureRandom.nextInt(INVITE_ALPHABET.length)])
+        return sb.toString()
+    }
+
+    fun syncInvitesAsync() {
+        devScope.launch { syncInvitesBlocking() }
+    }
+
+    fun syncInvitesBlocking() {
+        try {
+            val req = Request.Builder()
+                .url("$CLOUD_INVITES_URL.json")
+                .header("Accept", "application/json")
+                .get()
+                .build()
+            NetworkClient.okHttpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use
+                val raw = resp.body?.string()?.trim().orEmpty()
+                if (raw.isBlank() || raw == "null" || !raw.startsWith("{")) {
+                    _invites.value = emptyList()
+                    return@use
+                }
+                val root = JSONObject(raw)
+                val out = ArrayList<InviteLinkEntry>()
+                val keys = root.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val o = root.optJSONObject(k) ?: continue
+                    val code = o.optString("code", k).trim().uppercase(Locale.US)
+                    if (code.length !in 6..12) continue
+                    out.add(
+                        InviteLinkEntry(
+                            code = code,
+                            badge = o.optString("badge", "").trim(),
+                            colorHex = o.optString("color", "").trim(),
+                            beta = o.optBoolean("beta", false),
+                            maxUses = o.optInt("maxUses", 1),
+                            usedCount = o.optInt("usedCount", 0),
+                            note = o.optString("note", "").trim(),
+                            usedBy = o.optString("usedBy", "").trim(),
+                            createdAt = o.optLong("createdAt", 0L)
+                        )
+                    )
+                }
+                _invites.value = out.sortedByDescending { it.createdAt }
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    suspend fun createInviteLink(
+        badge: String,
+        colorHex: String,
+        beta: Boolean,
+        maxUses: Int,
+        note: String
+    ): Result<InviteLinkEntry> = withContext(Dispatchers.IO) {
+        val cleanBadge = badge.trim().take(24)
+        val cleanColor = colorHex.trim().take(16)
+        val cleanNote = note.trim().take(40)
+        if (cleanBadge.isEmpty() && !beta) {
+            return@withContext Result.failure(IllegalArgumentException("Укажи бейдж или включи бета-доступ"))
+        }
+        val code = generateInviteCode()
+        val now = System.currentTimeMillis()
+        val entry = InviteLinkEntry(
+            code = code,
+            badge = cleanBadge,
+            colorHex = cleanColor,
+            beta = beta,
+            maxUses = maxUses.coerceIn(0, 500),
+            usedCount = 0,
+            note = cleanNote,
+            usedBy = "",
+            createdAt = now
+        )
+        val payload = JSONObject().apply {
+            put("code", entry.code)
+            put("badge", entry.badge)
+            put("color", entry.colorHex)
+            put("beta", entry.beta)
+            put("maxUses", entry.maxUses)
+            put("usedCount", entry.usedCount)
+            put("note", entry.note)
+            put("usedBy", entry.usedBy)
+            put("createdAt", entry.createdAt)
+        }.toString()
+        try {
+            val req = Request.Builder()
+                .url("$CLOUD_INVITES_URL/$code.json")
+                .put(payload.toRequestBody(aclJsonMedia))
+                .header("Accept", "application/json")
+                .build()
+            NetworkClient.okHttpClient.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    _invites.value = (listOf(entry) + _invites.value.filterNot { it.code == code }).sortedByDescending { it.createdAt }
+                    Result.success(entry)
+                } else {
+                    Result.failure(IllegalStateException("Firebase HTTP ${resp.code}"))
+                }
+            }
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    suspend fun deleteInviteLink(code: String): Result<String> = withContext(Dispatchers.IO) {
+        val clean = code.trim().uppercase(Locale.US)
+        try {
+            val req = Request.Builder()
+                .url("$CLOUD_INVITES_URL/$clean.json")
+                .delete()
+                .build()
+            NetworkClient.okHttpClient.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    _invites.value = _invites.value.filterNot { it.code == clean }
+                    Result.success("Ссылка $clean удалена")
+                } else {
+                    Result.failure(IllegalStateException("Firebase HTTP ${resp.code}"))
+                }
+            }
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    suspend fun redeemInviteCode(context: Context, rawCode: String): Result<InviteRedeemResult> = withContext(Dispatchers.IO) {
+        val code = rawCode.trim().uppercase(Locale.US)
+        if (code.length !in 6..12 || !code.all { it in 'A'..'Z' || it in '0'..'9' }) {
+            return@withContext Result.failure(IllegalArgumentException("Некорректный код приглашения"))
+        }
+        try {
+            val getReq = Request.Builder()
+                .url("$CLOUD_INVITES_URL/$code.json")
+                .header("Accept", "application/json")
+                .get()
+                .build()
+            val raw = NetworkClient.okHttpClient.newCall(getReq).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext Result.failure(IllegalStateException("Ошибка проверки ссылки (HTTP ${resp.code})"))
+                resp.body?.string()?.trim().orEmpty()
+            }
+            if (raw.isBlank() || raw == "null" || !raw.startsWith("{")) {
+                return@withContext Result.failure(IllegalStateException("Ссылка недействительна или уже удалена"))
+            }
+            val obj = JSONObject(raw)
+            val maxUses = obj.optInt("maxUses", 1)
+            val usedCount = obj.optInt("usedCount", 0)
+            if (maxUses > 0 && usedCount >= maxUses) {
+                return@withContext Result.failure(IllegalStateException("Лимит активаций этой ссылки исчерпан ($usedCount/$maxUses)"))
+            }
+            val badge = obj.optString("badge", "").trim()
+            val colorHex = obj.optString("color", "").trim()
+            val beta = obj.optBoolean("beta", false)
+            if (badge.isEmpty() && !beta) {
+                return@withContext Result.failure(IllegalStateException("В ссылке не заданы права доступа"))
+            }
+            if (YouTubeAuthManager.isLoggedIn() && YouTubeAuthManager.activeAccount.value?.handle.isNullOrBlank()) {
+                try {
+                    val info = YouTubeAccountApi.fetchAccountProfile()
+                    if (info != null) {
+                        YouTubeAuthManager.updateActiveAccountProfile(info.name, info.handle, info.avatarUrl, info.pageId)
+                    }
+                } catch (_: Throwable) {
+                }
+            }
+            val acc = YouTubeAuthManager.activeAccount.value
+            val fc = readLocalFriendCode()
+            val realHandle = acc?.handle?.trim()?.takeIf { it.isNotBlank() && !it.contains("@gmail.", true) && !it.contains("@mail.", true) }
+            val target = realHandle
+                ?: acc?.name?.trim()?.takeIf { it.isNotBlank() }
+                ?: fc.takeIf { it.length == 6 }?.let { "USR$it" }
+                ?: return@withContext Result.failure(IllegalStateException("Сначала войди в аккаунт Google"))
+
+            val saveRes = saveUserAclEntry(target, badge, colorHex, beta)
+            if (saveRes.isFailure) {
+                return@withContext Result.failure(saveRes.exceptionOrNull() ?: IllegalStateException("Не удалось сохранить права"))
+            }
+            val prevUsedBy = obj.optString("usedBy", "").trim()
+            val nextUsedBy = if (prevUsedBy.isBlank()) target else "$prevUsedBy, $target".take(140)
+            val patchObj = JSONObject().apply {
+                put("usedCount", usedCount + 1)
+                put("usedBy", nextUsedBy)
+            }
+            try {
+                val patchReq = Request.Builder()
+                    .url("$CLOUD_INVITES_URL/$code.json")
+                    .patch(patchObj.toString().toRequestBody(aclJsonMedia))
+                    .header("Accept", "application/json")
+                    .build()
+                NetworkClient.okHttpClient.newCall(patchReq).execute().close()
+            } catch (_: Throwable) {
+            }
+            if (beta) {
+                AppSettings.setBetaUpdatesEnabled(true)
+                AppUpdater.onBetaChannelToggled(context.applicationContext, true)
+            }
+            val spec = if (badge.isNotBlank()) {
+                if (colorHex.isNotBlank()) "custom:$badge|$colorHex" else "custom:$badge"
+            } else ""
+            NetworkClient.log("Инвайт $code активирован для $target (beta=$beta)")
+            Result.success(InviteRedeemResult(code, spec, beta, target))
         } catch (t: Throwable) {
             Result.failure(t)
         }
