@@ -1094,23 +1094,23 @@ object DevModeManager {
                 .get()
                 .build()
             val raw = NetworkClient.okHttpClient.newCall(getReq).execute().use { resp ->
-                if (!resp.isSuccessful) return@withContext Result.failure(IllegalStateException("Ошибка проверки ссылки (HTTP ${resp.code})"))
+                if (!resp.isSuccessful) return@withTimeout Result.failure(IllegalStateException("Ошибка проверки ссылки (HTTP ${resp.code})"))
                 resp.body?.string()?.trim().orEmpty()
             }
             if (raw.isBlank() || raw == "null" || !raw.startsWith("{")) {
-                return@withContext Result.failure(IllegalStateException("Ссылка недействительна или уже удалена"))
+                return@withTimeout Result.failure(IllegalStateException("Ссылка недействительна или уже удалена"))
             }
             val obj = JSONObject(raw)
             val maxUses = obj.optInt("maxUses", 1)
             val usedCount = obj.optInt("usedCount", 0)
             if (maxUses > 0 && usedCount >= maxUses) {
-                return@withContext Result.failure(IllegalStateException("Лимит активаций этой ссылки исчерпан ($usedCount/$maxUses)"))
+                return@withTimeout Result.failure(IllegalStateException("Лимит активаций этой ссылки исчерпан ($usedCount/$maxUses)"))
             }
             val badge = obj.optString("badge", "").trim()
             val colorHex = obj.optString("color", "").trim()
             val beta = obj.optBoolean("beta", false)
             if (badge.isEmpty() && !beta) {
-                return@withContext Result.failure(IllegalStateException("В ссылке не заданы права доступа"))
+                return@withTimeout Result.failure(IllegalStateException("В ссылке не заданы права доступа"))
             }
             if (YouTubeAuthManager.isLoggedIn() && YouTubeAuthManager.activeAccount.value?.handle.isNullOrBlank()) {
                 try {
@@ -1127,11 +1127,11 @@ object DevModeManager {
             val target = realHandle
                 ?: acc?.name?.trim()?.takeIf { it.isNotBlank() }
                 ?: fc.takeIf { it.length == 6 }?.let { "USR$it" }
-                ?: return@withContext Result.failure(IllegalStateException("Сначала войди в аккаунт Google"))
+                ?: return@withTimeout Result.failure(IllegalStateException("Сначала войди в аккаунт Google"))
 
             val saveRes = saveUserAclEntry(target, badge, colorHex, beta)
             if (saveRes.isFailure) {
-                return@withContext Result.failure(saveRes.exceptionOrNull() ?: IllegalStateException("Не удалось сохранить права"))
+                return@withTimeout Result.failure(saveRes.exceptionOrNull() ?: IllegalStateException("Не удалось сохранить права"))
             }
             val prevUsedBy = obj.optString("usedBy", "").trim()
             val nextUsedBy = if (prevUsedBy.isBlank()) target else "$prevUsedBy, $target".take(140)
