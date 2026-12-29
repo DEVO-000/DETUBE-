@@ -882,8 +882,18 @@ internal fun YouTubeCommentsSheet(
     }
     val tileFill = if (isYtComments) Color.Transparent else if (isLight) Color.White else Color(0xFF1C1D20)
     val controlWell = if (isLight) Color(0xFFE9E9E6) else Color(0xFF2B2D31)
-    val expActiveBg = if (isLight) Color(0xFF141518) else Color.White
-    val expActiveFg = if (isLight) Color.White else Color(0xFF121316)
+    val accentBtns by AppSettings.accentButtonsEnabled.collectAsState()
+    val liveAccent = com.nothingtube.app.ui.components.rememberLiquidGlassAccentColor()
+    val expActiveBg = when {
+        accentBtns -> liveAccent
+        isLight -> Color(0xFF141518)
+        else -> Color.White
+    }
+    val expActiveFg = when {
+        accentBtns -> if (liveAccent.luminance() > 0.62f) Color(0xFF121316) else Color.White
+        isLight -> Color.White
+        else -> Color(0xFF121316)
+    }
     val tileBorder = Color.Transparent
 
     Box(
@@ -1525,10 +1535,25 @@ private fun YtCommentItemView(
         }
     }
     val avatarSize = if (isReply) 26.dp else 34.dp
-    val canTranslate = remember(item.text) { com.nothingtube.app.data.CommentTranslatorApi.shouldOfferTranslate(item.text) }
-    var translatedText by remember(item.id, item.text) { mutableStateOf<String?>(null) }
-    var showTranslated by remember(item.id, item.text) { mutableStateOf(false) }
-    var translating by remember(item.id, item.text) { mutableStateOf(false) }
+    val autoTranslateOn by AppSettings.autoTranslateContent.collectAsState()
+    val targetLang by AppSettings.appLanguage.collectAsState()
+    val canTranslate = remember(item.text, targetLang) { com.nothingtube.app.data.AutoTranslateManager.needsTranslation(item.text, targetLang) }
+    var translatedText by remember(item.id, item.text, targetLang) {
+        mutableStateOf(com.nothingtube.app.data.AutoTranslateManager.getCached(item.text, targetLang))
+    }
+    var showTranslated by remember(item.id, item.text, targetLang, autoTranslateOn) {
+        mutableStateOf(autoTranslateOn && translatedText != null)
+    }
+    var translating by remember(item.id, item.text, targetLang) { mutableStateOf(false) }
+    LaunchedEffect(item.id, item.text, autoTranslateOn, targetLang) {
+        if (autoTranslateOn && canTranslate && translatedText == null) {
+            val res = com.nothingtube.app.data.AutoTranslateManager.translate(item.text, targetLang)
+            if (!res.isNullOrBlank()) {
+                translatedText = res
+                showTranslated = true
+            }
+        }
+    }
     val effectiveText = if (showTranslated && !translatedText.isNullOrBlank()) translatedText!! else item.text
     val annotated = remember(effectiveText, accent) { buildRichYouTubeText(effectiveText, accent) }
     val likeColor by animateColorAsState(
@@ -1728,7 +1753,7 @@ private fun YtCommentItemView(
                                 } else {
                                     translating = true
                                     scope.launch {
-                                        val res = com.nothingtube.app.data.CommentTranslatorApi.translateToRu(item.text)
+                                        val res = com.nothingtube.app.data.AutoTranslateManager.translate(item.text, targetLang)
                                         if (!res.isNullOrBlank()) {
                                             translatedText = res
                                             showTranslated = true

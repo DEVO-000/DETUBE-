@@ -108,7 +108,7 @@ object YouTubeInteractionsApi {
     }
 
     private fun buildWebContext(
-        hl: String = "ru",
+        hl: String = AppSettings.appLanguage.value,
         gl: String = AppSettings.contentRegion.value.ifBlank { "RU" },
         originalUrl: String? = null
     ): JSONObject {
@@ -817,6 +817,17 @@ object YouTubeInteractionsApi {
                 }
                 if (confirmedRaw != null) break
             }
+            if (confirmedRaw == null) {
+                val webRes = postCommentViaWebView(videoId, cleanText, replyTo?.replyParams, cookie)
+                if (webRes != null) {
+                    if (webRes.first) {
+                        confirmedRaw = webRes.third
+                        confirmedCid = webRes.second
+                    } else if (webRes.third.isNotBlank()) {
+                        lastFailMsg = webRes.third
+                    }
+                }
+            }
             val raw = confirmedRaw ?: return@withContext Result.failure(IllegalStateException(lastFailMsg))
             val realCid = confirmedCid
             run {
@@ -856,6 +867,97 @@ object YouTubeInteractionsApi {
             }
         } catch (t: Throwable) {
             Result.failure(IllegalStateException("Сбой отправки: ${t.message ?: t.javaClass.simpleName}"))
+        }
+    }
+
+    @android.annotation.SuppressLint("SetJavaScriptEnabled")
+    private suspend fun postCommentViaWebView(
+        videoId: String,
+        text: String,
+        replyParams: String?,
+        cookie: String
+    ): Triple<Boolean, String?, String>? {
+        val ctx = YouTubeAuthManager.getAppContext() ?: return null
+        val authHeader = buildFullSapisidAuthHeader(cookie, "https://m.youtube.com") ?: return null
+        val deferred = kotlinx.coroutines.CompletableDeferred<Triple<Boolean, String?, String>>()
+        var wv: android.webkit.WebView? = null
+        return try {
+            withContext(Dispatchers.Main) {
+                val cm = android.webkit.CookieManager.getInstance()
+                val curMwebCk = cm.getCookie("https://m.youtube.com").orEmpty()
+                if (!curMwebCk.contains("SAPISID=") && !curMwebCk.contains("__Secure-3PAPISID=")) {
+                    YouTubeAuthManager.applyCookiesToWebView(cookie)
+                }
+                val webView = android.webkit.WebView(ctx)
+                wv = webView
+                cm.setAcceptCookie(true)
+                cm.setAcceptThirdPartyCookies(webView, true)
+                webView.settings.javaScriptEnabled = true
+                webView.settings.domStorageEnabled = true
+                webView.settings.blockNetworkImage = true
+                webView.settings.loadsImagesAutomatically = false
+                val jsText = JSONObject.quote(text)
+                val jsReply = JSONObject.quote(replyParams.orEmpty())
+                val jsAuth = JSONObject.quote(authHeader)
+                val jsVid = JSONObject.quote(videoId)
+                var injected = false
+                webView.addJavascriptInterface(object {
+                    @android.webkit.JavascriptInterface
+                    fun onResult(ok: Boolean, cid: String?, msg: String?) {
+                        if (!deferred.isCompleted) {
+                            deferred.complete(Triple(ok, cid?.takeIf { it.isNotBlank() }, msg.orEmpty()))
+                        }
+                    }
+                }, "NtCommentBridge")
+                webView.webViewClient = object : android.webkit.WebViewClient() {
+                    override fun onPageFinished(view: android.webkit.WebView?, url: String?) {
+                        if (injected || view == null || url == null || !url.contains("youtube.com")) return
+                        injected = true
+                        val script = "(async function(){try{" +
+                            "var cfg=(window.ytcfg&&window.ytcfg.data_)||{};" +
+                            "var key=cfg.INNERTUBE_API_KEY||'';" +
+                            "var ctxObj=cfg.INNERTUBE_CONTEXT;" +
+                            "if(!ctxObj||!key){NtCommentBridge.onResult(false,'','WebView: ytcfg не найден');return;}" +
+                            "if(cfg.LOGGED_IN===false){NtCommentBridge.onResult(false,'','Сессия YouTube истекла — перевойдите в Google');return;}" +
+                            "var hdr={'Content-Type':'application/json','Authorization':" + jsAuth + ",'X-Origin':'https://m.youtube.com','X-Goog-AuthUser':String(cfg.SESSION_INDEX||'0'),'X-YouTube-Client-Name':String(cfg.INNERTUBE_CONTEXT_CLIENT_NAME||'2'),'X-YouTube-Client-Version':String(cfg.INNERTUBE_CLIENT_VERSION||'')};" +
+                            "if(cfg.VISITOR_DATA)hdr['X-Goog-Visitor-Id']=cfg.VISITOR_DATA;" +
+                            "if(cfg.DELEGATED_SESSION_ID)hdr['X-Goog-PageId']=cfg.DELEGATED_SESSION_ID;" +
+                            "if(cfg.ID_TOKEN)hdr['X-Youtube-Identity-Token']=cfg.ID_TOKEN;" +
+                            "var rp=" + jsReply + ";" +
+                            "var ep=rp?'/youtubei/v1/comment/create_comment_reply?key='+key:'/youtubei/v1/comment/create_comment?key='+key;" +
+                            "var body={context:ctxObj,commentText:" + jsText + "};" +
+                            "if(rp){body.createCommentReplyParams=rp;}else{" +
+                            "var cp='';" +
+                            "try{var s=JSON.stringify(window.ytInitialData||{});var m=s.match(/\"createCommentParams\":\"([^\"]+)\"/);if(m)cp=m[1];}catch(e){}" +
+                            "if(!cp){var nr=await fetch('/youtubei/v1/next?key='+key,{method:'POST',credentials:'include',headers:hdr,body:JSON.stringify({context:ctxObj,videoId:" + jsVid + "})});var nt=await nr.text();var m2=nt.match(/\"createCommentParams\":\"([^\"]+)\"/);if(m2)cp=m2[1];else{var ct=nt.match(/\"targetId\":\"comments-section\"[\\s\\S]{0,600}?\"token\":\"([^\"]+)\"/)||nt.match(/\"sectionIdentifier\":\"comment-item-section\"[\\s\\S]{0,600}?\"token\":\"([^\"]+)\"/);if(ct){var nr2=await fetch('/youtubei/v1/next?key='+key,{method:'POST',credentials:'include',headers:hdr,body:JSON.stringify({context:ctxObj,continuation:ct[1]})});var nt2=await nr2.text();var m3=nt2.match(/\"createCommentParams\":\"([^\"]+)\"/);if(m3)cp=m3[1];}}}" +
+                            "if(!cp){NtCommentBridge.onResult(false,'','YouTube не выдал createCommentParams (проверь наличие канала YouTube)');return;}" +
+                            "body.createCommentParams=cp;}" +
+                            "var res=await fetch(ep,{method:'POST',credentials:'include',headers:hdr,body:JSON.stringify(body)});" +
+                            "var raw=await res.text();" +
+                            "var cidM=raw.match(/\"commentId\":\"([^\"]+)\"/);" +
+                            "var ok=res.ok&&(!!cidM||raw.indexOf('STATUS_SUCCEEDED')>=0||raw.indexOf('commentEntityPayload')>=0||raw.indexOf('createCommentAction')>=0||raw.indexOf('createCommentReplyAction')>=0);" +
+                            "if(ok){NtCommentBridge.onResult(true,cidM?cidM[1]:'',raw.slice(0,800));}else{NtCommentBridge.onResult(false,'','WebView HTTP '+res.status+': '+raw.slice(0,220));}" +
+                            "}catch(e){NtCommentBridge.onResult(false,'','WebView JS: '+String(e));}})();"
+                        view.evaluateJavascript(script, null)
+                    }
+                }
+                val lang = AppSettings.appLanguage.value
+                webView.loadUrl("https://m.youtube.com/watch?v=$videoId&hl=$lang")
+            }
+            val result = withTimeoutOrNull(18_000L) { deferred.await() }
+            NetworkClient.log("Комментарий (WebView мост): ok=${result?.first} msg=${result?.third?.take(120)}")
+            result
+        } catch (_: Throwable) {
+            null
+        } finally {
+            try {
+                withContext(Dispatchers.Main) {
+                    wv?.stopLoading()
+                    wv?.loadUrl("about:blank")
+                    wv?.destroy()
+                }
+            } catch (_: Throwable) {
+            }
         }
     }
 

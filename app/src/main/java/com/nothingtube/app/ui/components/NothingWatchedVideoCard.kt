@@ -158,6 +158,22 @@ fun NothingWatchedVideoCard(
         effectiveThumbUrl = if (thumbFallback) thumbnailUrl else targetThumb
     }
 
+    val autoTranslateOn by AppSettings.autoTranslateContent.collectAsState()
+    val targetAppLang by AppSettings.appLanguage.collectAsState()
+    var autoTranslatedTitle by remember(displayTitle, autoTranslateOn, targetAppLang) {
+        mutableStateOf(
+            if (autoTranslateOn) com.nothingtube.app.data.AutoTranslateManager.getCached(displayTitle, targetAppLang) else null
+        )
+    }
+    LaunchedEffect(displayTitle, autoTranslateOn, targetAppLang) {
+        if (autoTranslateOn && autoTranslatedTitle == null && com.nothingtube.app.data.AutoTranslateManager.needsTranslation(displayTitle, targetAppLang)) {
+            autoTranslatedTitle = com.nothingtube.app.data.AutoTranslateManager.translate(displayTitle, targetAppLang)
+        }
+    }
+    if (!autoTranslatedTitle.isNullOrBlank()) {
+        displayTitle = autoTranslatedTitle!!
+    }
+
     val hasProgress = watchProgress > 0.005f
     val clampedProgress = if (hasProgress) watchProgress.coerceIn(0.03f, 1f) else 0f
     val thumbRequest = remember(effectiveThumbUrl, compactCards, fastMode, liteMode) {

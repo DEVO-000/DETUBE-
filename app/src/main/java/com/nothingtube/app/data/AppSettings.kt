@@ -122,6 +122,10 @@ object AppSettings {
     private const val KEY_SHORTS_LIMIT_MIN = "tm_shorts_limit_min"
     private const val KEY_TV_MODE_OVERRIDE = "ui_tv_mode_override"
     private const val KEY_BETA_UPDATES = "ota_beta_updates_enabled"
+    private const val KEY_APP_LANGUAGE = "ui_app_language"
+    private const val KEY_AUTO_TRANSLATE = "ui_auto_translate_content"
+    private const val KEY_ACCENT_BUTTONS = "ui_accent_buttons_enabled"
+    private const val KEY_BADGE_BOT_USERNAME = "shop_badge_bot_username"
 
     val defaultNavTabOrder = listOf("feed", "chats", "shorts", "downloads", "profile", "system")
     val defaultSbCategories = setOf("sponsor", "selfpromo")
@@ -460,6 +464,18 @@ object AppSettings {
     private val _betaUpdatesEnabled = MutableStateFlow(false)
     val betaUpdatesEnabled: StateFlow<Boolean> = _betaUpdatesEnabled.asStateFlow()
 
+    private val _appLanguage = MutableStateFlow("ru")
+    val appLanguage: StateFlow<String> = _appLanguage.asStateFlow()
+
+    private val _autoTranslateContent = MutableStateFlow(true)
+    val autoTranslateContent: StateFlow<Boolean> = _autoTranslateContent.asStateFlow()
+
+    private val _accentButtonsEnabled = MutableStateFlow(false)
+    val accentButtonsEnabled: StateFlow<Boolean> = _accentButtonsEnabled.asStateFlow()
+
+    private val _badgeBotUsername = MutableStateFlow("NothingTubeBadgeBot")
+    val badgeBotUsername: StateFlow<String> = _badgeBotUsername.asStateFlow()
+
     fun init(context: Context) {
         if (prefs == null) {
             val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -633,6 +649,11 @@ object AppSettings {
                 false
             }
             _betaUpdatesEnabled.value = sp.getBoolean(KEY_BETA_UPDATES, defaultBeta)
+            val savedLang = sp.getString(KEY_APP_LANGUAGE, "ru") ?: "ru"
+            _appLanguage.value = if (savedLang == "en") "en" else "ru"
+            _autoTranslateContent.value = sp.getBoolean(KEY_AUTO_TRANSLATE, true)
+            _accentButtonsEnabled.value = sp.getBoolean(KEY_ACCENT_BUTTONS, false)
+            _badgeBotUsername.value = sp.getString(KEY_BADGE_BOT_USERNAME, "NothingTubeBadgeBot")?.trim()?.removePrefix("@").orEmpty().ifBlank { "NothingTubeBadgeBot" }
         }
     }
 
@@ -742,6 +763,31 @@ object AppSettings {
         _betaUpdatesEnabled.value = enabled
         prefs?.edit()?.putBoolean(KEY_BETA_UPDATES, enabled)?.apply()
         NetworkClient.log("Бета-обновления: ${if (enabled) "ВКЛ" else "ВЫКЛ"}")
+    }
+
+    fun setAppLanguage(lang: String) {
+        val safe = if (lang.equals("en", ignoreCase = true)) "en" else "ru"
+        _appLanguage.value = safe
+        prefs?.edit()?.putString(KEY_APP_LANGUAGE, safe)?.apply()
+        NetworkClient.log("Язык приложения: ${safe.uppercase()}")
+    }
+
+    fun setAutoTranslateContent(enabled: Boolean) {
+        _autoTranslateContent.value = enabled
+        prefs?.edit()?.putBoolean(KEY_AUTO_TRANSLATE, enabled)?.apply()
+        NetworkClient.log("Автоперевод контента: ${if (enabled) "ВКЛ" else "ВЫКЛ"}")
+    }
+
+    fun setAccentButtonsEnabled(enabled: Boolean) {
+        _accentButtonsEnabled.value = enabled
+        prefs?.edit()?.putBoolean(KEY_ACCENT_BUTTONS, enabled)?.apply()
+    }
+
+    fun setBadgeBotUsername(username: String) {
+        val clean = username.trim().removePrefix("@").replace(Regex("[^a-zA-Z0-9_]"), "").take(40)
+        val safe = clean.ifBlank { "NothingTubeBadgeBot" }
+        _badgeBotUsername.value = safe
+        prefs?.edit()?.putString(KEY_BADGE_BOT_USERNAME, safe)?.apply()
     }
 
     fun setAskBeforeOpeningLinks(enabled: Boolean) {
@@ -1475,6 +1521,10 @@ object AppSettings {
             put(KEY_BEDTIME_HOUR, _bedtimeHour.value)
             put(KEY_SHORTS_LIMIT_MIN, _shortsDailyLimitMinutes.value)
             put(KEY_BETA_UPDATES, _betaUpdatesEnabled.value)
+            put(KEY_APP_LANGUAGE, _appLanguage.value)
+            put(KEY_AUTO_TRANSLATE, _autoTranslateContent.value)
+            put(KEY_ACCENT_BUTTONS, _accentButtonsEnabled.value)
+            put(KEY_BADGE_BOT_USERNAME, _badgeBotUsername.value)
         }
         val root = JSONObject().apply {
             put("app", "NothingTube")
@@ -1635,6 +1685,10 @@ object AppSettings {
             if (s.has(KEY_BEDTIME_HOUR)) { setBedtimeHour(s.optInt(KEY_BEDTIME_HOUR, 23)); count++ }
             if (s.has(KEY_SHORTS_LIMIT_MIN)) { setShortsDailyLimitMinutes(s.optInt(KEY_SHORTS_LIMIT_MIN, 0)); count++ }
             if (s.has(KEY_BETA_UPDATES)) { setBetaUpdatesEnabled(s.optBoolean(KEY_BETA_UPDATES, false)); count++ }
+            if (s.has(KEY_APP_LANGUAGE)) { setAppLanguage(s.optString(KEY_APP_LANGUAGE, "ru")); count++ }
+            if (s.has(KEY_AUTO_TRANSLATE)) { setAutoTranslateContent(s.optBoolean(KEY_AUTO_TRANSLATE, true)); count++ }
+            if (s.has(KEY_ACCENT_BUTTONS)) { setAccentButtonsEnabled(s.optBoolean(KEY_ACCENT_BUTTONS, false)); count++ }
+            if (s.has(KEY_BADGE_BOT_USERNAME)) { setBadgeBotUsername(s.optString(KEY_BADGE_BOT_USERNAME, "NothingTubeBadgeBot")); count++ }
 
             if (includeLibrary) {
                 val lib = root.optJSONObject("library")

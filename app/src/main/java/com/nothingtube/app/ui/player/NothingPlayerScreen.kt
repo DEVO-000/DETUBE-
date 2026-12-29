@@ -533,8 +533,19 @@ internal fun VideoLikeDislikePill(
         isLight -> Color(0xFFE9E9E6)
         else -> Color(0xFF1C1D20)
     }
-    val activeFill = if (isLight) Color(0xFF141518) else Color(0xFFFFFFFF)
-    val activeFg = if (isLight) Color(0xFFFFFFFF) else Color(0xFF121316)
+    val accentBtns by AppSettings.accentButtonsEnabled.collectAsState()
+    val liveAccent = com.nothingtube.app.ui.components.rememberLiquidGlassAccentColor()
+    val accLuma = 0.299f * liveAccent.red + 0.587f * liveAccent.green + 0.114f * liveAccent.blue
+    val activeFill = when {
+        accentBtns -> liveAccent
+        isLight -> Color(0xFF141518)
+        else -> Color(0xFFFFFFFF)
+    }
+    val activeFg = when {
+        accentBtns -> if (accLuma > 0.62f) Color(0xFF121316) else Color.White
+        isLight -> Color(0xFFFFFFFF)
+        else -> Color(0xFF121316)
+    }
     val idleFg = if (isLight) Color(0xFF141518) else Color(0xFFF2F3F5)
     val idleSub = if (isLight) Color(0xFF5D6068) else Color(0xFF9B9EA6)
     Column(
@@ -7830,7 +7841,11 @@ internal fun ActionChip(
     val chipInteraction = remember { MutableInteractionSource() }
     val isLight = NothingColors.isLightTheme
     val isYtChip = com.nothingtube.app.data.UiStyleManager.uiPreset.collectAsState().value == "youtube"
+    val accentBtns by AppSettings.accentButtonsEnabled.collectAsState()
+    val liveAccent = com.nothingtube.app.ui.components.rememberLiquidGlassAccentColor()
+    val accLuma = 0.299f * liveAccent.red + 0.587f * liveAccent.green + 0.114f * liveAccent.blue
     val chipBg = when {
+        accent && accentBtns -> liveAccent
         accent && isLight -> Color(0xFF141518)
         accent -> Color(0xFFFFFFFF)
         isYtChip -> if (isLight) Color(0xFFF2F2F2) else Color(0xFF272727)
@@ -7838,6 +7853,7 @@ internal fun ActionChip(
         else -> Color(0xFF1C1D20)
     }
     val chipFg = when {
+        accent && accentBtns -> if (accLuma > 0.62f) Color(0xFF121316) else Color.White
         accent && isLight -> Color(0xFFFFFFFF)
         accent -> Color(0xFF121316)
         isLight -> Color(0xFF141518)

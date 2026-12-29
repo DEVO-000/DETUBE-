@@ -133,7 +133,18 @@ fun IosSwitch(
     checkedTrackColor: Color = Color(0xFF34C759)
 ) {
     val isLight = NothingColors.isLightTheme
-    val onTrack = if (isLight) Color(0xFF141518) else Color(0xFFFFFFFF)
+    val accentBtns by AppSettings.accentButtonsEnabled.collectAsState()
+    val liveAccent = rememberLiquidGlassAccentColor()
+    val onTrack = when {
+        accentBtns -> liveAccent
+        isLight -> Color(0xFF141518)
+        else -> Color(0xFFFFFFFF)
+    }
+    val onThumb = when {
+        accentBtns -> if (liveAccent.luminance() > 0.62f) Color(0xFF121316) else Color.White
+        isLight -> Color.White
+        else -> Color(0xFF141518)
+    }
     val offTrack = if (isLight) Color(0xFFE6E6E2) else Color(0xFF28292E)
     val trackColor by animateColorAsState(
         targetValue = if (checked) onTrack else offTrack,
@@ -152,8 +163,7 @@ fun IosSwitch(
     )
     val thumbCol by animateColorAsState(
         targetValue = when {
-            checked && isLight -> Color.White
-            checked -> Color(0xFF141518)
+            checked -> onThumb
             isLight -> Color(0xFF6E7078)
             else -> Color(0xFF93969F)
         },
@@ -190,19 +200,48 @@ fun PremiumCommentBadge(
     badgeSpec: String,
     modifier: Modifier = Modifier
 ) {
+    val isLight = NothingColors.isLightTheme
     val aclSnapshot by com.nothingtube.app.data.DevModeManager.userAcl.collectAsState()
     val visual = remember(badgeSpec, aclSnapshot) {
         com.nothingtube.app.data.DevModeManager.resolveBadgeVisual(badgeSpec)
     }
-    val startCol = remember(visual.startHex) {
-        try { Color(android.graphics.Color.parseColor(visual.startHex)) } catch (_: Throwable) { Color(0xFFFF1744) }
+    val rawLow = badgeSpec.trim().lowercase(java.util.Locale.US)
+    val baseTint = remember(visual.startHex, rawLow) {
+        when {
+            rawLow == "dev" -> Color(0xFFFF4D4F)
+            rawLow == "beta" -> Color(0xFF60A5FA)
+            rawLow == "nt" -> Color(0xFF9CA3AF)
+            rawLow.contains("vip") || rawLow.contains("gold") -> Color(0xFFF5C451)
+            rawLow.contains("pro") -> Color(0xFFC084FC)
+            rawLow.contains("supporter") || rawLow.contains("verified") -> Color(0xFF34D399)
+            else -> try { Color(android.graphics.Color.parseColor(visual.startHex)) } catch (_: Throwable) { Color(0xFF9CA3AF) }
+        }
     }
-    val endCol = remember(visual.endHex) {
-        try { Color(android.graphics.Color.parseColor(visual.endHex)) } catch (_: Throwable) { startCol }
+    val isMinimalNt = rawLow == "nt"
+    val bgCol = when {
+        isMinimalNt -> if (isLight) Color(0xFFEBEBE7) else Color(0xFF26282D)
+        isLight -> baseTint.copy(alpha = 0.14f)
+        else -> baseTint.copy(alpha = 0.16f)
     }
-    val luma1 = 0.2126f * startCol.red + 0.7152f * startCol.green + 0.0722f * startCol.blue
-    val luma2 = 0.2126f * endCol.red + 0.7152f * endCol.green + 0.0722f * endCol.blue
-    val fgCol = if (((luma1 + luma2) * 0.5f) > 0.64f) Color(0xFF0E1015) else Color.White
+    val borderCol = when {
+        isMinimalNt -> if (isLight) Color(0xFFD6D6D2) else Color(0xFF35373E)
+        else -> baseTint.copy(alpha = if (isLight) 0.42f else 0.46f)
+    }
+    val fgCol = when {
+        isMinimalNt -> if (isLight) Color(0xFF4B4D54) else Color(0xFFD1D5DB)
+        isLight -> Color(
+            red = (baseTint.red * 0.68f).coerceIn(0f, 1f),
+            green = (baseTint.green * 0.68f).coerceIn(0f, 1f),
+            blue = (baseTint.blue * 0.68f).coerceIn(0f, 1f),
+            alpha = 1f
+        )
+        else -> Color(
+            red = (baseTint.red * 0.80f + 0.20f).coerceIn(0f, 1f),
+            green = (baseTint.green * 0.80f + 0.20f).coerceIn(0f, 1f),
+            blue = (baseTint.blue * 0.80f + 0.20f).coerceIn(0f, 1f),
+            alpha = 1f
+        )
+    }
     val badgeIcon = when (visual.iconKey) {
         "crown" -> Icons.Rounded.WorkspacePremium
         "bolt" -> Icons.Rounded.Bolt
@@ -211,37 +250,37 @@ fun PremiumCommentBadge(
         "fire" -> Icons.Rounded.LocalFireDepartment
         "shield" -> Icons.Rounded.Shield
         "spark" -> Icons.Rounded.AutoAwesome
-        else -> null
+        else -> when {
+            rawLow == "dev" -> Icons.Rounded.Bolt
+            rawLow.contains("vip") -> Icons.Rounded.WorkspacePremium
+            rawLow.contains("verified") -> Icons.Rounded.CheckCircle
+            rawLow.contains("pro") -> Icons.Rounded.Star
+            else -> null
+        }
     }
-    val badgeShape = RoundedCornerShape(7.dp)
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.5.dp),
         modifier = modifier
-            .shadow(elevation = 2.dp, shape = badgeShape, clip = false)
-            .clip(badgeShape)
-            .background(Brush.horizontalGradient(listOf(startCol, endCol)))
-            .border(
-                0.75.dp,
-                Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.48f), Color.White.copy(alpha = 0.10f))),
-                badgeShape
-            )
-            .padding(horizontal = 6.dp, vertical = 2.dp)
+            .clip(CircleShape)
+            .background(bgCol)
+            .border(0.75.dp, borderCol, CircleShape)
+            .padding(horizontal = 7.dp, vertical = 2.5.dp)
     ) {
         if (badgeIcon != null) {
             Icon(
                 imageVector = badgeIcon,
                 contentDescription = null,
                 tint = fgCol,
-                modifier = Modifier.size(10.5.dp)
+                modifier = Modifier.size(10.dp)
             )
         }
         Text(
-            text = visual.label,
+            text = visual.label.uppercase(java.util.Locale.US),
             color = fgCol,
-            fontWeight = FontWeight.ExtraBold,
+            fontWeight = FontWeight.Bold,
             fontSize = 9.sp,
-            letterSpacing = 0.4.sp,
+            letterSpacing = 0.5.sp,
             maxLines = 1,
             softWrap = false
         )
@@ -379,13 +418,17 @@ fun NothingPillTag(
     onClick: (() -> Unit)? = null
 ) {
     val isLight = NothingColors.isLightTheme
+    val accentBtns by AppSettings.accentButtonsEnabled.collectAsState()
+    val liveAccent = rememberLiquidGlassAccentColor()
     val targetBg = when {
+        accent && accentBtns -> liveAccent
         accent && isLight -> Color(0xFF141518)
         accent -> Color(0xFFFFFFFF)
         isLight -> Color(0xFFE9E9E6)
         else -> Color(0xFF1E1F23)
     }
     val targetFg = when {
+        accent && accentBtns -> if (liveAccent.luminance() > 0.62f) Color(0xFF121316) else Color.White
         accent && isLight -> Color(0xFFFFFFFF)
         accent -> Color(0xFF121316)
         isLight -> Color(0xFF1C1D20)

@@ -429,6 +429,17 @@ internal fun PlayerPortraitFeedSection(
             }
             val descDateStr = data.ruMeta?.uploadDate?.takeIf { it.isNotBlank() }
                 ?: data.initialVideo.metaText.substringAfter(" • ", "").ifBlank { "—" }
+            val autoTranslateOn by AppSettings.autoTranslateContent.collectAsState()
+            val targetLang by AppSettings.appLanguage.collectAsState()
+            var trTitle by remember(data.resolvedTitle, autoTranslateOn, targetLang) {
+                mutableStateOf(if (autoTranslateOn) com.nothingtube.app.data.AutoTranslateManager.getCached(data.resolvedTitle, targetLang) else null)
+            }
+            LaunchedEffect(data.resolvedTitle, autoTranslateOn, targetLang) {
+                if (autoTranslateOn && trTitle == null && com.nothingtube.app.data.AutoTranslateManager.needsTranslation(data.resolvedTitle, targetLang)) {
+                    trTitle = com.nothingtube.app.data.AutoTranslateManager.translate(data.resolvedTitle, targetLang)
+                }
+            }
+            val shownTitle = trTitle ?: data.resolvedTitle
             val resolvedAvatar = data.directDetails?.avatarUrl ?: data.initialVideo.avatarUrl
             val curKey = remember(data.initialVideo.url) { WatchHistoryManager.canonicalKey(data.initialVideo.url) }
             val inWatchLater = curKey in watchLaterKeys
@@ -444,7 +455,7 @@ internal fun PlayerPortraitFeedSection(
                         .padding(horizontal = 14.dp)
                 ) {
                     Text(
-                        text = data.resolvedTitle,
+                        text = shownTitle,
                         color = NothingColors.White,
                         fontWeight = FontWeight.Bold,
                         fontSize = 18.sp,
@@ -571,207 +582,199 @@ internal fun PlayerPortraitFeedSection(
                 val isSubNow = remember(subscriptions, data.resolvedChannelUrl, data.resolvedChannel) {
                     WatchHistoryManager.isSubscribed(data.resolvedChannelUrl, data.resolvedChannel)
                 }
+                val accentBtns by AppSettings.accentButtonsEnabled.collectAsState()
+                val liveAccent = com.nothingtube.app.ui.components.rememberLiquidGlassAccentColor()
+                val accLuma = 0.299f * liveAccent.red + 0.587f * liveAccent.green + 0.114f * liveAccent.blue
+                val expActiveBg = when {
+                    accentBtns -> liveAccent
+                    isLight -> Color(0xFF141518)
+                    else -> Color.White
+                }
+                val expActiveFg = when {
+                    accentBtns -> if (accLuma > 0.62f) Color(0xFF121316) else Color.White
+                    isLight -> Color.White
+                    else -> Color(0xFF121316)
+                }
+                val deckBg = if (isLight) Color.White else Color(0xFF1C1D20)
+                val deckWell = if (isLight) Color(0xFFE9E9E6) else Color(0xFF2B2D31)
                 val subFill by animateColorAsState(
-                    targetValue = if (isSubNow) ytCardBg else NothingColors.White,
+                    targetValue = if (isSubNow) deckWell else expActiveBg,
                     animationSpec = tween(200),
                     label = "subBtnFill"
                 )
                 val subTextColor by animateColorAsState(
-                    targetValue = if (isSubNow) NothingColors.White else NothingColors.Black,
+                    targetValue = if (isSubNow) NothingColors.White else expActiveFg,
                     animationSpec = tween(200),
                     label = "subBtnTxt"
                 )
-                if (!useNarrowScrollBar) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp)
+                ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp)
+                            .weight(1f)
+                            .padding(end = 10.dp)
+                            .clickable(enabled = !data.isLocalFile) {
+                                NothingHaptics.tick()
+                                actions.onOpenChannel(data.resolvedChannelUrl, data.resolvedChannel, resolvedAvatar)
+                            }
                     ) {
+                        YouTubeAvatar(name = data.resolvedChannel, avatarUrl = resolvedAvatar, size = 38.dp, fontSize = 15.sp)
+                        Text(
+                            text = data.resolvedChannel,
+                            color = NothingColors.White,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                    }
+                    if (!data.isLocalFile) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            YouTubeAvatar(
-                                name = data.resolvedChannel,
-                                avatarUrl = resolvedAvatar,
-                                size = 36.dp,
-                                fontSize = 14.sp,
-                                modifier = Modifier.bounceClickable(enabled = !data.isLocalFile, scaleDown = 0.92f) {
-                                    actions.onOpenChannel(data.resolvedChannelUrl, data.resolvedChannel, resolvedAvatar)
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(subFill)
+                                .bounceClickable(scaleDown = 0.94f) {
+                                    val nowSub = WatchHistoryManager.toggleSubscription(
+                                        channelUrl = data.resolvedChannelUrl,
+                                        channelName = data.resolvedChannel,
+                                        avatarUrl = resolvedAvatar
+                                    )
+                                    if (data.isLoggedIn) {
+                                        scope.launch { GoogleSyncApi.sendSubscriptionAction(data.resolvedChannelUrl, nowSub) }
+                                    }
                                 }
+                                .padding(horizontal = 15.dp, vertical = 9.dp)
+                        ) {
+                            if (isSubNow) {
+                                Icon(Icons.Rounded.Check, contentDescription = null, tint = subTextColor, modifier = Modifier.size(14.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                            }
+                            Text(
+                                text = if (isSubNow) com.nothingtube.app.data.AutoTranslateManager.uiText("Подписаны", "Subscribed") else com.nothingtube.app.data.AutoTranslateManager.uiText("Подписаться", "Subscribe"),
+                                color = subTextColor,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.5.sp,
+                                maxLines = 1,
+                                softWrap = false
                             )
-                            if (!data.isLocalFile) {
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = deckBg,
+                    border = if (isLight) BorderStroke(0.6.dp, Color(0xFFE6E6E2)) else null,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp)
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth().padding(11.dp)
+                    ) {
+                        val hasRatio = displayedLikeCount >= 0L && displayedDislikeCount >= 0L && (displayedLikeCount + displayedDislikeCount) > 0L
+                        val likeFrac = if (hasRatio) (displayedLikeCount.toFloat() / (displayedLikeCount + displayedDislikeCount).toFloat()).coerceIn(0.02f, 0.98f) else 1f
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                val lkSel = data.videoReaction == 1
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center,
                                     modifier = Modifier
+                                        .weight(1.35f)
                                         .clip(CircleShape)
-                                        .background(subFill)
-                                        .border(if (isSubNow) 0.75.dp else 0.dp, if (isSubNow) ytSubtleBorder else Color.Transparent, CircleShape)
-                                        .bounceClickable(scaleDown = 0.94f) {
-                                            val nowSub = WatchHistoryManager.toggleSubscription(
-                                                channelUrl = data.resolvedChannelUrl,
-                                                channelName = data.resolvedChannel,
-                                                avatarUrl = resolvedAvatar
-                                            )
-                                            if (data.isLoggedIn) {
-                                                scope.launch { GoogleSyncApi.sendSubscriptionAction(data.resolvedChannelUrl, nowSub) }
-                                            }
-                                        }
-                                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                                        .background(if (lkSel) expActiveBg else deckWell)
+                                        .bounceClickable(scaleDown = 0.96f, onClick = doLike)
+                                        .padding(vertical = 9.dp, horizontal = 10.dp)
                                 ) {
-                                    if (isSubNow) {
-                                        Icon(Icons.Rounded.Check, contentDescription = null, tint = subTextColor, modifier = Modifier.size(14.dp))
-                                        Spacer(modifier = Modifier.width(4.dp))
+                                    Icon(Icons.Rounded.ThumbUp, contentDescription = "Лайк", tint = if (lkSel) expActiveFg else NothingColors.White, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(likeLabel, color = if (lkSel) expActiveFg else NothingColors.White, fontWeight = FontWeight.Bold, fontSize = 12.5.sp, maxLines = 1)
+                                }
+                                val dsSel = data.videoReaction == -1
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center,
+                                    modifier = Modifier
+                                        .weight(0.95f)
+                                        .clip(CircleShape)
+                                        .background(if (dsSel) expActiveBg else deckWell)
+                                        .bounceClickable(scaleDown = 0.96f, onClick = doDislike)
+                                        .padding(vertical = 9.dp, horizontal = 10.dp)
+                                ) {
+                                    Icon(Icons.Rounded.ThumbDown, contentDescription = "Дизлайк", tint = if (dsSel) expActiveFg else NothingColors.TextSecondary, modifier = Modifier.size(16.dp))
+                                    if (dislikeLabel.isNotBlank()) {
+                                        Spacer(modifier = Modifier.width(5.dp))
+                                        Text(dislikeLabel, color = if (dsSel) expActiveFg else NothingColors.TextSecondary, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, maxLines = 1)
+                                    }
+                                }
+                            }
+                            if (hasRatio) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 4.dp)
+                                        .height(3.dp)
+                                        .clip(CircleShape)
+                                        .background(deckWell)
+                                ) {
+                                    Box(modifier = Modifier.weight(likeFrac).height(3.dp).background(Color(0xFF34C759)))
+                                    Box(modifier = Modifier.weight((1f - likeFrac).coerceAtLeast(0.01f)).height(3.dp).background(Color(0xFFFF453A).copy(alpha = 0.7f)))
+                                }
+                            }
+                        }
+                        Row(
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            @Composable
+                            fun DeckTile(icon: androidx.compose.ui.graphics.vector.ImageVector, lbl: String, active: Boolean, onClick: () -> Unit) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .bounceClickable(scaleDown = 0.92f, onClick = onClick)
+                                        .padding(vertical = 4.dp)
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .background(if (active) expActiveBg else deckWell)
+                                    ) {
+                                        Icon(icon, contentDescription = lbl, tint = if (active) expActiveFg else NothingColors.White, modifier = Modifier.size(18.dp))
                                     }
                                     Text(
-                                        text = if (isSubNow) "Вы подписаны" else "Подписаться",
-                                        color = subTextColor,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 12.5.sp,
+                                        text = lbl,
+                                        color = if (active) NothingColors.White else NothingColors.TextSecondary,
+                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                        fontSize = 10.sp,
                                         maxLines = 1,
-                                        softWrap = false
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
-                        }
-                        val likeTint by animateColorAsState(if (data.videoReaction == 1) NothingColors.Red else NothingColors.White, tween(180), label = "ytLk")
-                        val disTint by animateColorAsState(if (data.videoReaction == -1) NothingColors.Red else NothingColors.White, tween(180), label = "ytDs")
-                        val saveTint by animateColorAsState(if (inWatchLater) NothingColors.Red else NothingColors.White, tween(180), label = "ytSv")
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.size(34.dp).clip(CircleShape).bounceClickable(scaleDown = 0.88f, onClick = doLike)) {
-                                Icon(Icons.Rounded.ThumbUp, contentDescription = "Нравится", tint = likeTint, modifier = Modifier.size(20.dp))
-                            }
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.size(34.dp).clip(CircleShape).bounceClickable(scaleDown = 0.88f, onClick = doDislike)) {
-                                Icon(Icons.Rounded.ThumbDown, contentDescription = "Не нравится", tint = disTint, modifier = Modifier.size(20.dp))
-                            }
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.size(34.dp).clip(CircleShape).bounceClickable(scaleDown = 0.88f, onClick = doShare)) {
-                                Icon(Icons.Rounded.Share, contentDescription = "Поделиться", tint = NothingColors.White, modifier = Modifier.size(20.dp))
-                            }
                             if (!data.isLocalFile) {
-                                Box(contentAlignment = Alignment.Center, modifier = Modifier.size(34.dp).clip(CircleShape).bounceClickable(scaleDown = 0.88f, onClick = doSave)) {
-                                    Icon(if (inWatchLater) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder, contentDescription = "Сохранить", tint = saveTint, modifier = Modifier.size(20.dp))
-                                }
+                                DeckTile(Icons.Rounded.Groups, if (watchPartyState.isActive) "${watchPartyState.memberCount}" else com.nothingtube.app.data.AutoTranslateManager.uiText("Вместе", "Party"), watchPartyState.isActive, actions.onOpenWatchParty)
+                                DeckTile(Icons.Rounded.Download, com.nothingtube.app.data.AutoTranslateManager.uiText("Скачать", "Save MP4"), false, actions.onOpenDownload)
+                                DeckTile(if (inWatchLater) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder, if (inWatchLater) com.nothingtube.app.data.AutoTranslateManager.uiText("В списке", "Saved") else com.nothingtube.app.data.AutoTranslateManager.uiText("Позже", "Later"), inWatchLater, doSave)
                             }
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.size(34.dp).clip(CircleShape).bounceClickable(scaleDown = 0.88f) { actions.onOpenMoreMenu() }) {
-                                Icon(Icons.Rounded.MoreHoriz, contentDescription = "Ещё", tint = NothingColors.White, modifier = Modifier.size(21.dp))
-                            }
-                        }
-                    }
-                } else {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(end = 10.dp)
-                                .clickable(enabled = !data.isLocalFile) {
-                                    NothingHaptics.tick()
-                                    actions.onOpenChannel(data.resolvedChannelUrl, data.resolvedChannel, resolvedAvatar)
-                                }
-                        ) {
-                            YouTubeAvatar(name = data.resolvedChannel, avatarUrl = resolvedAvatar, size = 36.dp, fontSize = 14.sp)
-                            Text(
-                                text = data.resolvedChannel,
-                                color = NothingColors.White,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 14.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
-                            )
-                        }
-                        if (!data.isLocalFile) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(subFill)
-                                    .border(if (isSubNow) 0.75.dp else 0.dp, if (isSubNow) ytSubtleBorder else Color.Transparent, CircleShape)
-                                    .bounceClickable(scaleDown = 0.94f) {
-                                        val nowSub = WatchHistoryManager.toggleSubscription(
-                                            channelUrl = data.resolvedChannelUrl,
-                                            channelName = data.resolvedChannel,
-                                            avatarUrl = resolvedAvatar
-                                        )
-                                        if (data.isLoggedIn) {
-                                            scope.launch { GoogleSyncApi.sendSubscriptionAction(data.resolvedChannelUrl, nowSub) }
-                                        }
-                                    }
-                                    .padding(horizontal = 14.dp, vertical = 8.dp)
-                            ) {
-                                if (isSubNow) {
-                                    Icon(Icons.Rounded.Check, contentDescription = null, tint = subTextColor, modifier = Modifier.size(14.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                }
-                                Text(
-                                    text = if (isSubNow) "Вы подписаны" else "Подписаться",
-                                    color = subTextColor,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 12.5.sp,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(10.dp))
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 14.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        item(key = "act_like_dislike") {
-                            VideoLikeDislikePill(
-                                likeLabel = likeLabel,
-                                dislikeLabel = dislikeLabel,
-                                likesCount = displayedLikeCount,
-                                dislikesCount = displayedDislikeCount,
-                                videoReaction = data.videoReaction,
-                                onLike = doLike,
-                                onDislike = doDislike
-                            )
-                        }
-                        if (!data.isLocalFile) {
-                            item(key = "act_watch_party") {
-                                ActionChip(
-                                    icon = Icons.Rounded.Groups,
-                                    label = if (watchPartyState.isActive) "Вместе (${watchPartyState.memberCount})" else "Вместе",
-                                    accent = watchPartyState.isActive,
-                                    onClick = actions.onOpenWatchParty
-                                )
-                            }
-                        }
-                        item(key = "act_share") {
-                            ActionChip(icon = Icons.Rounded.Share, label = "Поделиться", accent = false, onClick = doShare)
-                        }
-                        if (!data.isLocalFile) {
-                            item(key = "act_save") {
-                                ActionChip(
-                                    icon = if (inWatchLater) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
-                                    label = if (inWatchLater) "Сохранено" else "Сохранить",
-                                    accent = inWatchLater,
-                                    onClick = doSave
-                                )
-                            }
-                            item(key = "act_download") {
-                                ActionChip(icon = Icons.Rounded.Download, label = "Скачать", accent = false, onClick = actions.onOpenDownload)
-                            }
-                        }
-                        item(key = "act_more") {
-                            ActionChip(icon = Icons.Rounded.MoreHoriz, label = "Ещё", accent = false, onClick = actions.onOpenMoreMenu)
+                            DeckTile(Icons.Rounded.Share, com.nothingtube.app.data.AutoTranslateManager.uiText("Подел.", "Share"), false, doShare)
+                            DeckTile(Icons.Rounded.MoreHoriz, com.nothingtube.app.data.AutoTranslateManager.uiText("Ещё", "More"), false, actions.onOpenMoreMenu)
                         }
                     }
                 }
@@ -1519,12 +1522,30 @@ internal fun PlayerSecondaryModalsHost(
         }
         val dateStr = state.ruMeta?.uploadDate?.takeIf { it.isNotBlank() }
             ?: state.initialVideo.metaText.substringAfter(" • ", "").ifBlank { "—" }
+        val autoTrDesc by AppSettings.autoTranslateContent.collectAsState()
+        val descLang by AppSettings.appLanguage.collectAsState()
+        var trDescTitle by remember(state.resolvedTitle, autoTrDesc, descLang) {
+            mutableStateOf(if (autoTrDesc) com.nothingtube.app.data.AutoTranslateManager.getCached(state.resolvedTitle, descLang) else null)
+        }
+        var trDescBody by remember(state.resolvedDescription, autoTrDesc, descLang) {
+            mutableStateOf(if (autoTrDesc) com.nothingtube.app.data.AutoTranslateManager.getCached(state.resolvedDescription, descLang) else null)
+        }
+        LaunchedEffect(state.resolvedTitle, state.resolvedDescription, autoTrDesc, descLang) {
+            if (autoTrDesc) {
+                if (trDescTitle == null && com.nothingtube.app.data.AutoTranslateManager.needsTranslation(state.resolvedTitle, descLang)) {
+                    trDescTitle = com.nothingtube.app.data.AutoTranslateManager.translate(state.resolvedTitle, descLang)
+                }
+                if (trDescBody == null && com.nothingtube.app.data.AutoTranslateManager.needsTranslation(state.resolvedDescription, descLang)) {
+                    trDescBody = com.nothingtube.app.data.AutoTranslateManager.translate(state.resolvedDescription, descLang)
+                }
+            }
+        }
         val avatar = state.directDetails?.avatarUrl ?: state.initialVideo.avatarUrl
         LiquidVideoDescriptionSheet(
-            title = state.resolvedTitle,
+            title = trDescTitle ?: state.resolvedTitle,
             channelName = state.resolvedChannel,
             avatarUrl = avatar,
-            description = state.resolvedDescription.ifBlank { "Описание отсутствует" },
+            description = (trDescBody ?: state.resolvedDescription).ifBlank { com.nothingtube.app.data.AutoTranslateManager.uiText("Описание отсутствует", "No description") },
             likesText = likesStr,
             viewsText = viewsStr,
             dateText = dateStr,

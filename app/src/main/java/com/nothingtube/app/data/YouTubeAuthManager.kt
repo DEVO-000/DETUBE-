@@ -31,6 +31,11 @@ object YouTubeAuthManager {
     @Volatile
     private var prefs: SharedPreferences? = null
 
+    @Volatile
+    private var appContext: Context? = null
+
+    fun getAppContext(): Context? = appContext
+
     private val _accounts = MutableStateFlow<List<SavedGoogleAccount>>(emptyList())
     val accounts: StateFlow<List<SavedGoogleAccount>> = _accounts.asStateFlow()
 
@@ -41,9 +46,11 @@ object YouTubeAuthManager {
     val activeAccount: StateFlow<SavedGoogleAccount?> = _activeAccount.asStateFlow()
 
     fun init(context: Context) {
+        if (appContext == null) appContext = context.applicationContext
         if (prefs != null) return
         synchronized(this) {
             if (prefs != null) return
+            appContext = context.applicationContext
             val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             prefs = sp
             val rawAccountsPref = sp.getString(KEY_ACCOUNTS, null)
@@ -338,7 +345,7 @@ object YouTubeAuthManager {
         }
     }
 
-    private fun applyCookiesToWebView(cookieStr: String?) {
+    fun applyCookiesToWebView(cookieStr: String?) {
         try {
             val cm = CookieManager.getInstance()
             val latch = java.util.concurrent.CountDownLatch(1)

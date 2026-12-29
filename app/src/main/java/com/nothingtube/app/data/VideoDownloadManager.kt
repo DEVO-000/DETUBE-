@@ -112,6 +112,7 @@ object VideoDownloadManager {
     private val dateFmt = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.US)
     private const val PARALLEL_CHUNK_BYTES = 5L * 1024L * 1024L
     private const val SEQ_CHUNK_BYTES = 9L * 1024L * 1024L
+    private const val DPI_CHUNK_BYTES = 768L * 1024L
     private const val PARALLEL_WORKERS = 3
     private const val MAX_CONCURRENT_QUEUE_DOWNLOADS = 2
     private const val SAFARI_UA =
@@ -1067,8 +1068,16 @@ object VideoDownloadManager {
                 } catch (firstErr: Throwable) {
                     checkCancelled(taskId)
                     val low = (firstErr.message ?: "").lowercase(Locale.US)
+                    if (low.contains("503") || low.contains("502") || low.contains("403")) {
+                        InvidiousFallback.markInstanceFailed(quality.videoUrl)
+                    }
                     val canRecover = low.contains("403") ||
                         low.contains("410") ||
+                        low.contains("503") ||
+                        low.contains("502") ||
+                        low.contains("500") ||
+                        low.contains("504") ||
+                        low.contains("429") ||
                         low.contains("stream was reset") ||
                         low.contains("internal_error") ||
                         low.contains("unexpected end") ||
@@ -1092,7 +1101,13 @@ object VideoDownloadManager {
                         updateTask(ActiveDownloadTask(taskId, cleanTitle, quality.label, 2, "Обновление ссылки для докачки..."))
                         NetworkClient.log("DL сбой ($low) — запрашиваю свежий поток ($videoId)")
                         val targetUrl = "https://www.youtube.com/watch?v=$videoId"
-                        val freshList = YouTubeRepository.loadDownloadQualities(targetUrl, forceRefresh = true)
+                        YouTubeRepository.invalidateStream(targetUrl)
+                        val directFast = try { InnerTubeFallback.fetchStreamDetailsFast(targetUrl, forDownload = true) } catch (_: Throwable) { null }
+                        val freshList = if (directFast != null && directFast.qualities.any { it.height >= 360 }) {
+                            directFast.qualities
+                        } else {
+                            YouTubeRepository.loadDownloadQualities(targetUrl, forceRefresh = true)
+                        }
                         freshDetails = YouTubeRepository.getCachedStream(targetUrl)
                         val freshQ = if (isAudioOnly) {
                             freshList.firstOrNull { it.height <= 1 }
@@ -1328,12 +1343,13 @@ object VideoDownloadManager {
         onTotalLengthKnown: ((Long) -> Unit)? = null,
         onProgress: (Int) -> Unit
     ) {
+        val isDpiNow = !NothingDpiProxy.isVpnActive.value && AppSettings.dpiBypassMode.value != "off"
         if (dest.exists() && dest.length() > 0L) {
             val resumedOk = doDownloadResumableSequential(taskId, url, userAgent, dest, expectedTotalBytes, onTotalLengthKnown, onProgress)
             if (resumedOk) return
             dest.delete()
         }
-        if (!forceSeq) {
+        if (!forceSeq && !isDpiNow) {
             try {
                 doDownloadParallelChunked(taskId, url, userAgent, dest, onTotalLengthKnown, onProgress)
                 return
@@ -1385,7 +1401,8 @@ object VideoDownloadManager {
         FileOutputStream(dest, true).use { output ->
             while (true) {
                 checkCancelled(taskId)
-                val endByte = if (totalLength > 0L) minOf(downloaded + SEQ_CHUNK_BYTES - 1L, totalLength - 1L) else downloaded + SEQ_CHUNK_BYTES - 1L
+                val stepBytes = if (!NothingDpiProxy.isVpnActive.value && AppSettings.dpiBypassMode.value != "off") DPI_CHUNK_BYTES else SEQ_CHUNK_BYTES
+                val endByte = if (totalLength > 0L) minOf(downloaded + stepBytes - 1L, totalLength - 1L) else downloaded + stepBytes - 1L
                 if (endByte < downloaded) break
                 var chunkRead = 0L
                 var chunkErr: Throwable? = null
@@ -1478,50 +1495,67 @@ object VideoDownloadManager {
         FileOutputStream(dest).use { output ->
             while (true) {
                 checkCancelled(taskId)
-                val endByte = if (totalLength > 0L) minOf(downloaded + SEQ_CHUNK_BYTES - 1L, totalLength - 1L) else downloaded + SEQ_CHUNK_BYTES - 1L
-                val call = newTrackedCall(taskId, buildMediaRequest(url, userAgent, "bytes=$downloaded-$endByte"))
+                val stepBytes = if (!NothingDpiProxy.isVpnActive.value && AppSettings.dpiBypassMode.value != "off") DPI_CHUNK_BYTES else SEQ_CHUNK_BYTES
+                val endByte = if (totalLength > 0L) minOf(downloaded + stepBytes - 1L, totalLength - 1L) else downloaded + stepBytes - 1L
                 var chunkRead = 0L
                 var fullResponse = false
-                try {
-                    call.execute().use { resp ->
-                        if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
-                        val body = resp.body ?: throw IllegalStateException("Пустой поток")
-                        if (resp.code == 206) {
-                            val cr = resp.header("Content-Range") ?: ""
-                            val slash = cr.lastIndexOf('/')
-                            if (slash > 0) {
-                                val parsed = cr.substring(slash + 1).trim().toLongOrNull()
-                                if (parsed != null && parsed > 0L) {
-                                    totalLength = parsed
-                                    onTotalLengthKnown?.invoke(parsed)
+                var chunkErr: Throwable? = null
+                for (attempt in 1..4) {
+                    checkCancelled(taskId)
+                    val rangeStart = downloaded
+                    if (rangeStart > endByte) break
+                    val call = newTrackedCall(taskId, buildMediaRequest(url, userAgent, "bytes=$rangeStart-$endByte"))
+                    try {
+                        call.execute().use { resp ->
+                            if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
+                            val body = resp.body ?: throw IllegalStateException("Пустой поток")
+                            if (resp.code == 206) {
+                                val cr = resp.header("Content-Range") ?: ""
+                                val slash = cr.lastIndexOf('/')
+                                if (slash > 0) {
+                                    val parsed = cr.substring(slash + 1).trim().toLongOrNull()
+                                    if (parsed != null && parsed > 0L) {
+                                        totalLength = parsed
+                                        onTotalLengthKnown?.invoke(parsed)
+                                    }
                                 }
+                            } else {
+                                fullResponse = true
+                                val cl = body.contentLength()
+                                if (cl > 0L) totalLength = cl
                             }
-                        } else {
-                            fullResponse = true
-                            val cl = body.contentLength()
-                            if (cl > 0L) totalLength = cl
-                        }
-                        body.byteStream().use { input ->
-                            while (true) {
-                                checkCancelled(taskId)
-                                val n = input.read(buf)
-                                if (n <= 0) break
-                                output.write(buf, 0, n)
-                                downloaded += n
-                                chunkRead += n
-                                if (totalLength > 0L) {
-                                    val pct = ((downloaded * 100L) / totalLength).toInt().coerceIn(0, 100)
-                                    if (pct != lastReported && (pct - lastReported >= 2 || pct == 100)) {
-                                        lastReported = pct
-                                        onProgress(pct)
+                            body.byteStream().use { input ->
+                                while (true) {
+                                    checkCancelled(taskId)
+                                    val n = input.read(buf)
+                                    if (n <= 0) break
+                                    output.write(buf, 0, n)
+                                    downloaded += n
+                                    chunkRead += n
+                                    if (totalLength > 0L) {
+                                        val pct = ((downloaded * 100L) / totalLength).toInt().coerceIn(0, 100)
+                                        if (pct != lastReported && (pct - lastReported >= 2 || pct == 100)) {
+                                            lastReported = pct
+                                            onProgress(pct)
+                                        }
                                     }
                                 }
                             }
                         }
+                        chunkErr = null
+                        break
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (t: Throwable) {
+                        chunkErr = t
+                        val lowM = (t.message ?: "").lowercase(Locale.US)
+                        if (lowM.contains("http 403") || lowM.contains("http 410") || lowM.contains("http 503") || attempt >= 4) throw t
+                        try { Thread.sleep(320L * attempt) } catch (_: InterruptedException) {}
+                    } finally {
+                        untrackCall(taskId, call)
                     }
-                } finally {
-                    untrackCall(taskId, call)
                 }
+                if (chunkErr != null) throw chunkErr
                 if (fullResponse || chunkRead <= 0L) break
                 if (totalLength > 0L && downloaded >= totalLength) break
             }

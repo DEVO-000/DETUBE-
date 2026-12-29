@@ -30,6 +30,7 @@ object InvidiousFallback {
     private var refreshInFlight: Boolean = false
     @Volatile
     private var lastWorkingInstance: String? = null
+    private val deadInstancesUntilMs = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     private fun triggerBackgroundRefreshIfNeeded() {
         val now = System.currentTimeMillis()
@@ -76,12 +77,26 @@ object InvidiousFallback {
 
     private fun resolveInstancesImmediate(): List<String> {
         triggerBackgroundRefreshIfNeeded()
+        val now = System.currentTimeMillis()
         val baseList = cachedDynamic.ifEmpty { defaultInstances }
-        val preferred = lastWorkingInstance
+        val healthy = baseList.filter { (deadInstancesUntilMs[it] ?: 0L) <= now }.ifEmpty { baseList }
+        val preferred = lastWorkingInstance?.takeIf { (deadInstancesUntilMs[it] ?: 0L) <= now }
         return if (!preferred.isNullOrBlank()) {
-            (listOf(preferred) + baseList.filter { it != preferred }).take(4)
+            (listOf(preferred) + healthy.filter { it != preferred }).take(4)
         } else {
-            baseList.take(4)
+            healthy.take(4)
+        }
+    }
+
+    fun markInstanceFailed(urlOrHost: String) {
+        val low = urlOrHost.lowercase(Locale.US)
+        val list = cachedDynamic.ifEmpty { defaultInstances }
+        for (inst in list) {
+            val h = inst.substringAfter("://").lowercase(Locale.US)
+            if (low.contains(h)) {
+                deadInstancesUntilMs[inst] = System.currentTimeMillis() + 600_000L
+                if (lastWorkingInstance == inst) lastWorkingInstance = null
+            }
         }
     }
 
@@ -106,6 +121,9 @@ object InvidiousFallback {
                     NetworkClient.probeHttpClient.newCall(req).execute().use { resp ->
                         val raw = resp.body?.string().orEmpty()
                         if (!resp.isSuccessful || !raw.startsWith("{")) {
+                            if (resp.code >= 500 || resp.code == 403 || resp.code == 429) {
+                                deadInstancesUntilMs[base] = System.currentTimeMillis() + 600_000L
+                            }
                             errors.add("$host: HTTP ${resp.code}")
                             return@use
                         }
@@ -228,12 +246,13 @@ object InvidiousFallback {
         val sortedVideos = videoAdaptive.sortedWith(compareByDescending<VideoCand> { it.h }.thenByDescending { it.codecScore })
         val sampleVideoDirect = sortedVideos.firstOrNull { it.h in 360..1080 }?.url ?: sortedVideos.firstOrNull()?.url
 
-        // Проверяем ОБА потока (и аудио, и видео) — если IP-блок даёт 403, используем прокси Invidious (local=true)
+        // На обходе DPI отдаём прямые googlevideo-ссылки через ByeDPI (прокси Invidious часто возвращает HTTP 503)
+        val onDpi = !NothingDpiProxy.isVpnActive.value && AppSettings.dpiBypassMode.value != "off"
         val directBothOk = !forceProxy &&
             !bestAudioDirect.isNullOrBlank() &&
             !sampleVideoDirect.isNullOrBlank() &&
-            InnerTubeFallback.isStreamReachable(bestAudioDirect, ua, false) &&
-            InnerTubeFallback.isStreamReachable(sampleVideoDirect, ua, false)
+            (onDpi || (InnerTubeFallback.isStreamReachable(bestAudioDirect, ua, false) &&
+                InnerTubeFallback.isStreamReachable(sampleVideoDirect, ua, false)))
 
         val proxyAudioUrl = bestAudioItag?.let { "$base/latest_version?id=$videoId&itag=$it&local=true" }
         val resolvedAudioUrl = if (directBothOk) bestAudioDirect else proxyAudioUrl

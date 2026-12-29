@@ -453,8 +453,20 @@ fun ExpressivePillDockNavBar(
         animationSpec = if (liteMode) tween(0) else spring(dampingRatio = 0.82f, stiffness = 380f),
         label = "expDockMin"
     )
-    val activeBg = if (isLight) Color(0xFF141518) else Color(0xFFFFFFFF)
-    val activeFg = if (isLight) Color(0xFFFFFFFF) else Color(0xFF121316)
+    val accentBtns by AppSettings.accentButtonsEnabled.collectAsState()
+    val appLang by AppSettings.appLanguage.collectAsState()
+    val liveAccent = rememberLiquidGlassAccentColor()
+    val accLuma = 0.299f * liveAccent.red + 0.587f * liveAccent.green + 0.114f * liveAccent.blue
+    val activeBg = when {
+        accentBtns -> liveAccent
+        isLight -> Color(0xFF141518)
+        else -> Color(0xFFFFFFFF)
+    }
+    val activeFg = when {
+        accentBtns -> if (accLuma > 0.62f) Color(0xFF121316) else Color.White
+        isLight -> Color(0xFFFFFFFF)
+        else -> Color(0xFF121316)
+    }
     val inactiveBg = if (isLight) Color(0xFFF6F6F4) else Color(0xFF1B1C20)
     val inactiveFg = if (isLight) Color(0xFF5B5D66) else Color(0xFF93969F)
     val inactiveBorder = if (isLight) BorderStroke(0.7.dp, Color(0xFFE2E2DE)) else BorderStroke(0.5.dp, Color(0xFF28292E))
@@ -505,10 +517,22 @@ fun ExpressivePillDockNavBar(
     ) {
         items.forEach { (id, rawLabel, icon) ->
             val selected = id == activeTab
-            val shortLabel = when (id) {
-                "feed" -> "Главная"
-                "system" -> "Опции"
-                else -> rawLabel
+            val shortLabel = if (appLang == "en") {
+                when (id) {
+                    "feed" -> "Home"
+                    "chats" -> "Chats"
+                    "shorts" -> "Shorts"
+                    "downloads" -> "Files"
+                    "profile" -> "Profile"
+                    "system" -> "Settings"
+                    else -> rawLabel
+                }
+            } else {
+                when (id) {
+                    "feed" -> "Главная"
+                    "system" -> "Опции"
+                    else -> rawLabel
+                }
             }
             val shape = if (selected) CircleShape else RoundedCornerShape(16.dp)
             Surface(

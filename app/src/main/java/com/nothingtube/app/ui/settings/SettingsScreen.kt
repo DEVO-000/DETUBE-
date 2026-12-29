@@ -228,6 +228,7 @@ fun SettingsScreen(
     var showCodecTestDialog by remember { mutableStateOf(false) }
     var showCrashTracker by remember { mutableStateOf(false) }
     var showDevConsole by remember { mutableStateOf(false) }
+    var showBadgeShop by remember { mutableStateOf(false) }
     var cacheMb by remember { mutableStateOf(0.0) }
     androidx.compose.runtime.LaunchedEffect(Unit) {
         cacheMb = withContext(Dispatchers.IO) {
@@ -296,6 +297,7 @@ fun SettingsScreen(
     if (showCodecTestDialog) DeviceCodecTestDialog(onDismiss = { showCodecTestDialog = false })
     if (showCrashTracker) CrashTrackerDialog(onDismiss = { showCrashTracker = false })
     if (showDevConsole) com.nothingtube.app.ui.components.DevConsoleDialog(appVersion = appVersion, onDismiss = { showDevConsole = false })
+    if (showBadgeShop) com.nothingtube.app.ui.components.BadgeShopDialog(onDismiss = { showBadgeShop = false })
 
     if (showTvPairDialog) {
         var tvCodeInput by remember { mutableStateOf("") }
@@ -586,7 +588,8 @@ fun SettingsScreen(
                     if (st.availableRelease != null) AppUpdater.openUpdateDialog()
                     else AppUpdater.checkForUpdates(context, manual = true)
                 },
-                onOpenDevConsole = { showDevConsole = true }
+                onOpenDevConsole = { showDevConsole = true },
+                onOpenBadgeShop = { showBadgeShop = true }
             )
 
             "appearance" -> {
@@ -857,6 +860,20 @@ fun SettingsScreen(
                         }
                     }
                     if (!isYtMode && appearanceTab == "colors") {
+                        item {
+                            val accentBtnsOn by AppSettings.accentButtonsEnabled.collectAsState()
+                            AdaptiveGroupContainer(isYtMode, isLight) {
+                                AdaptiveSwitchRow(
+                                    title = "Красить кнопки и панель акцентом",
+                                    subtitle = "Переключатели, активная вкладка и главные клавиши примут выбранный цвет",
+                                    checked = accentBtnsOn,
+                                    primaryFg = primaryFg,
+                                    secondaryFg = secondaryFg,
+                                    accent = switchAccent,
+                                    onCheckedChange = { AppSettings.setAccentButtonsEnabled(it) }
+                                )
+                            }
+                        }
                         item {
                             GroupLabel("Акцентный цвет", sectionAccent, isYtMode)
                             AdaptiveGroupContainer(isYtMode, isLight) {
@@ -1264,6 +1281,34 @@ fun SettingsScreen(
                         }
                     }
                     item {
+                        val appLang by AppSettings.appLanguage.collectAsState()
+                        val autoTrOn by AppSettings.autoTranslateContent.collectAsState()
+                        GroupLabel("Язык и автоперевод", sectionAccent, isYtMode)
+                        AdaptiveGroupContainer(isYtMode, isLight) {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(14.dp)) {
+                                Text("Язык перевода и интерфейса", color = secondaryFg, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                                SmoothSegmentedControl(
+                                    options = listOf("ru" to "Русский", "en" to "English"),
+                                    selectedId = appLang,
+                                    onSelect = {
+                                        AppSettings.setAppLanguage(it)
+                                        onRegionChanged()
+                                    }
+                                )
+                            }
+                            AdaptiveDivider(isYtMode, isLight, indented = false)
+                            AdaptiveSwitchRow(
+                                title = "Автоперевод контента",
+                                subtitle = if (appLang == "en") "Automatically translate titles, descriptions and comments to English" else "Автоматически переводить заголовки, описания и комментарии на русский",
+                                checked = autoTrOn,
+                                primaryFg = primaryFg,
+                                secondaryFg = secondaryFg,
+                                accent = switchAccent,
+                                onCheckedChange = { AppSettings.setAutoTranslateContent(it) }
+                            )
+                        }
+                    }
+                    item {
                         GroupLabel("Озвучка и перевод видео", sectionAccent, isYtMode)
                         AdaptiveGroupContainer(isYtMode, isLight) {
                             AdaptiveSwitchRow("Русская озвучка YouTube", "Автоматически выбирать русскую дорожку", autoYtRu, primaryFg, secondaryFg, switchAccent) { AppSettings.setAutoYtRuDub(it) }
@@ -1319,6 +1364,8 @@ fun SettingsScreen(
                                     isLight = isLight
                                 ) { showTvPairDialog = true }
                             }
+                            AdaptiveDivider(isYtMode, isLight)
+                            AdaptiveNavRow(Icons.Rounded.AutoAwesome, monoIconTint, "Бейджи и верификация", "Оформить красивый значок через Telegram-бота", isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight) { showBadgeShop = true }
                             AdaptiveDivider(isYtMode, isLight)
                             AdaptiveNavRow(Icons.Rounded.Timer, monoIconTint, "Тайм-менеджмент", "Статистика, напоминания о сне и лимит Shorts", isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight) { page = "timemanagement" }
                         }
@@ -1742,7 +1789,8 @@ private fun MainSettingsHub(
     onOpenCodecs: () -> Unit,
     onOpenBugs: () -> Unit,
     onUpdateClick: () -> Unit,
-    onOpenDevConsole: () -> Unit
+    onOpenDevConsole: () -> Unit,
+    onOpenBadgeShop: () -> Unit
 ) {
     val hubContext = LocalContext.current
     val dpiMode by AppSettings.dpiBypassMode.collectAsState()
@@ -1879,7 +1927,8 @@ private fun MainSettingsHub(
                     onClickUpdate = onUpdateClick,
                     onClickCustomize = onOpenUiCustomizer,
                     onToggleSearch = onToggleSearch,
-                    onOpenDevConsole = onOpenDevConsole
+                    onOpenDevConsole = onOpenDevConsole,
+                    onOpenBadgeShop = onOpenBadgeShop
                 )
                 AnimatedVisibility(
                     visible = searchActive || searchQuery.isNotEmpty(),
@@ -2528,13 +2577,16 @@ private fun AdaptiveActionRow(title: String, subtitle: String, actionLabel: Stri
 
 @Composable
 private fun AdaptiveChip(label: String, selected: Boolean, accent: Color, isLight: Boolean, isYtMode: Boolean, onClick: () -> Unit) {
+    val accentBtns by AppSettings.accentButtonsEnabled.collectAsState()
     val bg = when {
+        selected && accentBtns && !isYtMode -> accent
         selected && isLight -> Color(0xFF141518)
         selected -> Color(0xFFFFFFFF)
         isLight -> Color(0xFFE9E9E6)
         else -> Color(0xFF25262A)
     }
     val fg = when {
+        selected && accentBtns && !isYtMode -> if (accent.luminance() > 0.62f) Color(0xFF121316) else Color.White
         selected && isLight -> Color(0xFFFFFFFF)
         selected -> Color(0xFF121316)
         isLight -> Color(0xFF1C1D20)
@@ -2791,7 +2843,8 @@ private fun ExpressiveProfileTopBar(
     onClickUpdate: () -> Unit,
     onClickCustomize: () -> Unit,
     onToggleSearch: () -> Unit,
-    onOpenDevConsole: () -> Unit
+    onOpenDevConsole: () -> Unit,
+    onOpenBadgeShop: () -> Unit
 ) {
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     val myCode by com.nothingtube.app.data.SocialFriendsManager.myFriendCode.collectAsState()
@@ -2844,7 +2897,10 @@ private fun ExpressiveProfileTopBar(
                     if (!badgeSpec.isNullOrBlank()) {
                         com.nothingtube.app.ui.components.PremiumCommentBadge(
                             badgeSpec = badgeSpec,
-                            modifier = if (devUnlocked) Modifier.clickable { NothingHaptics.confirm(); onOpenDevConsole() } else Modifier
+                            modifier = Modifier.clickable {
+                                NothingHaptics.tick()
+                                if (devUnlocked) onOpenDevConsole() else onOpenBadgeShop()
+                            }
                         )
                     }
                 }
@@ -2997,9 +3053,19 @@ private fun SmoothSegmentedControl(
     onSelect: (String) -> Unit
 ) {
     val isLight = NothingColors.isLightTheme
+    val accentBtns by AppSettings.accentButtonsEnabled.collectAsState()
+    val liveAccent = rememberLiquidGlassAccentColor()
     val trackBg = if (isLight) Color(0xFFE9E9E6) else Color(0xFF25262A)
-    val activeBg = if (isLight) Color(0xFF141518) else Color(0xFFFFFFFF)
-    val activeFg = if (isLight) Color(0xFFFFFFFF) else Color(0xFF121316)
+    val activeBg = when {
+        accentBtns -> liveAccent
+        isLight -> Color(0xFF141518)
+        else -> Color(0xFFFFFFFF)
+    }
+    val activeFg = when {
+        accentBtns -> if (liveAccent.luminance() > 0.62f) Color(0xFF121316) else Color.White
+        isLight -> Color(0xFFFFFFFF)
+        else -> Color(0xFF121316)
+    }
     val inactiveFg = if (isLight) Color(0xFF4B4D54) else Color(0xFFA8ABB3)
     Row(
         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -3057,8 +3123,17 @@ private fun ExpressiveAppearancePreviewCard(
     val wellBg = if (isLight) Color(0xFFE9E9E6) else Color(0xFF2B2D31)
     val ink = if (isLight) Color(0xFF121316) else Color(0xFFF3F4F6)
     val sub = if (isLight) Color(0xFF5D6068) else Color(0xFF9B9EA6)
-    val activePillBg = if (isLight) Color(0xFF141518) else Color.White
-    val activePillFg = if (isLight) Color.White else Color(0xFF121316)
+    val accentBtns by AppSettings.accentButtonsEnabled.collectAsState()
+    val activePillBg = when {
+        accentBtns -> accentColor
+        isLight -> Color(0xFF141518)
+        else -> Color.White
+    }
+    val activePillFg = when {
+        accentBtns -> if (accentColor.luminance() > 0.62f) Color(0xFF121316) else Color.White
+        isLight -> Color.White
+        else -> Color(0xFF121316)
+    }
     InsetGroupCard(isLight) {
         Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
             Row(
