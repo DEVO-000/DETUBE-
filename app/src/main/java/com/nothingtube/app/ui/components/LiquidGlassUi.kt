@@ -1,6 +1,7 @@
 package com.nothingtube.app.ui.components
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -518,7 +519,7 @@ fun ExpressivePillDockNavBar(
                 modifier = Modifier
                     .height(tileHeight)
                     .then(if (selected) Modifier else Modifier.width(inactiveWidth))
-                    .then(if (liteMode) Modifier else Modifier.androidx.compose.animation.animateContentSize(spring(dampingRatio = 0.80f, stiffness = 420f)))
+                    .then(if (liteMode) Modifier else Modifier.animateContentSize(spring(dampingRatio = 0.80f, stiffness = 420f)))
                     .clip(shape)
                     .clickable {
                         if (!selected) NothingHaptics.tick()
