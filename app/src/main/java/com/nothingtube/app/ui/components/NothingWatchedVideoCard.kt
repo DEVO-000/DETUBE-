@@ -183,9 +183,9 @@ fun NothingWatchedVideoCard(
     val cardFill = when {
         isTvCard -> Color(0xFF161616)
         isYtEdgeCard -> Color.Transparent
-        isCustomPreset -> (if (isLight) NothingColors.Surface else Color(0xFF191A1D)).copy(alpha = customCardAlpha)
+        isCustomPreset -> (if (isLight) NothingColors.Surface else Color(0xFF1C1D20)).copy(alpha = customCardAlpha)
         isLight -> Color(0xFFFFFFFF)
-        else -> Color(0xFF191A1D)
+        else -> Color(0xFF1C1D20)
     }
     val cardBorder = when {
         isTvCard -> null

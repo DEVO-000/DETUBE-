@@ -1824,79 +1824,44 @@ private fun MainSettingsHub(
                 }
             }
         } else {
-            val isMainScrolled by remember {
-                derivedStateOf { mainListState.firstVisibleItemIndex > 0 || mainListState.firstVisibleItemScrollOffset > 52 }
-            }
-            val titleFontSp by androidx.compose.animation.core.animateFloatAsState(
-                targetValue = if (isMainScrolled) 20f else if (adaptive.isSmallPhone) 25f else 29f,
-                animationSpec = tween(200),
-                label = "settingsLargeTitle"
-            )
-            val hdrTopPad by androidx.compose.animation.core.animateDpAsState(
-                targetValue = if (isMainScrolled) 6.dp else 12.dp,
-                animationSpec = tween(200),
-                label = "settingsHdrPad"
-            )
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 18.dp, end = 16.dp, top = hdrTopPad, bottom = 6.dp)
+                    .padding(horizontal = hPad, vertical = 8.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                    Text("Настройки", color = primaryFg, fontWeight = FontWeight.ExtraBold, fontSize = titleFontSp.sp, letterSpacing = (-0.6).sp, maxLines = 1, softWrap = false, modifier = Modifier.weight(1f))
-                    val hasUpd = updaterState.availableRelease != null
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = if (hasUpd) "Обновление" else "v$appVersion",
-                            color = if (hasUpd) Color(0xFF30D158) else secondaryFg,
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 12.5.sp,
-                            style = TextStyle(fontFeatureSettings = "tnum"),
-                            maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable(onClick = onUpdateClick)
-                                .padding(horizontal = 6.dp, vertical = 4.dp)
-                        )
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(if (isLight) Color(0xFFECEEF3) else Color(0xFF191C24))
-                                .bounceClickable(scaleDown = 0.92f, onClick = onToggleSearch)
-                        ) {
-                            Icon(
-                                imageVector = if (searchActive) Icons.Rounded.Close else Icons.Rounded.Search,
-                                contentDescription = "Поиск настроек",
-                                tint = primaryFg,
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
-                    }
-                }
+                ExpressiveProfileTopBar(
+                    appVersion = appVersion,
+                    isLoggedIn = isLoggedIn,
+                    activeAccount = activeAccount,
+                    hasUpdate = updaterState.availableRelease != null,
+                    searchActive = searchActive,
+                    isLight = isLight,
+                    onClickProfile = onOpenAccounts,
+                    onClickUpdate = onUpdateClick,
+                    onClickCustomize = onOpenUiCustomizer,
+                    onToggleSearch = onToggleSearch
+                )
                 AnimatedVisibility(
                     visible = searchActive || searchQuery.isNotEmpty(),
                     enter = expandVertically(tween(180)) + fadeIn(tween(150)),
                     exit = shrinkVertically(tween(150)) + fadeOut(tween(120))
                 ) {
-                    val searchFill = if (isLight) Color(0xFFECEEF3) else Color(0xFF181B23)
+                    val searchFill = if (isLight) Color(0xFFE9E9E6) else Color(0xFF1C1D20)
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
-                            .padding(top = 12.dp)
+                            .padding(top = 10.dp)
                             .fillMaxWidth()
                             .height(44.dp)
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(CircleShape)
                             .background(searchFill)
-                            .padding(horizontal = 14.dp)
+                            .padding(horizontal = 15.dp)
                     ) {
                         Icon(Icons.Rounded.Search, contentDescription = null, tint = secondaryFg, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(10.dp))
                         Box(modifier = Modifier.weight(1f)) {
-                            if (searchQuery.isEmpty()) Text("Поиск: жесты, яркость, значок, DPI...", color = secondaryFg, fontSize = 14.sp, maxLines = 1)
-                            BasicTextField(value = searchQuery, onValueChange = onSearchChange, singleLine = true, textStyle = TextStyle(color = primaryFg, fontSize = 14.sp), cursorBrush = SolidColor(sectionAccent), modifier = Modifier.fillMaxWidth())
+                            if (searchQuery.isEmpty()) Text("Поиск настроек...", color = secondaryFg, fontSize = 14.sp, maxLines = 1)
+                            BasicTextField(value = searchQuery, onValueChange = onSearchChange, singleLine = true, textStyle = TextStyle(color = primaryFg, fontSize = 14.sp), cursorBrush = SolidColor(primaryFg), modifier = Modifier.fillMaxWidth())
                         }
                         if (searchQuery.isNotEmpty()) {
                             Icon(Icons.Rounded.Close, contentDescription = "Очистить", tint = secondaryFg, modifier = Modifier.size(18.dp).clickable { onSearchChange("") })
@@ -1936,18 +1901,74 @@ private fun MainSettingsHub(
                         }
                     }
                 }
-            } else {
-                if (!isYtMode && !adaptive.isTvMode) {
-                    item(key = "settings_hero_card") {
-                        SettingsPremiumHeroCard(
-                            isLoggedIn = isLoggedIn,
-                            activeAccount = activeAccount,
-                            accent = sectionAccent,
-                            isLight = isLight,
-                            onClick = onOpenAccounts
+            } else if (!isYtMode && !adaptive.isTvMode) {
+                item(key = "exp_sec_ui") {
+                    ExpressiveSectionHeader("ОФОРМЛЕНИЕ И ПЛЕЕР", isLight)
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        ExpressiveSettingsTileRow(
+                            left = ExpressiveTileItem(Icons.Rounded.Palette, "Внешний вид", isLight = isLight) { onOpenPage("appearance") },
+                            right = ExpressiveTileItem(Icons.Rounded.PlayArrow, "Плеер и жесты", isLight = isLight) { onOpenPage("player") }
+                        )
+                        ExpressiveSettingsTileRow(
+                            left = ExpressiveTileItem(Icons.Rounded.Speed, "Качество и скорость", isLight = isLight) { onOpenPage("quality") },
+                            right = ExpressiveTileItem(Icons.Rounded.Tune, "Панели и вкладки", isLight = isLight) { onOpenUiCustomizer() }
                         )
                     }
                 }
+                item(key = "exp_sec_net") {
+                    ExpressiveSectionHeader("КОНТЕНТ И СЕТЬ", isLight)
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        ExpressiveSettingsTileRow(
+                            left = ExpressiveTileItem(Icons.Rounded.Block, "Лента и реклама", isLight = isLight) { onOpenPage("feed") },
+                            right = ExpressiveTileItem(Icons.Rounded.Public, "Сеть и озвучка", isLight = isLight) { onOpenPage("network") }
+                        )
+                        ExpressiveSettingsTileRow(
+                            left = ExpressiveTileItem(Icons.Rounded.AutoAwesome, "Автопилот DPI", highlightDot = vpnActive || dpiMode != "off", isLight = isLight) { onOpenDpi() },
+                            right = ExpressiveTileItem(Icons.Rounded.Person, "Аккаунт и данные", isLight = isLight) { onOpenPage("account") }
+                        )
+                    }
+                }
+                item(key = "exp_sec_sys") {
+                    val hasUpd = updaterState.availableRelease != null
+                    ExpressiveSectionHeader("СИСТЕМА", isLight)
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        ExpressiveSettingsTileRow(
+                            left = ExpressiveTileItem(Icons.Rounded.Refresh, if (hasUpd) "Обновить APK" else "Обновление", highlightDot = hasUpd, isLight = isLight) { onUpdateClick() },
+                            right = ExpressiveTileItem(Icons.Rounded.ChatBubbleOutline, "Поддержка", isLight = isLight) { onOpenPage("support") }
+                        )
+                        ExpressiveSettingsTileRow(
+                            left = ExpressiveTileItem(Icons.Rounded.Download, "Бэкап JSON", isLight = isLight) { onOpenBackup() },
+                            right = ExpressiveTileItem(Icons.Rounded.Info, "О приложении", isLight = isLight) { onOpenPage("about") }
+                        )
+                    }
+                }
+                item(key = "exp_beta_toggle") {
+                    val aclState by com.nothingtube.app.data.DevModeManager.userAcl.collectAsState()
+                    val devUnlockedState by com.nothingtube.app.data.DevModeManager.isUnlocked.collectAsState()
+                    val betaAccessAllowed = remember(aclState, devUnlockedState) {
+                        com.nothingtube.app.data.DevModeManager.isBetaAccessAllowed()
+                    }
+                    if (betaAccessAllowed) {
+                        InsetGroupCard(isLight) {
+                            AdaptiveSwitchRow(
+                                title = "Бета-обновления",
+                                subtitle = "Доступ открыт разработчиком",
+                                checked = betaUpdatesOn || com.nothingtube.app.data.DevModeManager.isUserInBetaWhitelist(),
+                                primaryFg = primaryFg,
+                                secondaryFg = secondaryFg,
+                                accent = sectionAccent,
+                                onCheckedChange = {
+                                    AppSettings.setBetaUpdatesEnabled(it)
+                                    AppUpdater.onBetaChannelToggled(hubContext, it)
+                                }
+                            )
+                        }
+                    }
+                }
+            } else {
                 item {
                     val isTvHub = adaptive.isTvMode
                     AdaptiveGroupContainer(isYtMode, isLight) {
@@ -2273,13 +2294,25 @@ private fun YtValueRow(title: String, value: String, primaryFg: Color, secondary
 
 @Composable
 private fun GroupLabel(title: String, color: Color, isYtMode: Boolean) {
-    Text(
-        text = title,
-        color = color,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 13.sp,
-        modifier = Modifier.padding(start = if (isYtMode) 16.dp else 10.dp, top = if (isYtMode) 12.dp else 0.dp, bottom = 7.dp)
-    )
+    val isLight = NothingColors.isLightTheme
+    if (isYtMode) {
+        Text(
+            text = title,
+            color = color,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 13.sp,
+            modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 7.dp)
+        )
+    } else {
+        Text(
+            text = title.uppercase(Locale.getDefault()),
+            color = if (isLight) Color(0xFF4B4D54) else Color(0xFFE6E7EA),
+            fontWeight = FontWeight.ExtraBold,
+            fontSize = 11.5.sp,
+            letterSpacing = 0.8.sp,
+            modifier = Modifier.padding(start = 6.dp, top = 4.dp, bottom = 8.dp)
+        )
+    }
 }
 
 @Composable
@@ -2296,10 +2329,10 @@ private fun AdaptiveDivider(isYtMode: Boolean, isLight: Boolean, indented: Boole
 
 @Composable
 private fun InsetGroupCard(isLight: Boolean, content: @Composable ColumnScope.() -> Unit) {
-    val fill = if (isLight) Color(0xFFFFFFFF) else Color(0xFF191A1D)
+    val fill = if (isLight) Color(0xFFFFFFFF) else Color(0xFF1C1D20)
     val rim = if (isLight) BorderStroke(0.6.dp, Color(0xFFE6E6E2)) else null
     Surface(
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(22.dp),
         color = fill,
         border = rim,
         modifier = Modifier.fillMaxWidth()
@@ -2310,7 +2343,7 @@ private fun InsetGroupCard(isLight: Boolean, content: @Composable ColumnScope.()
 
 @Composable
 private fun InsetDivider(isLight: Boolean, indented: Boolean = true) {
-    Box(modifier = Modifier.fillMaxWidth().padding(start = if (indented) 62.dp else 16.dp, end = 16.dp).height(0.6.dp).background(if (isLight) Color(0xFFE8E8E4) else Color(0xFF25262A)))
+    Box(modifier = Modifier.fillMaxWidth().padding(start = if (indented) 62.dp else 16.dp, end = 16.dp).height(0.6.dp).background(if (isLight) Color(0xFFE8E8E4) else Color(0xFF2B2D31)))
 }
 
 @Composable
@@ -2660,6 +2693,233 @@ private fun AuroraScenePickerCard(
                     }
                 }
             }
+        }
+    }
+}
+
+private data class ExpressiveTileItem(
+    val icon: ImageVector,
+    val title: String,
+    val highlightDot: Boolean = false,
+    val isLight: Boolean,
+    val onClick: () -> Unit
+)
+
+@Composable
+private fun ExpressiveSectionHeader(title: String, isLight: Boolean) {
+    Text(
+        text = title,
+        color = if (isLight) Color(0xFF4B4D54) else Color(0xFFE8E9EC),
+        fontWeight = FontWeight.ExtraBold,
+        fontSize = 11.5.sp,
+        letterSpacing = 0.85.sp,
+        modifier = Modifier.padding(start = 4.dp, top = 4.dp)
+    )
+}
+
+@Composable
+private fun ExpressiveProfileTopBar(
+    appVersion: String,
+    isLoggedIn: Boolean,
+    activeAccount: SavedGoogleAccount?,
+    hasUpdate: Boolean,
+    searchActive: Boolean,
+    isLight: Boolean,
+    onClickProfile: () -> Unit,
+    onClickUpdate: () -> Unit,
+    onClickCustomize: () -> Unit,
+    onToggleSearch: () -> Unit
+) {
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    val myCode by com.nothingtube.app.data.SocialFriendsManager.myFriendCode.collectAsState()
+    val aclEntries by com.nothingtube.app.data.DevModeManager.userAcl.collectAsState()
+    val devUnlocked by com.nothingtube.app.data.DevModeManager.isUnlocked.collectAsState()
+    val displayName = activeAccount?.name?.takeIf { it.isNotBlank() } ?: if (isLoggedIn) "Аккаунт Google" else "Гость"
+    val badgeSpec = remember(activeAccount, myCode, aclEntries, devUnlocked) {
+        activeAccount?.handle?.let { com.nothingtube.app.data.DevModeManager.resolveCustomBadgeForAuthor(it) }
+            ?: activeAccount?.name?.let { com.nothingtube.app.data.DevModeManager.resolveCustomBadgeForAuthor(it) }
+            ?: myCode.takeIf { it.length == 6 }?.let { com.nothingtube.app.data.DevModeManager.resolveCustomBadgeForAuthor("USR$it") }
+            ?: if (devUnlocked) "dev" else null
+    }
+    val barBg = if (isLight) Color(0xFFFFFFFF) else Color(0xFF1C1D20)
+    val btnBg = if (isLight) Color(0xFFE9E9E6) else Color(0xFF2B2D31)
+    val primaryFg = if (isLight) Color(0xFF121316) else Color(0xFFF3F4F6)
+    val secondaryFg = if (isLight) Color(0xFF5D6068) else Color(0xFF9B9EA6)
+
+    Surface(
+        shape = RoundedCornerShape(26.dp),
+        color = barBg,
+        border = if (isLight) BorderStroke(0.6.dp, Color(0xFFE6E6E2)) else null,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onClickProfile)
+                .padding(horizontal = 12.dp, vertical = 11.dp)
+        ) {
+            com.nothingtube.app.ui.components.YouTubeAvatar(
+                name = displayName,
+                avatarUrl = activeAccount?.avatarUrl,
+                size = 44.dp,
+                fontSize = 18.sp
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = displayName,
+                        color = primaryFg,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp,
+                        letterSpacing = (-0.3).sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (!badgeSpec.isNullOrBlank()) {
+                        com.nothingtube.app.ui.components.PremiumCommentBadge(badgeSpec = badgeSpec)
+                    }
+                }
+                Spacer(modifier = Modifier.height(3.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (myCode.length == 6) {
+                        Text(
+                            text = myCode,
+                            color = secondaryFg,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 12.sp,
+                            modifier = Modifier.clickable {
+                                clipboard.setText(androidx.compose.ui.text.AnnotatedString(myCode))
+                                NothingHaptics.confirm()
+                                com.nothingtube.app.ui.components.GlassToastManager.show("ID $myCode скопирован")
+                            }
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(if (hasUpdate) Color(0xFF34C759) else if (isLight) Color(0xFF141518) else Color(0xFFE5E6E3))
+                            .clickable(onClick = onClickUpdate)
+                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = if (hasUpdate) "Обнова" else "v$appVersion",
+                            color = if (hasUpdate) Color.White else if (isLight) Color.White else Color(0xFF121316),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(btnBg)
+                        .bounceClickable(scaleDown = 0.92f, onClick = onClickCustomize)
+                ) {
+                    Icon(Icons.Rounded.Tune, contentDescription = "Панели", tint = primaryFg, modifier = Modifier.size(18.dp))
+                }
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(if (searchActive) primaryFg else btnBg)
+                        .bounceClickable(scaleDown = 0.92f, onClick = onToggleSearch)
+                ) {
+                    Icon(
+                        imageVector = if (searchActive) Icons.Rounded.Close else Icons.Rounded.Search,
+                        contentDescription = "Поиск",
+                        tint = if (searchActive) (if (isLight) Color.White else Color(0xFF121316)) else primaryFg,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExpressiveSettingsTileRow(
+    left: ExpressiveTileItem,
+    right: ExpressiveTileItem
+) {
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+        ExpressiveSettingsTileCard(left, Modifier.weight(1f))
+        ExpressiveSettingsTileCard(right, Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun ExpressiveSettingsTileCard(
+    item: ExpressiveTileItem,
+    modifier: Modifier = Modifier
+) {
+    val shape = RoundedCornerShape(22.dp)
+    val cardBg = if (item.isLight) Color(0xFFFFFFFF) else Color(0xFF1C1D20)
+    val iconWell = if (item.isLight) Color(0xFFE9E9E6) else Color(0xFF2B2D31)
+    val fg = if (item.isLight) Color(0xFF121316) else Color(0xFFF2F3F5)
+    Surface(
+        shape = shape,
+        color = cardBg,
+        border = if (item.isLight) BorderStroke(0.6.dp, Color(0xFFE6E6E2)) else null,
+        modifier = modifier
+            .height(68.dp)
+            .tvFocusOutline(shape = shape, scaleOnFocus = 1.03f, borderWidth = 1.8.dp)
+            .clip(shape)
+            .bounceClickable(scaleDown = 0.96f) {
+                NothingHaptics.tick()
+                item.onClick()
+            }
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 10.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center, modifier = Modifier.size(36.dp)) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(CircleShape)
+                        .background(iconWell)
+                ) {
+                    Icon(
+                        imageVector = item.icon,
+                        contentDescription = item.title,
+                        tint = fg,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                if (item.highlightDot) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .size(9.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF34C759))
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(10.dp))
+            Text(
+                text = item.title,
+                color = fg,
+                fontWeight = FontWeight.Bold,
+                fontSize = 13.sp,
+                lineHeight = 16.5.sp,
+                letterSpacing = (-0.2).sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
         }
     }
 }

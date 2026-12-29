@@ -1757,7 +1757,7 @@ private fun NothingTubeApp() {
     val isYoutubePreset = isTvUi || uiPreset == "youtube"
     val hasCustomWall = wallpaperPath.isNotBlank() && (wallpaperPath.startsWith("https://") || java.io.File(wallpaperPath).exists())
     val showWallNow = !isTvUi && hasCustomWall && selectedTab != "shorts" && !isYoutubePreset
-    val showNewYearNow = !isTvUi && newYearModeEnabled && selectedTab != "shorts" && !isYoutubePreset && !isPlayerFullscreenOverlayNow && activeShortsItems.isEmpty()
+    val showNewYearNow = !isTvUi && newYearModeEnabled && selectedTab != "shorts" && selectedTab != "system" && !isYoutubePreset && !isPlayerFullscreenOverlayNow && activeShortsItems.isEmpty()
     val rootBgColor = when {
         isTvUi -> Color(0xFF0F0F0F)
         isYoutubePreset -> if (NothingColors.isLightTheme) Color.White else Color(0xFF0F0F0F)
