@@ -1588,3 +1588,141 @@ object CloudProfileManager {
         }
     }
 }
+
+data class BroadcastAnnouncement(
+    val id: String,
+    val title: String,
+    val body: String,
+    val kind: String = "info",
+    val updatedAt: Long = 0L
+)
+
+object BroadcastManager {
+    private const val PREFS_NAME = "nothingtube_session_v1"
+    private const val KEY_DISMISSED_ID = "dismissed_broadcast_id"
+    private const val CLOUD_URL = "https://nothingtube-sync-default-rtdb.europe-west1.firebasedatabase.app/rooms/NT_BROADCAST.json"
+    private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    @Volatile private var prefs: SharedPreferences? = null
+    @Volatile private var dismissedId: String = ""
+
+    private val _rawBanner = MutableStateFlow<BroadcastAnnouncement?>(null)
+    val rawBanner: StateFlow<BroadcastAnnouncement?> = _rawBanner.asStateFlow()
+
+    private val _activeBanner = MutableStateFlow<BroadcastAnnouncement?>(null)
+    val activeBanner: StateFlow<BroadcastAnnouncement?> = _activeBanner.asStateFlow()
+
+    fun init(context: Context) {
+        if (prefs == null) {
+            val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            prefs = sp
+            dismissedId = sp.getString(KEY_DISMISSED_ID, "").orEmpty()
+        }
+        syncAsync()
+    }
+
+    fun syncAsync() {
+        scope.launch {
+            try {
+                val req = Request.Builder()
+                    .url(CLOUD_URL)
+                    .header("Accept", "application/json")
+                    .get()
+                    .build()
+                NetworkClient.okHttpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use
+                    val raw = resp.body?.string()?.trim().orEmpty()
+                    if (raw.isBlank() || raw == "null" || !raw.startsWith("{")) {
+                        _rawBanner.value = null
+                        _activeBanner.value = null
+                        return@use
+                    }
+                    val o = JSONObject(raw)
+                    val id = o.optString("id", "").trim()
+                    val body = o.optString("body", "").trim()
+                    if (id.isBlank() || body.isBlank()) {
+                        _rawBanner.value = null
+                        _activeBanner.value = null
+                        return@use
+                    }
+                    val item = BroadcastAnnouncement(
+                        id = id,
+                        title = o.optString("title", "Объявление").trim().ifBlank { "Объявление" },
+                        body = body,
+                        kind = o.optString("kind", "info").trim().ifBlank { "info" },
+                        updatedAt = o.optLong("ts", 0L)
+                    )
+                    _rawBanner.value = item
+                    _activeBanner.value = if (item.id == dismissedId) null else item
+                }
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    fun dismissLocally(context: Context) {
+        val cur = _activeBanner.value ?: return
+        dismissedId = cur.id
+        _activeBanner.value = null
+        try {
+            val sp = prefs ?: context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).also { prefs = it }
+            sp.edit().putString(KEY_DISMISSED_ID, cur.id).apply()
+        } catch (_: Throwable) {
+        }
+    }
+
+    suspend fun publish(title: String, body: String, kind: String): Result<String> = withContext(Dispatchers.IO) {
+        val cleanBody = body.trim().take(260)
+        if (cleanBody.length < 2) {
+            return@withContext Result.failure(IllegalArgumentException("Введи текст объявления"))
+        }
+        val cleanTitle = title.trim().take(60).ifBlank { "NothingTube" }
+        val cleanKind = if (kind in listOf("info", "update", "warn")) kind else "info"
+        val ts = System.currentTimeMillis()
+        val id = "bc_$ts"
+        val payload = JSONObject().apply {
+            put("id", id)
+            put("title", cleanTitle)
+            put("body", cleanBody)
+            put("kind", cleanKind)
+            put("ts", ts)
+        }.toString()
+        try {
+            val req = Request.Builder()
+                .url(CLOUD_URL)
+                .put(payload.toRequestBody(JSON_MEDIA))
+                .header("Accept", "application/json")
+                .build()
+            NetworkClient.okHttpClient.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    val item = BroadcastAnnouncement(id, cleanTitle, cleanBody, cleanKind, ts)
+                    _rawBanner.value = item
+                    _activeBanner.value = item
+                    Result.success("Объявление опубликовано для всех")
+                } else {
+                    Result.failure(IllegalStateException("Firebase HTTP ${resp.code}"))
+                }
+            }
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    suspend fun clearRemote(): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val req = Request.Builder().url(CLOUD_URL).delete().build()
+            NetworkClient.okHttpClient.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    _rawBanner.value = null
+                    _activeBanner.value = null
+                    Result.success("Объявление снято")
+                } else {
+                    Result.failure(IllegalStateException("Firebase HTTP ${resp.code}"))
+                }
+            }
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+}

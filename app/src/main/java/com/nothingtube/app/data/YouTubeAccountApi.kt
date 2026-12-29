@@ -871,7 +871,7 @@ object YouTubeAccountApi {
             }
             fallback = u
             val w = item.optInt("width", 0)
-            if (w in 360..760 && w >= bestFitWidth) {
+            if (w in 480..1920 && w >= bestFitWidth) {
                 bestFitWidth = w
                 bestFit = u
             }

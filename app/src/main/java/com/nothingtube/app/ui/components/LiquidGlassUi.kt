@@ -491,11 +491,11 @@ fun LiquidGlassFloatingNavBar(
         label = "glassPillScale"
     )
 
-    val barBg = if (isLight) Color(0xF5FFFFFF) else Color(0xEA18181C)
+    val barBg = if (isLight) Color(0xEBFFFFFF) else Color(0xD414161E)
     val barBorderBrush = Brush.verticalGradient(
         listOf(
-            if (isLight) Color(0xFFE5E5EA) else Color(0x45FFFFFF),
-            if (isLight) Color(0xFFD1D1D6) else Color(0x12FFFFFF)
+            if (isLight) Color(0xFFFFFFFF) else Color(0x55FFFFFF),
+            if (isLight) Color(0xFFD1D1D6) else Color(0x14FFFFFF)
         )
     )
     val accentLum = 0.299f * accentColor.red + 0.587f * accentColor.green + 0.114f * accentColor.blue

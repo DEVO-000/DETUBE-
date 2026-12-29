@@ -1126,7 +1126,6 @@ fun DevConsoleDialog(
     val scope = rememberCoroutineScope()
     val unlocked by com.nothingtube.app.data.DevModeManager.isUnlocked.collectAsState()
     val betaChannel by com.nothingtube.app.data.DevModeManager.betaChannelEnabled.collectAsState()
-    val cloudPinStatus by com.nothingtube.app.data.DevModeManager.cloudPinStatus.collectAsState()
     val bugReports by com.nothingtube.app.data.CrashBugTracker.reports.collectAsState()
     var passInput by remember { mutableStateOf("") }
     var authError by remember { mutableStateOf<String?>(null) }
@@ -1135,52 +1134,25 @@ fun DevConsoleDialog(
     var activeTab by remember { mutableStateOf("sys") }
     var logFilter by remember { mutableStateOf("all") }
     var showBugTracker by remember { mutableStateOf(false) }
-    var savingCloudPass by remember { mutableStateOf(false) }
-    var showTgBotPanel by remember { mutableStateOf(false) }
-    var tgTokenInput by remember { mutableStateOf("") }
-    var tgChatIdInput by remember { mutableStateOf(com.nothingtube.app.data.DpiReportSender.getSavedChatId(context)) }
-    var tgBusy by remember { mutableStateOf(false) }
-    var dpiCloudReports by remember { mutableStateOf<List<com.nothingtube.app.data.DpiCloudReport>>(emptyList()) }
-    var showDpiCloudList by remember { mutableStateOf(false) }
-    var botInbox by remember { mutableStateOf<List<com.nothingtube.app.data.TgInboxMessage>>(emptyList()) }
-    var showBotInbox by remember { mutableStateOf(false) }
-    var replyTargetChatId by remember { mutableStateOf<String?>(null) }
-    var replyDraft by remember { mutableStateOf("") }
+    var showCodecProbe by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         com.nothingtube.app.data.DevModeManager.checkSessionTimeout()
         com.nothingtube.app.data.DevModeManager.syncCloudPasswordAsync()
+        com.nothingtube.app.data.BroadcastManager.init(context)
     }
 
-    val devOverlay by com.nothingtube.app.data.DevModeManager.devOverlayEnabled.collectAsState()
-    val forceWeb by com.nothingtube.app.data.DevModeManager.forceWebPlayer.collectAsState()
-    val turboScroll by com.nothingtube.app.data.DevModeManager.turboScrollEnabled.collectAsState()
-    val skipProbe by com.nothingtube.app.data.DevModeManager.skipStreamProbe.collectAsState()
-    val stats by com.nothingtube.app.data.UsageStatsManager.stats.collectAsState()
     val maxHz by com.nothingtube.app.data.DisplayRefreshManager.maxSupportedHz.collectAsState()
-    val targetFps by AppSettings.targetFps.collectAsState()
-    val effDpi by NothingDpiProxy.effectiveMode.collectAsState()
-    val vpnNow by NothingDpiProxy.isVpnActive.collectAsState()
-    val updaterState by com.nothingtube.app.data.AppUpdater.state.collectAsState()
-
-    var diagRunning by remember { mutableStateOf(false) }
-    var diagLines by remember { mutableStateOf<List<String>>(emptyList()) }
     var logs by remember { mutableStateOf<List<String>>(emptyList()) }
     var logSearch by remember { mutableStateOf("") }
     var statusNote by remember { mutableStateOf<String?>(null) }
     var statusIsError by remember { mutableStateOf(false) }
-    var showPassChange by remember { mutableStateOf(false) }
-    var newPassInput by remember { mutableStateOf("") }
-    var confirmResetStats by remember { mutableStateOf(false) }
-    var confirmCrashTest by remember { mutableStateOf(false) }
     var thumbCacheBytes by remember { mutableStateOf(0L) }
     var apkCacheBytes by remember { mutableStateOf(0L) }
     var memTick by remember { mutableStateOf(0) }
     var audienceStats by remember { mutableStateOf<com.nothingtube.app.data.ClientAudienceStats?>(null) }
     var audienceLoading by remember { mutableStateOf(false) }
     var audienceError by remember { mutableStateOf<String?>(null) }
-
-    fun fmtMb(bytes: Long): String = String.format(java.util.Locale.US, "%.1f МБ", bytes / (1024.0 * 1024.0))
 
     fun setStatus(msg: String, isErr: Boolean = false) {
         statusNote = msg
@@ -1485,7 +1457,8 @@ fun DevConsoleDialog(
                     }
                 } else {
                     Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.fillMaxWidth()) {
-                        listOf("sys" to "СИСТ.", "acl" to "ДОСТУП", "users" to "ЮЗЕРЫ", "net" to "СЕТЬ", "logs" to "ЛОГИ").forEach { (id, lbl) ->
+                        val logsLabel = if (bugReports.isNotEmpty()) "ЛОГИ·${bugReports.size}" else "ЛОГИ"
+                        listOf("sys" to "СИСТ.", "acl" to "ДОСТУП", "users" to "ЮЗЕРЫ", "net" to "СЕТЬ", "logs" to logsLabel).forEach { (id, lbl) ->
                             val sel = activeTab == id
                             Box(
                                 contentAlignment = Alignment.Center,
@@ -1498,14 +1471,14 @@ fun DevConsoleDialog(
                                         com.nothingtube.app.data.NothingHaptics.tick()
                                         activeTab = id
                                     }
-                                    .padding(vertical = 7.dp, horizontal = 4.dp)
+                                    .padding(vertical = 7.dp, horizontal = 3.dp)
                             ) {
                                 Text(
                                     text = lbl,
-                                    color = if (sel) Color.White else NothingColors.White,
+                                    color = if (sel) devBtnText else if (id == "logs" && bugReports.isNotEmpty()) Color(0xFFFFB300) else NothingColors.White,
                                     fontFamily = FontFamily.Monospace,
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 9.sp,
+                                    fontSize = 8.5.sp,
                                     maxLines = 1
                                 )
                             }
@@ -1528,1030 +1501,38 @@ fun DevConsoleDialog(
                             )
                         }
                         "sys" -> {
-                            val rt = remember(memTick) { Runtime.getRuntime() }
-                            val heapUsed = remember(memTick) { rt.totalMemory() - rt.freeMemory() }
-                            val heapMax = remember(memTick) { rt.maxMemory() }
-                            val nativeUsed = remember(memTick) { android.os.Debug.getNativeHeapAllocatedSize() }
-                            val threads = remember(memTick) { Thread.activeCount() }
-                            val poolStats = remember(memTick) { com.nothingtube.app.data.NetworkClient.getPoolStats() }
-
-                            Column(
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(NothingColors.SurfaceElevated)
-                                    .border(1.dp, NothingColors.Border, RoundedCornerShape(14.dp))
-                                    .padding(12.dp)
-                            ) {
-                                Text(
-                                    text = "ПРОИЗВОДИТЕЛЬНОСТЬ И ПОТОКИ",
-                                    color = NothingColors.Red,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 10.sp,
-                                    letterSpacing = 1.sp
-                                )
-                                Text(
-                                    text = "Heap: ${fmtMb(heapUsed)} / ${fmtMb(heapMax)} • Native: ${fmtMb(nativeUsed)}",
-                                    color = NothingColors.White,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 10.sp
-                                )
-                                Text(
-                                    text = "Потоков: $threads • OkHttp пул: ${poolStats.first} (idle ${poolStats.second})",
-                                    color = NothingColors.TextSecondary,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 10.sp
-                                )
-                                Text(
-                                    text = "Плеер: ${com.nothingtube.app.data.YouTubeRepository.lastStreamSource} (${com.nothingtube.app.data.YouTubeRepository.lastStreamLoadMs} мс)",
-                                    color = Color(0xFF30D158),
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 10.sp
-                                )
-                                val wvVer = remember {
-                                    try {
-                                        androidx.webkit.WebViewCompat.getCurrentWebViewPackage(context)?.versionName ?: "неизвестно"
-                                    } catch (_: Throwable) {
-                                        "неизвестно"
-                                    }
-                                }
-                                Text(
-                                    text = "Устройство: ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} • WebView $wvVer",
-                                    color = NothingColors.TextSecondary,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 9.sp
-                                )
-                                Text(
-                                    text = "В клиенте: ${com.nothingtube.app.data.UsageStatsManager.formatDurationRu(stats.totalAppSec)} • Экономия: ${com.nothingtube.app.data.UsageStatsManager.formatDurationRu(stats.sponsorSavedSec)}",
-                                    color = NothingColors.TextSecondary,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 10.sp
-                                )
-                            }
-
-                            Spacer(modifier = Modifier.height(10.dp))
-
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                DevToggleCard(
-                                    title = "Бета-тест обновлений (микрообновления)",
-                                    subtitle = if (betaChannel) "Канал BETA: приходят все тестовые сборки и фиксы" else "Канал STABLE: только крупные релизы (как у всех)",
-                                    checked = betaChannel,
-                                    onCheckedChange = {
-                                        com.nothingtube.app.data.DevModeManager.setBetaChannelEnabled(it)
-                                        AppSettings.setBetaUpdatesEnabled(it)
-                                        com.nothingtube.app.data.AppUpdater.clearSkippedRelease(context)
-                                        setStatus(if (it) "Включён BETA-канал • проверяю сборки..." else "Переключено на STABLE-канал")
-                                        if (it) com.nothingtube.app.data.AppUpdater.checkForUpdates(context, manual = true)
-                                    }
-                                )
-                                DevToggleCard(
-                                    title = "Dev-оверлей (FPS / RAM / Сеть)",
-                                    subtitle = "Живой счётчик кадров и памяти сверху экрана",
-                                    checked = devOverlay,
-                                    onCheckedChange = { com.nothingtube.app.data.DevModeManager.setDevOverlayEnabled(it) }
-                                )
-                                DevToggleCard(
-                                    title = "Турбо-прокрутка (Lite GPU)",
-                                    subtitle = "Отключает сетку точек и кроссфейды обложек для макс. FPS",
-                                    checked = turboScroll,
-                                    onCheckedChange = { com.nothingtube.app.data.DevModeManager.setTurboScrollEnabled(it) }
-                                )
-                                DevToggleCard(
-                                    title = "Быстрый старт без проверки потоков",
-                                    subtitle = "Пропускает HTTP Range-пробу в InnerTube (быстрее на хорошем VPN)",
-                                    checked = skipProbe,
-                                    onCheckedChange = { com.nothingtube.app.data.DevModeManager.setSkipStreamProbe(it) }
-                                )
-                                DevToggleCard(
-                                    title = "Принудительный WebView-плеер",
-                                    subtitle = "Открывать видео сразу через WebView без ExoPlayer",
-                                    checked = forceWeb,
-                                    onCheckedChange = { com.nothingtube.app.data.DevModeManager.setForceWebPlayer(it) }
-                                )
-                            }
-
-                            Spacer(modifier = Modifier.height(10.dp))
-
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(NothingColors.SurfaceElevated)
-                                        .border(1.dp, NothingColors.Border, RoundedCornerShape(12.dp))
-                                        .clickable {
-                                            com.nothingtube.app.data.NothingHaptics.tap()
-                                            com.nothingtube.app.data.AppUpdater.checkForUpdates(context, manual = true)
-                                            statusNote = "Проверка обновлений на GitHub запущена"
-                                        }
-                                        .padding(vertical = 10.dp, horizontal = 6.dp)
-                                ) {
-                                    Text(
-                                        text = if (updaterState.isChecking) "ПРОВЕРКА..." else "ПРОВЕРИТЬ OTA",
-                                        color = NothingColors.White,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 9.sp
-                                    )
-                                }
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(NothingColors.SurfaceElevated)
-                                        .border(1.dp, NothingColors.Border, RoundedCornerShape(12.dp))
-                                        .clickable { showPassChange = !showPassChange }
-                                        .padding(vertical = 10.dp, horizontal = 6.dp)
-                                ) {
-                                    Text(
-                                        text = if (showPassChange) "СКРЫТЬ ПАРОЛЬ" else "СМЕНИТЬ ПАРОЛЬ",
-                                        color = NothingColors.Red,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 9.sp
-                                    )
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(NothingColors.SurfaceElevated)
-                                        .border(1.dp, NothingColors.Border, RoundedCornerShape(12.dp))
-                                        .clickable {
-                                            com.nothingtube.app.data.NothingHaptics.tick()
-                                            showBugTracker = true
-                                        }
-                                        .padding(vertical = 10.dp, horizontal = 6.dp)
-                                ) {
-                                    Text(
-                                        text = "БАГ-ТРЕКЕР (${bugReports.size})",
-                                        color = if (bugReports.isNotEmpty()) Color(0xFFFFB300) else NothingColors.White,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 9.sp
-                                    )
-                                }
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(NothingColors.SurfaceElevated)
-                                        .border(1.dp, NothingColors.Border, RoundedCornerShape(12.dp))
-                                        .clickable {
-                                            com.nothingtube.app.data.NothingHaptics.tick()
-                                            com.nothingtube.app.data.AppUpdater.clearSkippedRelease(context)
-                                            com.nothingtube.app.data.AppUpdater.checkForUpdates(context, manual = true)
-                                            statusNote = "Пропуск OTA сброшен • проверяю релизы"
-                                        }
-                                        .padding(vertical = 10.dp, horizontal = 6.dp)
-                                ) {
-                                    Text(
-                                        text = "СБРОС ПРОПУСКА",
-                                        color = NothingColors.White,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 9.sp
-                                    )
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(NothingColors.SurfaceElevated)
-                                        .border(1.dp, NothingColors.Border, RoundedCornerShape(12.dp))
-                                        .clickable {
-                                            scope.launch {
-                                                val json = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                                    AppSettings.exportToJson(true)
-                                                }
-                                                clipboard.setText(androidx.compose.ui.text.AnnotatedString(json))
-                                                com.nothingtube.app.data.NothingHaptics.confirm()
-                                                setStatus("JSON-бэкап настроек скопирован в буфер")
-                                            }
-                                        }
-                                        .padding(vertical = 10.dp, horizontal = 6.dp)
-                                ) {
-                                    Text(
-                                        text = "БЭКАП В БУФЕР",
-                                        color = NothingColors.White,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 9.sp
-                                    )
-                                }
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(NothingColors.SurfaceElevated)
-                                        .border(1.dp, NothingColors.Border, RoundedCornerShape(12.dp))
-                                        .clickable {
-                                            NothingDpiProxy.applyMode(AppSettings.dpiBypassMode.value)
-                                            com.nothingtube.app.data.NothingHaptics.confirm()
-                                            statusNote = "DPI-прокси перезапущен"
-                                            refreshMetrics()
-                                        }
-                                        .padding(vertical = 10.dp, horizontal = 6.dp)
-                                ) {
-                                    Text(
-                                        text = "РЕСТАРТ DPI",
-                                        color = NothingColors.White,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 9.sp
-                                    )
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(NothingColors.SurfaceElevated)
-                                        .border(1.dp, NothingColors.Border, RoundedCornerShape(12.dp))
-                                        .clickable {
-                                            val report = buildDevDiagnosticReport(context, appVersion, audienceStats)
-                                            clipboard.setText(androidx.compose.ui.text.AnnotatedString(report))
-                                            com.nothingtube.app.data.NothingHaptics.confirm()
-                                            statusNote = "Полный отчёт скопирован в буфер"
-                                        }
-                                        .padding(vertical = 10.dp, horizontal = 6.dp)
-                                ) {
-                                    Text(
-                                        text = "КОПИРОВАТЬ ОТЧЁТ",
-                                        color = Color(0xFF30D158),
-                                        fontFamily = FontFamily.Monospace,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 9.sp
-                                    )
-                                }
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(NothingColors.SurfaceElevated)
-                                        .border(1.dp, NothingColors.Border, RoundedCornerShape(12.dp))
-                                        .clickable {
-                                            try {
-                                                val report = buildDevDiagnosticReport(context, appVersion, audienceStats)
-                                                val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                                                    type = "text/plain"
-                                                    putExtra(android.content.Intent.EXTRA_SUBJECT, "NothingTube v$appVersion Report")
-                                                    putExtra(android.content.Intent.EXTRA_TEXT, report)
-                                                    addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                                                }
-                                                context.startActivity(android.content.Intent.createChooser(shareIntent, "Отправить отчёт"))
-                                            } catch (_: Throwable) {
-                                                statusNote = "Не удалось открыть меню отправки"
-                                            }
-                                        }
-                                        .padding(vertical = 10.dp, horizontal = 6.dp)
-                                ) {
-                                    Text(
-                                        text = "ПОДЕЛИТЬСЯ",
-                                        color = NothingColors.White,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 9.sp
-                                    )
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(NothingColors.SurfaceElevated)
-                                    .border(1.dp, NothingColors.Border, RoundedCornerShape(12.dp))
-                                    .clickable {
-                                        showTgBotPanel = !showTgBotPanel
-                                        if (showTgBotPanel) {
-                                            scope.launch {
-                                                val (_, cid) = com.nothingtube.app.data.DpiReportSender.syncTelegramConfigFromCloud(context, force = true)
-                                                if (cid.isNotBlank() && tgChatIdInput.isBlank()) tgChatIdInput = cid
-                                            }
-                                        }
-                                    }
-                                    .padding(horizontal = 12.dp, vertical = 10.dp)
-                            ) {
-                                Text(
-                                    text = "TELEGRAM-БОТ ОТЧЁТОВ ОБХОДА",
-                                    color = NothingColors.White,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 9.5.sp
-                                )
-                                Text(
-                                    text = if (showTgBotPanel) "СКРЫТЬ" else "НАСТРОИТЬ",
-                                    color = Color(0xFF30D158),
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 9.sp
-                                )
-                            }
-                            if (showTgBotPanel) {
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Column(
-                                    verticalArrangement = Arrangement.spacedBy(7.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(NothingColors.SurfaceElevated)
-                                        .border(1.dp, NothingColors.Border, RoundedCornerShape(14.dp))
-                                        .padding(10.dp)
-                                ) {
-                                    Text(
-                                        text = if (com.nothingtube.app.data.DpiReportSender.isConfiguredLocally(context)) "Отправка настроена локально (Chat ID: $tgChatIdInput)" else "Вставь HTTPS Webhook URL (рекомендуется) или локальный Bot Token",
-                                        color = NothingColors.TextSecondary,
-                                        fontSize = 10.sp
-                                    )
-                                    androidx.compose.material3.OutlinedTextField(
-                                        value = tgTokenInput,
-                                        onValueChange = { tgTokenInput = it.replace('\r', ' ').replace('\n', ' ').take(512) },
-                                        placeholder = { Text("Webhook https://... или Bot Token", color = NothingColors.TextMuted, fontSize = 11.sp) },
-                                        singleLine = true,
-                                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
-                                        shape = RoundedCornerShape(11.dp),
-                                        colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
-                                            focusedContainerColor = NothingColors.Surface,
-                                            unfocusedContainerColor = NothingColors.Surface,
-                                            focusedBorderColor = NothingColors.Red,
-                                            unfocusedBorderColor = NothingColors.Border,
-                                            focusedTextColor = NothingColors.White,
-                                            unfocusedTextColor = NothingColors.White,
-                                            cursorColor = NothingColors.Red
-                                        ),
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                    androidx.compose.material3.OutlinedTextField(
-                                        value = tgChatIdInput,
-                                        onValueChange = { tgChatIdInput = it.replace('\r', ' ').replace('\n', ' ').take(64) },
-                                        placeholder = { Text("Chat ID (например, 123456789 или -100...)", color = NothingColors.TextMuted, fontSize = 11.sp) },
-                                        singleLine = true,
-                                        shape = RoundedCornerShape(11.dp),
-                                        colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
-                                            focusedContainerColor = NothingColors.Surface,
-                                            unfocusedContainerColor = NothingColors.Surface,
-                                            focusedBorderColor = NothingColors.Red,
-                                            unfocusedBorderColor = NothingColors.Border,
-                                            focusedTextColor = NothingColors.White,
-                                            unfocusedTextColor = NothingColors.White,
-                                            cursorColor = NothingColors.Red
-                                        ),
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                                        Box(
-                                            contentAlignment = Alignment.Center,
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .background(NothingColors.Red)
-                                                .clickable(enabled = !tgBusy) {
-                                                    tgBusy = true
-                                                    scope.launch {
-                                                        val res = com.nothingtube.app.data.DpiReportSender.saveTelegramConfigToCloud(context, tgTokenInput, tgChatIdInput)
-                                                        statusNote = res.getOrElse { it.message ?: "Ошибка" }
-                                                        if (res.isSuccess) tgTokenInput = ""
-                                                        tgBusy = false
-                                                    }
-                                                }
-                                                .padding(vertical = 9.dp)
-                                        ) {
-                                            Text(if (tgBusy) "..." else "СОХРАНИТЬ", color = Color.White, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 9.sp)
-                                        }
-                                        Box(
-                                            contentAlignment = Alignment.Center,
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .background(NothingColors.Surface)
-                                                .border(1.dp, NothingColors.Border, RoundedCornerShape(10.dp))
-                                                .clickable(enabled = !tgBusy) {
-                                                    tgBusy = true
-                                                    scope.launch {
-                                                        val res = com.nothingtube.app.data.DpiReportSender.sendTestBotMessage(context)
-                                                        statusNote = res.getOrElse { it.message ?: "Ошибка теста" }
-                                                        tgBusy = false
-                                                    }
-                                                }
-                                                .padding(vertical = 9.dp)
-                                        ) {
-                                            Text("ТЕСТ БОТА", color = NothingColors.White, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 9.sp)
-                                        }
-                                        Box(
-                                            contentAlignment = Alignment.Center,
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .background(NothingColors.Surface)
-                                                .border(1.dp, NothingColors.Border, RoundedCornerShape(10.dp))
-                                                .clickable(enabled = !tgBusy) {
-                                                    tgBusy = true
-                                                    showDpiCloudList = true
-                                                    scope.launch {
-                                                        val res = com.nothingtube.app.data.DpiReportSender.fetchCloudDpiReports()
-                                                        res.onSuccess { dpiCloudReports = it }
-                                                            .onFailure { statusNote = it.message ?: "Ошибка загрузки" }
-                                                        tgBusy = false
-                                                    }
-                                                }
-                                                .padding(vertical = 9.dp)
-                                        ) {
-                                            Text("ОБЛАКО (${dpiCloudReports.size})", color = Color(0xFF30D158), fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 8.5.sp)
-                                        }
-                                    }
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                                        Box(
-                                            contentAlignment = Alignment.Center,
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .background(NothingColors.Surface)
-                                                .border(1.dp, NothingColors.Border, RoundedCornerShape(10.dp))
-                                                .clickable(enabled = !tgBusy) {
-                                                    tgBusy = true
-                                                    scope.launch {
-                                                        val res = com.nothingtube.app.data.DpiReportSender.sendLatestStableDownloadsToTelegram(context)
-                                                        statusNote = res.getOrElse { it.message ?: "Ошибка" }
-                                                        tgBusy = false
-                                                    }
-                                                }
-                                                .padding(vertical = 9.dp)
-                                        ) {
-                                            Text("СКАЧИВАНИЯ В TG", color = NothingColors.White, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 8.5.sp)
-                                        }
-                                        Box(
-                                            contentAlignment = Alignment.Center,
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .background(NothingColors.Surface)
-                                                .border(1.dp, Color(0xFF30D158).copy(alpha = 0.6f), RoundedCornerShape(10.dp))
-                                                .clickable(enabled = !tgBusy) {
-                                                    tgBusy = true
-                                                    showBotInbox = true
-                                                    scope.launch {
-                                                        val res = com.nothingtube.app.data.DpiReportSender.fetchBotInboxMessages(context, forwardNewToOwner = true)
-                                                        res.onSuccess {
-                                                            botInbox = it
-                                                            statusNote = "Входящих бота: ${it.size} (новые пересланы в Telegram)"
-                                                        }.onFailure {
-                                                            statusNote = it.message ?: "Ошибка чтения бота"
-                                                        }
-                                                        tgBusy = false
-                                                    }
-                                                }
-                                                .padding(vertical = 9.dp)
-                                        ) {
-                                            Text("ВХОДЯЩИЕ БОТА (${botInbox.size})", color = Color(0xFF30D158), fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 8.5.sp)
-                                        }
-                                    }
-                                    if (showBotInbox) {
-                                        if (botInbox.isEmpty()) {
-                                            Text("Сообщений от пользователей в боте пока нет", color = NothingColors.TextMuted, fontSize = 10.sp)
-                                        } else {
-                                            botInbox.take(8).forEach { msg ->
-                                                val isReplying = replyTargetChatId == msg.chatId
-                                                Column(
-                                                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .clip(RoundedCornerShape(10.dp))
-                                                        .background(NothingColors.Surface)
-                                                        .padding(8.dp)
-                                                ) {
-                                                    Row(
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                                        modifier = Modifier.fillMaxWidth()
-                                                    ) {
-                                                        val h = if (msg.username.isNotBlank()) " (@${msg.username})" else ""
-                                                        Text("${msg.senderName}$h", color = Color(0xFF30D158), fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 9.5.sp)
-                                                        Text(
-                                                            text = if (isReplying) "ОТМЕНА" else "ОТВЕТИТЬ",
-                                                            color = NothingColors.Red,
-                                                            fontFamily = FontFamily.Monospace,
-                                                            fontWeight = FontWeight.Bold,
-                                                            fontSize = 8.5.sp,
-                                                            modifier = Modifier.clickable {
-                                                                replyTargetChatId = if (isReplying) null else msg.chatId
-                                                                replyDraft = ""
-                                                            }
-                                                        )
-                                                    }
-                                                    Text(msg.text, color = NothingColors.White, fontSize = 10.5.sp)
-                                                    if (isReplying) {
-                                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                            androidx.compose.material3.OutlinedTextField(
-                                                                value = replyDraft,
-                                                                onValueChange = { replyDraft = it.replace('\r', ' ').replace('\n', ' ').take(500) },
-                                                                placeholder = { Text("Ответ от имени бота...", color = NothingColors.TextMuted, fontSize = 10.5.sp) },
-                                                                singleLine = true,
-                                                                shape = RoundedCornerShape(9.dp),
-                                                                colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
-                                                                    focusedContainerColor = NothingColors.SurfaceElevated,
-                                                                    unfocusedContainerColor = NothingColors.SurfaceElevated,
-                                                                    focusedBorderColor = NothingColors.Red,
-                                                                    unfocusedBorderColor = NothingColors.Border,
-                                                                    focusedTextColor = NothingColors.White,
-                                                                    unfocusedTextColor = NothingColors.White,
-                                                                    cursorColor = NothingColors.Red
-                                                                ),
-                                                                modifier = Modifier.weight(1f)
-                                                            )
-                                                            Box(
-                                                                contentAlignment = Alignment.Center,
-                                                                modifier = Modifier
-                                                                    .clip(RoundedCornerShape(9.dp))
-                                                                    .background(NothingColors.Red)
-                                                                    .clickable(enabled = !tgBusy && replyDraft.isNotBlank()) {
-                                                                        tgBusy = true
-                                                                        scope.launch {
-                                                                            val r = com.nothingtube.app.data.DpiReportSender.replyViaBot(context, msg.chatId, replyDraft)
-                                                                            statusNote = r.getOrElse { it.message ?: "Ошибка ответа" }
-                                                                            if (r.isSuccess) {
-                                                                                replyDraft = ""
-                                                                                replyTargetChatId = null
-                                                                            }
-                                                                            tgBusy = false
-                                                                        }
-                                                                    }
-                                                                    .padding(horizontal = 10.dp, vertical = 12.dp)
-                                                            ) {
-                                                                Text("OK", color = Color.White, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp)
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                    if (showDpiCloudList) {
-                                        if (dpiCloudReports.isEmpty()) {
-                                            Text("Облачных отчётов об обходе пока нет", color = NothingColors.TextMuted, fontSize = 10.sp)
-                                        } else {
-                                            dpiCloudReports.take(6).forEach { rep ->
-                                                Column(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .clip(RoundedCornerShape(10.dp))
-                                                        .background(NothingColors.Surface)
-                                                        .clickable {
-                                                            clipboard.setText(androidx.compose.ui.text.AnnotatedString("${rep.device}\n${rep.network} | ${rep.preset}\n${rep.reason}\n${rep.logs}"))
-                                                            statusNote = "Отчёт скопирован"
-                                                        }
-                                                        .padding(8.dp)
-                                                ) {
-                                                    Text("${rep.network} • ${rep.preset}", color = Color(0xFF30D158), fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 9.sp)
-                                                    Text(rep.device, color = NothingColors.White, fontSize = 9.5.sp)
-                                                    Text(rep.reason, color = NothingColors.TextSecondary, fontSize = 9.sp)
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            if (showPassChange) {
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Text(
-                                    text = "Смена пароля ($cloudPinStatus) • клиентская запись в Firebase закрыта",
-                                    color = NothingColors.TextSecondary,
-                                    fontSize = 10.sp
-                                )
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    androidx.compose.material3.OutlinedTextField(
-                                        value = newPassInput,
-                                        onValueChange = { newPassInput = it.replace('\r', ' ').replace('\n', ' ').take(128) },
-                                        placeholder = { Text("От 10 симв. (буквы + цифры)", color = NothingColors.TextMuted, fontSize = 11.5.sp) },
-                                        singleLine = true,
-                                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
-                                        shape = RoundedCornerShape(12.dp),
-                                        colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
-                                            focusedContainerColor = NothingColors.SurfaceElevated,
-                                            unfocusedContainerColor = NothingColors.SurfaceElevated,
-                                            focusedBorderColor = NothingColors.Red,
-                                            unfocusedBorderColor = NothingColors.Border,
-                                            focusedTextColor = NothingColors.White,
-                                            unfocusedTextColor = NothingColors.White,
-                                            cursorColor = NothingColors.Red
-                                        ),
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Box(
-                                        contentAlignment = Alignment.Center,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(NothingColors.Red)
-                                            .clickable(enabled = !savingCloudPass) {
-                                                savingCloudPass = true
-                                                scope.launch {
-                                                    val res = com.nothingtube.app.data.DevModeManager.changePasswordGlobal(newPassInput)
-                                                    res.onSuccess { msg ->
-                                                        val cloudJson = com.nothingtube.app.data.DevModeManager.lastGeneratedCloudConfigJson
-                                                        if (cloudJson.isNotBlank()) {
-                                                            clipboard.setText(androidx.compose.ui.text.AnnotatedString(cloudJson))
-                                                        }
-                                                        newPassInput = ""
-                                                        showPassChange = false
-                                                        statusNote = msg
-                                                        com.nothingtube.app.data.NothingHaptics.confirm()
-                                                    }.onFailure { err ->
-                                                        statusNote = err.message ?: "Ошибка смены пароля"
-                                                    }
-                                                    savingCloudPass = false
-                                                }
-                                            }
-                                            .padding(horizontal = 12.dp, vertical = 14.dp)
-                                    ) {
-                                        Text(if (savingCloudPass) "..." else "OK", color = Color.White, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                                    }
-                                }
-                            }
+                            DevSysTab(
+                                appVersion = appVersion,
+                                memTick = memTick,
+                                bugCount = bugReports.size,
+                                audienceStats = audienceStats,
+                                devAccent = devAccent,
+                                onRefreshMetrics = { refreshMetrics() },
+                                onOpenBugTracker = { showBugTracker = true },
+                                onOpenCodecProbe = { showCodecProbe = true },
+                                onDismissConsole = onDismiss,
+                                onStatus = { msg, err -> setStatus(msg, err) }
+                            )
                         }
                         "users" -> {
                             DevAudienceTab(
                                 stats = audienceStats,
                                 isLoading = audienceLoading,
                                 errorText = audienceError,
-                                onRefresh = { loadAudience() }
+                                devBtnText = devBtnText,
+                                onRefresh = { loadAudience() },
+                                onStatus = { msg, err -> setStatus(msg, err) }
                             )
                         }
                         "net" -> {
-                            val netStats = remember(memTick) { com.nothingtube.app.data.NetworkClient.getNetStats() }
-                            val cookieCount = remember(memTick) {
-                                com.nothingtube.app.data.YouTubeAuthManager.getCookieString()
-                                    ?.split(";")?.count { it.contains("=") } ?: 0
-                            }
-                            val netTransport = when {
-                                vpnNow -> "VPN активен"
-                                effDpi != "off" -> "DPI: ${AppSettings.dpiModeLabel(effDpi)} (:${NothingDpiProxy.localPort})"
-                                else -> "Прямое соединение"
-                            }
-
-                            Column(
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(NothingColors.SurfaceElevated)
-                                    .border(1.dp, NothingColors.Border, RoundedCornerShape(14.dp))
-                                    .padding(12.dp)
-                            ) {
-                                Text(
-                                    text = "СЕТЬ И СЕССИЯ",
-                                    color = NothingColors.Red,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 10.sp
-                                )
-                                Text(
-                                    text = "Транспорт: $netTransport",
-                                    color = NothingColors.White,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 10.sp
-                                )
-                                Text(
-                                    text = "Запросов: ${netStats.first} • Ошибок: ${netStats.second} • Средн. пинг: ${netStats.third} мс",
-                                    color = NothingColors.TextSecondary,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 10.sp
-                                )
-                                Text(
-                                    text = "Google: ${if (com.nothingtube.app.data.YouTubeAuthManager.isLoggedIn()) "АВТОРИЗОВАН ($cookieCount cookies)" else "НЕТ СЕССИИ"}",
-                                    color = if (com.nothingtube.app.data.YouTubeAuthManager.isLoggedIn()) Color(0xFF30D158) else NothingColors.Red,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 10.sp
-                                )
-                            }
-
-                            Spacer(modifier = Modifier.height(8.dp))
-
-                            Column(
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(NothingColors.SurfaceElevated)
-                                    .border(1.dp, NothingColors.Border, RoundedCornerShape(14.dp))
-                                    .padding(12.dp)
-                            ) {
-                                Text(
-                                    text = "ХРАНИЛИЩЕ И КЭШИ",
-                                    color = NothingColors.Red,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 10.sp
-                                )
-                                Text(
-                                    text = "Обложки (диск): ${fmtMb(thumbCacheBytes)} • APK-кэш: ${fmtMb(apkCacheBytes)}",
-                                    color = NothingColors.White,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 10.sp
-                                )
-                                Text(
-                                    text = "Потоков в кэше: ${com.nothingtube.app.data.YouTubeRepository.getStreamCacheSize()} • DNS записей: ${NothingDpiProxy.getDnsCacheSize()}",
-                                    color = NothingColors.TextSecondary,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 10.sp
-                                )
-                            }
-
-                            Spacer(modifier = Modifier.height(10.dp))
-
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(NothingColors.SurfaceElevated)
-                                        .border(1.dp, NothingColors.Border, RoundedCornerShape(12.dp))
-                                        .clickable(enabled = !diagRunning) {
-                                            diagRunning = true
-                                            scope.launch {
-                                                diagLines = com.nothingtube.app.data.NetworkClient.runDiagnostics()
-                                                refreshMetrics()
-                                                diagRunning = false
-                                            }
-                                        }
-                                        .padding(vertical = 10.dp, horizontal = 6.dp)
-                                ) {
-                                    Text(
-                                        text = if (diagRunning) "ПРОВЕРКА..." else "ТЕСТ СЕТИ",
-                                        color = NothingColors.White,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 9.sp
-                                    )
-                                }
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(NothingColors.SurfaceElevated)
-                                        .border(1.dp, NothingColors.Border, RoundedCornerShape(12.dp))
-                                        .clickable {
-                                            val ok = com.nothingtube.app.data.YouTubeAuthManager.syncFromCookieManager()
-                                            statusNote = if (ok) "Cookies Google синхронизированы" else "Активных cookies входа не найдено"
-                                            refreshMetrics()
-                                        }
-                                        .padding(vertical = 10.dp, horizontal = 6.dp)
-                                ) {
-                                    Text(
-                                        text = "СИНК COOKIES",
-                                        color = NothingColors.White,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 9.sp
-                                    )
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(8.dp))
-
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(NothingColors.SurfaceElevated)
-                                        .border(1.dp, NothingColors.Border, RoundedCornerShape(12.dp))
-                                        .clickable {
-                                            scope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                                                NothingImageLoader.clearAllCaches(context)
-                                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                                                    com.nothingtube.app.data.NothingHaptics.confirm()
-                                                    setStatus("Кэш обложек очищен")
-                                                    refreshMetrics()
-                                                }
-                                            }
-                                        }
-                                        .padding(vertical = 10.dp, horizontal = 6.dp)
-                                ) {
-                                    Text(
-                                        text = "ЧИСТИТЬ ОБЛОЖКИ",
-                                        color = NothingColors.White,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 9.sp
-                                    )
-                                }
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(NothingColors.SurfaceElevated)
-                                        .border(1.dp, NothingColors.Red.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
-                                        .clickable {
-                                            scope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                                                NothingImageLoader.clearAllCaches(context)
-                                                com.nothingtube.app.data.SponsorBlockApi.clearCache()
-                                                com.nothingtube.app.data.YouTubeRepository.clearStreamCache()
-                                                com.nothingtube.app.data.YouTubeInteractionsApi.clearSessionCaches()
-                                                NothingDpiProxy.clearDnsCache()
-                                                com.nothingtube.app.data.AppUpdater.cleanupOldApks(context)
-                                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                                                    com.nothingtube.app.data.NothingHaptics.confirm()
-                                                    setStatus("Все кэши очищены")
-                                                    refreshMetrics()
-                                                }
-                                            }
-                                        }
-                                        .padding(vertical = 10.dp, horizontal = 6.dp)
-                                ) {
-                                    Text(
-                                        text = "СБРОС ВСЕХ КЭШЕЙ",
-                                        color = NothingColors.Red,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 9.sp
-                                    )
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(8.dp))
-
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(NothingColors.SurfaceElevated)
-                                        .border(1.dp, NothingColors.Border, RoundedCornerShape(12.dp))
-                                        .clickable {
-                                            scope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                                                val ok = try {
-                                                    val wvCache = java.io.File(context.cacheDir, "WebView")
-                                                    if (wvCache.exists()) wvCache.deleteRecursively()
-                                                    true
-                                                } catch (_: Throwable) {
-                                                    false
-                                                }
-                                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                                                    if (ok) {
-                                                        com.nothingtube.app.data.NothingHaptics.confirm()
-                                                        setStatus("Кэш WebView очищен (вход Google сохранён)")
-                                                    } else {
-                                                        setStatus("Ошибка очистки кэша WebView", isErr = true)
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        .padding(vertical = 10.dp, horizontal = 6.dp)
-                                ) {
-                                    Text(
-                                        text = "КЭШ WEBVIEW",
-                                        color = NothingColors.White,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 9.sp
-                                    )
-                                }
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(NothingColors.SurfaceElevated)
-                                        .border(1.dp, NothingColors.Border, RoundedCornerShape(12.dp))
-                                        .clickable {
-                                            System.gc()
-                                            com.nothingtube.app.data.NothingHaptics.tick()
-                                            refreshMetrics()
-                                            statusNote = "Сборка мусора (GC) выполнена"
-                                        }
-                                        .padding(vertical = 10.dp, horizontal = 6.dp)
-                                ) {
-                                    Text(
-                                        text = "ВЫЗВАТЬ GC",
-                                        color = NothingColors.White,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 9.sp
-                                    )
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(10.dp))
-
-                            DevStreamTesterCard(
-                                onOpenVideo = { targetUrl ->
-                                    val ok = com.nothingtube.app.data.IncomingLinkHandler.openInternalUrl(targetUrl)
-                                    if (ok) {
-                                        onDismiss()
-                                    } else {
-                                        setStatus("Не удалось распознать ссылку YouTube", isErr = true)
-                                    }
-                                },
-                                onLogUpdate = { refreshMetrics() }
+                            DevNetTab(
+                                memTick = memTick,
+                                thumbCacheBytes = thumbCacheBytes,
+                                apkCacheBytes = apkCacheBytes,
+                                onRefreshMetrics = { refreshMetrics() },
+                                onDismissConsole = onDismiss,
+                                onStatus = { msg, err -> setStatus(msg, err) }
                             )
-
-                            if (diagLines.isNotEmpty()) {
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(NothingColors.SurfaceElevated)
-                                        .padding(10.dp)
-                                ) {
-                                    diagLines.forEach { line ->
-                                        Text(
-                                            text = line,
-                                            color = if (line.contains("ОШИБКА")) NothingColors.Red else Color(0xFF30D158),
-                                            fontFamily = FontFamily.Monospace,
-                                            fontSize = 10.sp
-                                        )
-                                    }
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(NothingColors.SurfaceElevated)
-                                        .border(1.dp, if (confirmResetStats) NothingColors.Red else NothingColors.Border, RoundedCornerShape(12.dp))
-                                        .clickable {
-                                            if (!confirmResetStats) {
-                                                confirmResetStats = true
-                                                statusNote = "Нажми ещё раз для сброса статистики"
-                                            } else {
-                                                confirmResetStats = false
-                                                com.nothingtube.app.data.UsageStatsManager.resetStats()
-                                                statusNote = "Статистика сброшена"
-                                                refreshMetrics()
-                                            }
-                                        }
-                                        .padding(vertical = 9.dp, horizontal = 6.dp)
-                                ) {
-                                    Text(
-                                        text = if (confirmResetStats) "ПОДТВЕРДИТЬ?" else "СБРОС СТАТ.",
-                                        color = if (confirmResetStats) NothingColors.Red else NothingColors.White,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 9.sp
-                                    )
-                                }
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(NothingColors.SurfaceElevated)
-                                        .border(1.dp, if (confirmCrashTest) NothingColors.Red else NothingColors.Border, RoundedCornerShape(12.dp))
-                                        .clickable {
-                                            if (!confirmCrashTest) {
-                                                confirmCrashTest = true
-                                                statusNote = "Нажми ещё раз для теста краша"
-                                            } else {
-                                                throw RuntimeException("DevMode manual test crash")
-                                            }
-                                        }
-                                        .padding(vertical = 9.dp, horizontal = 6.dp)
-                                ) {
-                                    Text(
-                                        text = if (confirmCrashTest) "УРОНИТЬ APP?" else "ТЕСТ КРАША",
-                                        color = if (confirmCrashTest) NothingColors.Red else NothingColors.TextSecondary,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 9.sp
-                                    )
-                                }
-                            }
                         }
                         else -> {
                             DevLogsTab(
@@ -2632,6 +1613,9 @@ fun DevConsoleDialog(
     }
     if (showBugTracker) {
         CrashTrackerDialog(onDismiss = { showBugTracker = false })
+    }
+    if (showCodecProbe) {
+        com.nothingtube.app.ui.player.DeviceCodecTestDialog(onDismiss = { showCodecProbe = false })
     }
 }
 
@@ -3673,24 +2657,710 @@ private fun DevToggleCard(
     }
 }
 
+private fun fmtDevMb(bytes: Long): String = String.format(java.util.Locale.US, "%.1f МБ", bytes / (1024.0 * 1024.0))
+
+@Composable
+private fun DevSysTab(
+    appVersion: String,
+    memTick: Int,
+    bugCount: Int,
+    audienceStats: com.nothingtube.app.data.ClientAudienceStats?,
+    devAccent: Color,
+    onRefreshMetrics: () -> Unit,
+    onOpenBugTracker: () -> Unit,
+    onOpenCodecProbe: () -> Unit,
+    onDismissConsole: () -> Unit,
+    onStatus: (String, Boolean) -> Unit
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
+    val betaChannel by com.nothingtube.app.data.DevModeManager.betaChannelEnabled.collectAsState()
+    val cloudPinStatus by com.nothingtube.app.data.DevModeManager.cloudPinStatus.collectAsState()
+    val devOverlay by com.nothingtube.app.data.DevModeManager.devOverlayEnabled.collectAsState()
+    val forceWeb by com.nothingtube.app.data.DevModeManager.forceWebPlayer.collectAsState()
+    val turboScroll by com.nothingtube.app.data.DevModeManager.turboScrollEnabled.collectAsState()
+    val skipProbe by com.nothingtube.app.data.DevModeManager.skipStreamProbe.collectAsState()
+    val stats by com.nothingtube.app.data.UsageStatsManager.stats.collectAsState()
+    val updaterState by com.nothingtube.app.data.AppUpdater.state.collectAsState()
+    val activeAcc by com.nothingtube.app.data.YouTubeAuthManager.activeAccount.collectAsState()
+    val cloudProfStatus by com.nothingtube.app.data.CloudProfileManager.syncStatus.collectAsState()
+    val myCode by com.nothingtube.app.data.SocialFriendsManager.myFriendCode.collectAsState()
+    var showPassChange by remember { mutableStateOf(false) }
+    var newPassInput by remember { mutableStateOf("") }
+    var savingCloudPass by remember { mutableStateOf(false) }
+    var syncingProfile by remember { mutableStateOf(false) }
+
+    val rt = remember(memTick) { Runtime.getRuntime() }
+    val heapUsed = remember(memTick) { (rt.totalMemory() - rt.freeMemory()).coerceAtLeast(1L) }
+    val heapMax = remember(memTick) { rt.maxMemory().coerceAtLeast(1L) }
+    val heapFrac = (heapUsed.toFloat() / heapMax.toFloat()).coerceIn(0.03f, 1f)
+    val heapPct = (heapFrac * 100f).toInt()
+    val nativeUsed = remember(memTick) { android.os.Debug.getNativeHeapAllocatedSize() }
+    val threads = remember(memTick) { Thread.activeCount() }
+    val poolStats = remember(memTick) { com.nothingtube.app.data.NetworkClient.getPoolStats() }
+    val wvVer = remember {
+        try { androidx.webkit.WebViewCompat.getCurrentWebViewPackage(context)?.versionName ?: "неизвестно" } catch (_: Throwable) { "неизвестно" }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(NothingColors.SurfaceElevated)
+                .border(1.dp, NothingColors.Border, RoundedCornerShape(16.dp))
+                .padding(12.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("ПАМЯТЬ И ДВИЖОК", color = devAccent, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "GC",
+                        color = Color(0xFF34C759),
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 10.sp,
+                        modifier = Modifier.clickable {
+                            System.gc()
+                            com.nothingtube.app.data.NothingHaptics.tick()
+                            onRefreshMetrics()
+                            onStatus("Сборка мусора (GC) выполнена", false)
+                        }
+                    )
+                    Text(
+                        text = "↻",
+                        color = NothingColors.White,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                        modifier = Modifier.clickable { onRefreshMetrics() }
+                    )
+                }
+            }
+            Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                Text("Heap: ${fmtDevMb(heapUsed)} / ${fmtDevMb(heapMax)} ($heapPct%)", color = NothingColors.White, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+                Text("Native: ${fmtDevMb(nativeUsed)}", color = NothingColors.TextSecondary, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(5.dp)
+                    .clip(CircleShape)
+                    .background(NothingColors.Surface)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(heapFrac)
+                        .height(5.dp)
+                        .clip(CircleShape)
+                        .background(when { heapPct >= 80 -> NothingColors.Red; heapPct >= 60 -> Color(0xFFFFB300); else -> Color(0xFF34C759) })
+                )
+            }
+            Text("Потоков: $threads • OkHttp пул: ${poolStats.first} (idle ${poolStats.second})", color = NothingColors.TextSecondary, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+            Text("Плеер: ${com.nothingtube.app.data.YouTubeRepository.lastStreamSource} (${com.nothingtube.app.data.YouTubeRepository.lastStreamLoadMs} мс)", color = Color(0xFF34C759), fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+            Text("${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} • WebView $wvVer", color = NothingColors.TextSecondary, fontFamily = FontFamily.Monospace, fontSize = 9.5.sp)
+            Text("Клиент: ${com.nothingtube.app.data.UsageStatsManager.formatDurationRu(stats.totalAppSec)} • Без рекламы: ${com.nothingtube.app.data.UsageStatsManager.formatDurationRu(stats.sponsorSavedSec)}", color = NothingColors.TextSecondary, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+        }
+
+        Column(
+            verticalArrangement = Arrangement.spacedBy(5.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(NothingColors.SurfaceElevated)
+                .border(1.dp, NothingColors.Border, RoundedCornerShape(16.dp))
+                .padding(12.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                Text("ПРОФИЛЬ И АККАУНТ", color = devAccent, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                Text(
+                    text = if (syncingProfile) "СИНК..." else "СИНК ВСЁ",
+                    color = Color(0xFF34C759),
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 10.sp,
+                    modifier = Modifier.clickable(enabled = !syncingProfile) {
+                        syncingProfile = true
+                        scope.launch {
+                            try {
+                                val info = com.nothingtube.app.data.YouTubeAccountApi.fetchAccountProfile()
+                                if (info != null) {
+                                    com.nothingtube.app.data.YouTubeAuthManager.updateActiveAccountProfile(info.name, info.handle, info.avatarUrl, info.pageId)
+                                    com.nothingtube.app.data.CloudProfileManager.syncForGoogleAccountAsync(info.name, info.handle, info.avatarUrl, force = true)
+                                }
+                                val wl = try { com.nothingtube.app.data.YouTubeAccountApi.fetchPlaylistItems("VLWL", maxPages = 3) } catch (_: Throwable) { null }
+                                val ll = try { com.nothingtube.app.data.YouTubeAccountApi.fetchPlaylistItems("VLLL", maxPages = 2) } catch (_: Throwable) { null }
+                                com.nothingtube.app.data.UserLibraryManager.syncFromYouTube(wl, ll)
+                                val subs = com.nothingtube.app.data.GoogleSyncApi.fetchGoogleSubscriptions()
+                                if (subs.isNotEmpty()) com.nothingtube.app.data.WatchHistoryManager.replaceCloudSubscriptions(subs)
+                                onStatus("Синк OK: Позже=${wl?.size ?: 0}, Лайки=${ll?.size ?: 0}, Подп=${subs.size}", false)
+                            } catch (t: Throwable) {
+                                onStatus("Ошибка синка: ${t.message ?: t.javaClass.simpleName}", true)
+                            } finally {
+                                syncingProfile = false
+                                onRefreshMetrics()
+                            }
+                        }
+                    }
+                )
+            }
+            Text(
+                text = "Google: ${activeAcc?.name ?: "Гость"} ${activeAcc?.handle?.takeIf { it.isNotBlank() } ?: ""} • ID: ${myCode.ifBlank { "—" }}",
+                color = NothingColors.White,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.sp,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+            )
+            val pid = com.nothingtube.app.data.YouTubeAuthManager.getActivePageId()
+            Text(
+                text = "Облако: ${cloudProfStatus.ifBlank { "Локально" }}${if (!pid.isNullOrBlank()) " • PageId OK" else ""}",
+                color = Color(0xFF34C759),
+                fontFamily = FontFamily.Monospace,
+                fontSize = 9.5.sp
+            )
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            DevToggleCard(
+                title = "Бета-канал обновлений",
+                subtitle = if (betaChannel) "Канал BETA: приходят все тестовые сборки и фиксы" else "Канал STABLE: только крупные релизы",
+                checked = betaChannel,
+                onCheckedChange = {
+                    com.nothingtube.app.data.DevModeManager.setBetaChannelEnabled(it)
+                    AppSettings.setBetaUpdatesEnabled(it)
+                    com.nothingtube.app.data.AppUpdater.clearSkippedRelease(context)
+                    onStatus(if (it) "Включён BETA-канал • проверяю сборки..." else "Переключено на STABLE-канал", false)
+                    if (it) com.nothingtube.app.data.AppUpdater.checkForUpdates(context, manual = true)
+                }
+            )
+            DevToggleCard(
+                title = "Dev-оверлей (FPS / RAM / Сеть)",
+                subtitle = "Живой счётчик кадров и памяти сверху экрана",
+                checked = devOverlay,
+                onCheckedChange = { com.nothingtube.app.data.DevModeManager.setDevOverlayEnabled(it) }
+            )
+            DevToggleCard(
+                title = "Турбо-прокрутка (Lite GPU)",
+                subtitle = "Отключает тяжёлые фоны и кроссфейды для макс. FPS",
+                checked = turboScroll,
+                onCheckedChange = { com.nothingtube.app.data.DevModeManager.setTurboScrollEnabled(it) }
+            )
+            DevToggleCard(
+                title = "Быстрый старт без Range-пробы",
+                subtitle = "Пропускает HTTP-пробу потоков (быстрее на стабильном VPN)",
+                checked = skipProbe,
+                onCheckedChange = { com.nothingtube.app.data.DevModeManager.setSkipStreamProbe(it) }
+            )
+            DevToggleCard(
+                title = "Принудительный WebView-плеер",
+                subtitle = "Открывать видео сразу через WebView без ExoPlayer",
+                checked = forceWeb,
+                onCheckedChange = { com.nothingtube.app.data.DevModeManager.setForceWebPlayer(it) }
+            )
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            DevActionTile(if (updaterState.isChecking) "ПРОВЕРКА..." else "ПРОВЕРИТЬ OTA", NothingColors.White, Modifier.weight(1f)) {
+                com.nothingtube.app.data.NothingHaptics.tap()
+                com.nothingtube.app.data.AppUpdater.checkForUpdates(context, manual = true)
+                onStatus("Проверка обновлений на GitHub запущена", false)
+            }
+            DevActionTile("СБРОС ПРОПУСКА", NothingColors.White, Modifier.weight(1f)) {
+                com.nothingtube.app.data.NothingHaptics.tick()
+                com.nothingtube.app.data.AppUpdater.clearSkippedRelease(context)
+                com.nothingtube.app.data.AppUpdater.checkForUpdates(context, manual = true)
+                onStatus("Пропуск OTA сброшен • проверяю релизы", false)
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            DevActionTile("БАГ-ТРЕКЕР ($bugCount)", if (bugCount > 0) Color(0xFFFFB300) else NothingColors.White, Modifier.weight(1f)) {
+                com.nothingtube.app.data.NothingHaptics.tick()
+                onOpenBugTracker()
+            }
+            DevActionTile("ТЕСТ КОДЕКОВ", Color(0xFF38BDF8), Modifier.weight(1f)) {
+                com.nothingtube.app.data.NothingHaptics.tick()
+                onOpenCodecProbe()
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            DevActionTile("БЭКАП В БУФЕР", NothingColors.White, Modifier.weight(1f)) {
+                scope.launch {
+                    val json = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        AppSettings.exportToJson(true)
+                    }
+                    clipboard.setText(androidx.compose.ui.text.AnnotatedString(json))
+                    com.nothingtube.app.data.NothingHaptics.confirm()
+                    onStatus("JSON-бэкап настроек скопирован в буфер", false)
+                }
+            }
+            DevActionTile("ОНБОРДИНГ", NothingColors.White, Modifier.weight(1f)) {
+                AppSettings.setOnboardingCompleted(false)
+                com.nothingtube.app.data.NothingHaptics.confirm()
+                onDismissConsole()
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            DevActionTile("КОПИР. ОТЧЁТ", Color(0xFF34C759), Modifier.weight(1f)) {
+                val report = buildDevDiagnosticReport(context, appVersion, audienceStats)
+                clipboard.setText(androidx.compose.ui.text.AnnotatedString(report))
+                com.nothingtube.app.data.NothingHaptics.confirm()
+                onStatus("Полный отчёт скопирован в буфер", false)
+            }
+            DevActionTile("ПОДЕЛИТЬСЯ", NothingColors.White, Modifier.weight(1f)) {
+                try {
+                    val report = buildDevDiagnosticReport(context, appVersion, audienceStats)
+                    val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(android.content.Intent.EXTRA_SUBJECT, "NothingTube v$appVersion Report")
+                        putExtra(android.content.Intent.EXTRA_TEXT, report)
+                        addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(android.content.Intent.createChooser(shareIntent, "Отправить отчёт"))
+                } catch (_: Throwable) {
+                    onStatus("Не удалось открыть меню отправки", true)
+                }
+            }
+            DevActionTile(if (showPassChange) "СКРЫТЬ" else "ПАРОЛЬ", NothingColors.Red, Modifier.weight(0.85f)) {
+                showPassChange = !showPassChange
+            }
+        }
+
+        if (showPassChange) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                Text("Смена пароля ($cloudPinStatus) • JSON скопируется в буфер", color = NothingColors.TextSecondary, fontSize = 10.sp)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    androidx.compose.material3.OutlinedTextField(
+                        value = newPassInput,
+                        onValueChange = { newPassInput = it.replace('\r', ' ').replace('\n', ' ').take(128) },
+                        placeholder = { Text("От 10 симв. (буквы + цифры)", color = NothingColors.TextMuted, fontSize = 11.5.sp) },
+                        singleLine = true,
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = NothingColors.SurfaceElevated,
+                            unfocusedContainerColor = NothingColors.SurfaceElevated,
+                            focusedBorderColor = NothingColors.Red,
+                            unfocusedBorderColor = NothingColors.Border,
+                            focusedTextColor = NothingColors.White,
+                            unfocusedTextColor = NothingColors.White,
+                            cursorColor = NothingColors.Red
+                        ),
+                        modifier = Modifier.weight(1f)
+                    )
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(NothingColors.Red)
+                            .clickable(enabled = !savingCloudPass) {
+                                savingCloudPass = true
+                                scope.launch {
+                                    val res = com.nothingtube.app.data.DevModeManager.changePasswordGlobal(newPassInput)
+                                    res.onSuccess { msg ->
+                                        val cloudJson = com.nothingtube.app.data.DevModeManager.lastGeneratedCloudConfigJson
+                                        if (cloudJson.isNotBlank()) clipboard.setText(androidx.compose.ui.text.AnnotatedString(cloudJson))
+                                        newPassInput = ""
+                                        showPassChange = false
+                                        onStatus(msg, false)
+                                        com.nothingtube.app.data.NothingHaptics.confirm()
+                                    }.onFailure { err ->
+                                        onStatus(err.message ?: "Ошибка смены пароля", true)
+                                    }
+                                    savingCloudPass = false
+                                }
+                            }
+                            .padding(horizontal = 12.dp, vertical = 14.dp)
+                    ) {
+                        Text(if (savingCloudPass) "..." else "OK", color = Color.White, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DevNetTab(
+    memTick: Int,
+    thumbCacheBytes: Long,
+    apkCacheBytes: Long,
+    onRefreshMetrics: () -> Unit,
+    onDismissConsole: () -> Unit,
+    onStatus: (String, Boolean) -> Unit
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+    val effDpi by NothingDpiProxy.effectiveMode.collectAsState()
+    val vpnNow by NothingDpiProxy.isVpnActive.collectAsState()
+    val netType by NothingDpiProxy.networkType.collectAsState()
+    val activePresetTitle by NativeByeDpiEngine.activePresetTitle.collectAsState()
+    val watchLater by com.nothingtube.app.data.UserLibraryManager.watchLater.collectAsState()
+    val likedList by com.nothingtube.app.data.UserLibraryManager.likedVideos.collectAsState()
+    val subsList by com.nothingtube.app.data.WatchHistoryManager.subscriptions.collectAsState()
+    var diagRunning by remember { mutableStateOf(false) }
+    var diagLines by remember { mutableStateOf<List<String>>(emptyList()) }
+    var dpiBusy by remember { mutableStateOf(false) }
+    var confirmResetStats by remember { mutableStateOf(false) }
+    var confirmCrashTest by remember { mutableStateOf(false) }
+
+    val netStats = remember(memTick) { com.nothingtube.app.data.NetworkClient.getNetStats() }
+    val cookieStr = remember(memTick) { com.nothingtube.app.data.YouTubeAuthManager.getCookieString().orEmpty() }
+    val cookieCount = remember(cookieStr) { cookieStr.split(";").count { it.contains("=") } }
+    val hasSapisid = remember(cookieStr) { cookieStr.contains("SAPISID=") || cookieStr.contains("__Secure-3PAPISID=") }
+    val netTransport = when {
+        vpnNow -> "Системный VPN (${NothingDpiProxy.networkLabel(netType)})"
+        effDpi == "native_byedpi" -> "ByeDPI: $activePresetTitle (:${NothingDpiProxy.localPort})"
+        effDpi != "off" -> "${AppSettings.dpiModeLabel(effDpi)} (:${NothingDpiProxy.localPort})"
+        else -> "Прямое соединение (${NothingDpiProxy.networkLabel(netType)})"
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(NothingColors.SurfaceElevated)
+                .border(1.dp, NothingColors.Border, RoundedCornerShape(16.dp))
+                .padding(12.dp)
+        ) {
+            Text("СЕТЬ, DPI И СЕССИЯ", color = NothingColors.Red, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+            Text("Транспорт: $netTransport", color = NothingColors.White, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+            Text("Запросов: ${netStats.first} • Ошибок: ${netStats.second} • Пинг: ${netStats.third} мс", color = NothingColors.TextSecondary, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+            Text(
+                text = "Google: ${if (hasSapisid) "OK ($cookieCount cookies)" else "НЕТ SAPISID"} • WL:${watchLater.size} LL:${likedList.size} Sub:${subsList.size}",
+                color = if (hasSapisid) Color(0xFF34C759) else NothingColors.Red,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.sp
+            )
+        }
+
+        Column(
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(NothingColors.SurfaceElevated)
+                .border(1.dp, NothingColors.Border, RoundedCornerShape(16.dp))
+                .padding(12.dp)
+        ) {
+            Text("ХРАНИЛИЩЕ И КЭШИ", color = NothingColors.Red, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+            Text("Обложки: ${fmtDevMb(thumbCacheBytes)} • APK: ${fmtDevMb(apkCacheBytes)}", color = NothingColors.White, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+            Text("Потоков: ${com.nothingtube.app.data.YouTubeRepository.getStreamCacheSize()} • DNS: ${NothingDpiProxy.getDnsCacheSize()}", color = NothingColors.TextSecondary, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            DevActionTile(if (diagRunning) "ПРОВЕРКА..." else "ТЕСТ СЕТИ", NothingColors.White, Modifier.weight(1f), enabled = !diagRunning) {
+                diagRunning = true
+                scope.launch {
+                    diagLines = com.nothingtube.app.data.NetworkClient.runDiagnostics()
+                    onRefreshMetrics()
+                    diagRunning = false
+                }
+            }
+            DevActionTile(if (dpiBusy) "ПОДБОР..." else "АВТОПОДБОР DPI", Color(0xFF34C759), Modifier.weight(1f), enabled = !dpiBusy) {
+                dpiBusy = true
+                onStatus("Запущен автоподбор лучшей стратегии...", false)
+                scope.launch {
+                    val res = NativeByeDpiEngine.autoPickBestPreset(context, netType, excludePresetId = NativeByeDpiEngine.activePresetId)
+                    onStatus(res.summary, !res.success)
+                    onRefreshMetrics()
+                    dpiBusy = false
+                }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            DevActionTile("РЕСТАРТ DPI", NothingColors.White, Modifier.weight(1f)) {
+                NothingDpiProxy.applyMode(AppSettings.dpiBypassMode.value)
+                com.nothingtube.app.data.NetworkClient.evictAllConnections(prewarm = true)
+                com.nothingtube.app.data.NothingHaptics.confirm()
+                onStatus("DPI и пул соединений перезапущены", false)
+                onRefreshMetrics()
+            }
+            DevActionTile("БАЗА DPI", NothingColors.White, Modifier.weight(1f), enabled = !dpiBusy) {
+                dpiBusy = true
+                scope.launch {
+                    val res = com.nothingtube.app.data.DpiCloudUpdater.syncNow(context, force = true)
+                    onStatus(res.getOrElse { it.message ?: "Ошибка базы DPI" }, res.isFailure)
+                    dpiBusy = false
+                }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            DevActionTile("СИНК COOKIES", NothingColors.White, Modifier.weight(1f)) {
+                val ok = com.nothingtube.app.data.YouTubeAuthManager.syncFromCookieManager()
+                onStatus(if (ok) "Cookies Google обновлены" else "Активных cookies входа не найдено", !ok)
+                onRefreshMetrics()
+            }
+            DevActionTile("КЭШ WEBVIEW", NothingColors.White, Modifier.weight(1f)) {
+                scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    val ok = try {
+                        val wvCache = java.io.File(context.cacheDir, "WebView")
+                        if (wvCache.exists()) wvCache.deleteRecursively()
+                        true
+                    } catch (_: Throwable) { false }
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        if (ok) { com.nothingtube.app.data.NothingHaptics.confirm(); onStatus("Кэш WebView очищен", false) }
+                        else onStatus("Ошибка очистки WebView", true)
+                    }
+                }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            DevActionTile("ЧИСТ. ОБЛОЖКИ", NothingColors.White, Modifier.weight(1f)) {
+                scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    NothingImageLoader.clearAllCaches(context)
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        com.nothingtube.app.data.NothingHaptics.confirm()
+                        onStatus("Кэш обложек очищен", false)
+                        onRefreshMetrics()
+                    }
+                }
+            }
+            DevActionTile("СБРОС ВСЕХ КЭШЕЙ", NothingColors.Red, Modifier.weight(1f), borderCol = NothingColors.Red.copy(alpha = 0.6f)) {
+                scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    NothingImageLoader.clearAllCaches(context)
+                    com.nothingtube.app.data.SponsorBlockApi.clearCache()
+                    com.nothingtube.app.data.YouTubeRepository.clearStreamCache()
+                    com.nothingtube.app.data.YouTubeInteractionsApi.clearSessionCaches()
+                    NothingDpiProxy.clearDnsCache()
+                    com.nothingtube.app.data.AppUpdater.cleanupOldApks(context)
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        com.nothingtube.app.data.NothingHaptics.confirm()
+                        onStatus("Все кэши очищены", false)
+                        onRefreshMetrics()
+                    }
+                }
+            }
+        }
+
+        DevStreamTesterCard(
+            onOpenVideo = { targetUrl ->
+                val ok = com.nothingtube.app.data.IncomingLinkHandler.openInternalUrl(targetUrl)
+                if (ok) onDismissConsole() else onStatus("Не удалось распознать ссылку YouTube", true)
+            },
+            onLogUpdate = { onRefreshMetrics() }
+        )
+
+        if (diagLines.isNotEmpty()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(NothingColors.SurfaceElevated)
+                    .padding(10.dp)
+            ) {
+                diagLines.forEach { line ->
+                    Text(
+                        text = line,
+                        color = if (line.contains("ОШИБКА")) NothingColors.Red else Color(0xFF34C759),
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp
+                    )
+                }
+            }
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            DevActionTile(
+                label = if (confirmResetStats) "ПОДТВЕРДИТЬ?" else "СБРОС СТАТ.",
+                color = if (confirmResetStats) NothingColors.Red else NothingColors.White,
+                modifier = Modifier.weight(1f),
+                borderCol = if (confirmResetStats) NothingColors.Red else NothingColors.Border
+            ) {
+                if (!confirmResetStats) {
+                    confirmResetStats = true
+                    onStatus("Нажми ещё раз для сброса статистики", false)
+                } else {
+                    confirmResetStats = false
+                    com.nothingtube.app.data.UsageStatsManager.resetStats()
+                    onStatus("Статистика сброшена", false)
+                    onRefreshMetrics()
+                }
+            }
+            DevActionTile(
+                label = if (confirmCrashTest) "УРОНИТЬ APP?" else "ТЕСТ КРАША",
+                color = if (confirmCrashTest) NothingColors.Red else NothingColors.TextSecondary,
+                modifier = Modifier.weight(1f),
+                borderCol = if (confirmCrashTest) NothingColors.Red else NothingColors.Border
+            ) {
+                if (!confirmCrashTest) {
+                    confirmCrashTest = true
+                    onStatus("Нажми ещё раз для теста краша", false)
+                } else {
+                    throw RuntimeException("DevMode manual test crash")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DevActionTile(
+    label: String,
+    color: Color,
+    modifier: Modifier = Modifier,
+    borderCol: Color = NothingColors.Border,
+    enabled: Boolean = true,
+    onClick: () -> Unit
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(NothingColors.SurfaceElevated)
+            .border(1.dp, borderCol, RoundedCornerShape(12.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(vertical = 10.dp, horizontal = 6.dp)
+    ) {
+        Text(
+            text = label,
+            color = color,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Bold,
+            fontSize = 9.sp,
+            maxLines = 1
+        )
+    }
+}
+
 @Composable
 private fun DevAudienceTab(
     stats: com.nothingtube.app.data.ClientAudienceStats?,
     isLoading: Boolean,
     errorText: String?,
-    onRefresh: () -> Unit
+    devBtnText: Color,
+    onRefresh: () -> Unit,
+    onStatus: (String, Boolean) -> Unit
 ) {
-    val audContext = androidx.compose.ui.platform.LocalContext.current
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     val audScope = rememberCoroutineScope()
-    var sendingStableDl by remember { mutableStateOf(false) }
-    var stableDlStatus by remember { mutableStateOf<String?>(null) }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+    val liveBanner by com.nothingtube.app.data.BroadcastManager.rawBanner.collectAsState()
+    var bcTitle by remember { mutableStateOf("") }
+    var bcBody by remember { mutableStateOf("") }
+    var bcKind by remember { mutableStateOf("info") }
+    var bcBusy by remember { mutableStateOf(false) }
+    val audAccent = readableDevAccent(NothingColors.Red, NothingColors.isLightTheme)
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(NothingColors.SurfaceElevated)
+                .border(1.dp, NothingColors.Border, RoundedCornerShape(16.dp))
+                .padding(12.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                Text("ОБЪЯВЛЕНИЕ ВСЕМ ЮЗЕРАМ", color = audAccent, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                if (liveBanner != null) {
+                    Text(
+                        text = "СНЯТЬ",
+                        color = NothingColors.Red,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 9.5.sp,
+                        modifier = Modifier.clickable(enabled = !bcBusy) {
+                            bcBusy = true
+                            audScope.launch {
+                                val r = com.nothingtube.app.data.BroadcastManager.clearRemote()
+                                onStatus(r.getOrElse { it.message ?: "Ошибка" }, r.isFailure)
+                                bcBusy = false
+                            }
+                        }
+                    )
+                }
+            }
+            if (liveBanner != null) {
+                Text("Сейчас висит: «${liveBanner!!.title}» — ${liveBanner!!.body}", color = Color(0xFF34C759), fontSize = 10.5.sp, maxLines = 2)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                listOf("info" to "Новость", "update" to "Обновление", "warn" to "Важно").forEach { (id, lbl) ->
+                    val sel = bcKind == id
+                    val chipCol = when (id) { "update" -> Color(0xFF34C759); "warn" -> Color(0xFFFF9F0A); else -> NothingColors.Red }
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(CircleShape)
+                            .background(if (sel) chipCol else NothingColors.Surface)
+                            .border(1.dp, if (sel) chipCol else NothingColors.Border, CircleShape)
+                            .clickable { bcKind = id }
+                            .padding(vertical = 6.dp)
+                    ) {
+                        Text(lbl, color = if (sel) Color.White else NothingColors.White, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                    }
+                }
+            }
+            androidx.compose.material3.OutlinedTextField(
+                value = bcTitle,
+                onValueChange = { bcTitle = it.replace('\r', ' ').replace('\n', ' ').take(60) },
+                singleLine = true,
+                placeholder = { Text("Заголовок (например, Обновление 2.5)", color = NothingColors.TextMuted, fontSize = 11.5.sp) },
+                shape = RoundedCornerShape(11.dp),
+                colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = NothingColors.Surface,
+                    unfocusedContainerColor = NothingColors.Surface,
+                    focusedBorderColor = NothingColors.Red,
+                    unfocusedBorderColor = NothingColors.Border,
+                    focusedTextColor = NothingColors.White,
+                    unfocusedTextColor = NothingColors.White,
+                    cursorColor = NothingColors.Red
+                ),
+                modifier = Modifier.fillMaxWidth()
+            )
+            androidx.compose.material3.OutlinedTextField(
+                value = bcBody,
+                onValueChange = { bcBody = it.take(260) },
+                singleLine = false,
+                maxLines = 3,
+                placeholder = { Text("Текст объявления наверху ленты у всех пользователей...", color = NothingColors.TextMuted, fontSize = 11.5.sp) },
+                shape = RoundedCornerShape(11.dp),
+                colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = NothingColors.Surface,
+                    unfocusedContainerColor = NothingColors.Surface,
+                    focusedBorderColor = NothingColors.Red,
+                    unfocusedBorderColor = NothingColors.Border,
+                    focusedTextColor = NothingColors.White,
+                    unfocusedTextColor = NothingColors.White,
+                    cursorColor = NothingColors.Red
+                ),
+                modifier = Modifier.fillMaxWidth()
+            )
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(if (bcBusy) NothingColors.Border else NothingColors.Red)
+                    .clickable(enabled = !bcBusy && bcBody.isNotBlank()) {
+                        bcBusy = true
+                        audScope.launch {
+                            val r = com.nothingtube.app.data.BroadcastManager.publish(bcTitle, bcBody, bcKind)
+                            if (r.isSuccess) { bcTitle = ""; bcBody = ""; com.nothingtube.app.data.NothingHaptics.confirm() }
+                            onStatus(r.getOrElse { it.message ?: "Ошибка" }, r.isFailure)
+                            bcBusy = false
+                        }
+                    }
+                    .padding(vertical = 10.dp)
+            ) {
+                Text(if (bcBusy) "ПУБЛИКАЦИЯ..." else "ОПУБЛИКОВАТЬ ДЛЯ ВСЕХ", color = devBtnText, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+            }
+        }
+
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
             modifier = Modifier.fillMaxWidth()
         ) {
-            val audAccent = readableDevAccent(NothingColors.Red, NothingColors.isLightTheme)
             Text(
                 text = "АУДИТОРИЯ // GITHUB RELEASES",
                 color = audAccent,
@@ -3699,56 +3369,46 @@ private fun DevAudienceTab(
                 fontSize = 10.sp,
                 letterSpacing = 1.sp
             )
-            Box(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(NothingColors.SurfaceElevated)
-                    .border(1.dp, NothingColors.Border, CircleShape)
-                    .clickable(enabled = !isLoading, onClick = onRefresh)
-                    .padding(horizontal = 10.dp, vertical = 4.dp)
-            ) {
-                Text(
-                    text = if (isLoading) "..." else "ОБНОВИТЬ",
-                    color = NothingColors.White,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 9.sp
-                )
-            }
-        }
-
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(NothingColors.Red)
-                .clickable(enabled = !sendingStableDl) {
-                    sendingStableDl = true
-                    stableDlStatus = "Запрос последнего крупного релиза..."
-                    audScope.launch {
-                        val res = com.nothingtube.app.data.DpiReportSender.sendLatestStableDownloadsToTelegram(audContext)
-                        stableDlStatus = res.getOrElse { it.message ?: "Ошибка отправки" }
-                        sendingStableDl = false
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (stats != null) {
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(NothingColors.SurfaceElevated)
+                            .border(1.dp, NothingColors.Border, CircleShape)
+                            .clickable {
+                                val txt = buildString {
+                                    appendLine("NothingTube • GitHub Releases")
+                                    appendLine("Всего скачиваний: ${stats.totalDownloads} (${stats.releasesCount} релизов)")
+                                    appendLine("Последний (${stats.latestTag}): ${stats.latestDownloads} • ⭐ ${stats.stars} • 🍴 ${stats.forks}")
+                                    stats.recentReleases.take(6).forEach { appendLine("• ${it.tagName} (${it.publishedAt}): ${it.downloads}") }
+                                }
+                                clipboard.setText(androidx.compose.ui.text.AnnotatedString(txt))
+                                com.nothingtube.app.data.NothingHaptics.confirm()
+                                onStatus("Сводка релизов скопирована", false)
+                            }
+                            .padding(horizontal = 9.dp, vertical = 4.dp)
+                    ) {
+                        Text("КОПИР.", color = Color(0xFF34C759), fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 9.sp)
                     }
                 }
-                .padding(vertical = 10.dp, horizontal = 10.dp)
-        ) {
-            Text(
-                text = if (sendingStableDl) "ОТПРАВКА В TELEGRAM..." else "ОТПРАВИТЬ СКАЧИВАНИЯ КРУПНОГО РЕЛИЗА В TG",
-                color = Color.White,
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.Bold,
-                fontSize = 9.5.sp
-            )
-        }
-        if (!stableDlStatus.isNullOrBlank()) {
-            Text(
-                text = stableDlStatus ?: "",
-                color = if (stableDlStatus?.startsWith("Отправлено") == true) Color(0xFF30D158) else NothingColors.Red,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 10.sp
-            )
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(NothingColors.SurfaceElevated)
+                        .border(1.dp, NothingColors.Border, CircleShape)
+                        .clickable(enabled = !isLoading, onClick = onRefresh)
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = if (isLoading) "..." else "ОБНОВИТЬ",
+                        color = NothingColors.White,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 9.sp
+                    )
+                }
+            }
         }
 
         when {

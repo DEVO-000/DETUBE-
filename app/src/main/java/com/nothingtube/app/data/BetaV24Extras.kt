@@ -204,8 +204,8 @@ object UiStyleManager {
             _customShowProgress.value = sp.getBoolean(KEY_CUSTOM_SHOW_PROGRESS, true)
             _customShowMenuBtn.value = sp.getBoolean(KEY_CUSTOM_SHOW_MENU, true)
             _parallaxHeroEnabled.value = sp.getBoolean(KEY_PARALLAX_HERO_ENABLED, true)
-            val savedArt = sp.getString(KEY_PARALLAX_ART_THEME, "obsidian") ?: "obsidian"
-            _parallaxArtTheme.value = if (savedArt in listOf("obsidian", "nocturnal", "alpine", "custom_4k")) savedArt else "obsidian"
+            val savedArt = sp.getString(KEY_PARALLAX_ART_THEME, "aurora") ?: "aurora"
+            _parallaxArtTheme.value = if (savedArt in listOf("obsidian", "aurora", "nocturnal", "alpine", "crimson", "custom_4k")) savedArt else "aurora"
             _highResCoverPath.value = sp.getString(KEY_HIGHRES_COVER_PATH, "") ?: ""
         }
     }
@@ -271,7 +271,7 @@ object UiStyleManager {
     }
 
     fun setParallaxArtTheme(theme: String) {
-        val safe = if (theme in listOf("obsidian", "nocturnal", "alpine", "custom_4k")) theme else "obsidian"
+        val safe = if (theme in listOf("obsidian", "aurora", "nocturnal", "alpine", "crimson", "custom_4k")) theme else "aurora"
         _parallaxArtTheme.value = safe
         prefs?.edit()?.putString(KEY_PARALLAX_ART_THEME, safe)?.apply()
     }

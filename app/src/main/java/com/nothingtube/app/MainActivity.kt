@@ -731,6 +731,7 @@ private fun NothingTubeApp() {
     val customNavStyle by com.nothingtube.app.data.UiStyleManager.customNavStyle.collectAsState()
     val customDotGrid by com.nothingtube.app.data.UiStyleManager.customDotGrid.collectAsState()
     val customTopGlow by com.nothingtube.app.data.UiStyleManager.customTopGlow.collectAsState()
+    val parallaxArtTheme by com.nothingtube.app.data.UiStyleManager.parallaxArtTheme.collectAsState()
     val effectiveFeedIsYt = com.nothingtube.app.data.UiStyleManager.effectiveFeedStyle(uiPreset, customFeedStyle) == "youtube"
     val effectiveNavStyle = com.nothingtube.app.data.UiStyleManager.effectiveNavStyle(uiPreset, customNavStyle, navBarStyle)
     val effectiveDotGrid = com.nothingtube.app.data.UiStyleManager.effectiveDotGrid(uiPreset, customDotGrid)
@@ -805,7 +806,9 @@ private fun NothingTubeApp() {
             inviteDialogError = it.message ?: "Не удалось активировать приглашение"
         }
     }
+    val broadcastBanner by com.nothingtube.app.data.BroadcastManager.activeBanner.collectAsState()
     LaunchedEffect(Unit) {
+        com.nothingtube.app.data.BroadcastManager.init(context)
         delay(2_200L)
         AppUpdater.checkForUpdates(context, manual = false)
     }
@@ -1731,7 +1734,7 @@ private fun NothingTubeApp() {
     val isTvUi = adaptive.isTvMode
     val showSideRail = adaptive.useSideNavRail && !isSearchOpen && (isTvUi || selectedTab != "shorts")
     val isYoutubePreset = isTvUi || uiPreset == "youtube"
-    val hasCustomWall = wallpaperPath.isNotBlank() && java.io.File(wallpaperPath).exists()
+    val hasCustomWall = wallpaperPath.isNotBlank() && (wallpaperPath.startsWith("https://") || java.io.File(wallpaperPath).exists())
     val showWallNow = !isTvUi && hasCustomWall && selectedTab != "shorts" && !isYoutubePreset
     val showNewYearNow = !isTvUi && newYearModeEnabled && selectedTab != "shorts" && !isYoutubePreset && !isPlayerFullscreenOverlayNow && activeShortsItems.isEmpty()
     val rootBgColor = when {
@@ -1746,46 +1749,37 @@ private fun NothingTubeApp() {
             .then(if (turboScrollEnabled || liteModeEnabled || showWallNow || !effectiveDotGrid) Modifier else Modifier.nothingDotGrid(spacing = 24.dp, dotRadius = 0.8.dp))
     ) {
         if (showWallNow) {
+            val wallModel = remember(wallpaperPath) {
+                if (wallpaperPath.startsWith("https://")) wallpaperPath else java.io.File(wallpaperPath)
+            }
             coil.compose.AsyncImage(
-                model = java.io.File(wallpaperPath),
+                model = wallModel,
                 contentDescription = null,
                 contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
-            val effWallDim = if (selectedTab == "system") wallpaperDim.coerceAtLeast(0.91f) else wallpaperDim
+            val baseDim = if (selectedTab == "system") wallpaperDim.coerceIn(0.55f, 0.78f) else wallpaperDim.coerceIn(0.35f, 0.78f)
+            val scrimBase = if (NothingColors.isLightTheme) Color.White else Color(0xFF040508)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background((if (NothingColors.isLightTheme) Color.White else Color.Black).copy(alpha = effWallDim))
+                    .background(
+                        androidx.compose.ui.graphics.Brush.verticalGradient(
+                            listOf(
+                                scrimBase.copy(alpha = (baseDim * 0.76f).coerceIn(0.25f, 0.85f)),
+                                scrimBase.copy(alpha = baseDim),
+                                scrimBase.copy(alpha = (baseDim + 0.12f).coerceAtMost(0.92f))
+                            )
+                        )
+                    )
             )
-        }
-        if (effectiveTopGlow && !turboScrollEnabled && !liteModeEnabled && !NothingColors.isLightTheme && selectedTab != "shorts") {
-            androidx.compose.foundation.Canvas(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(260.dp)
-            ) {
-                val w = size.width
-                val h = size.height
-                drawCircle(
-                    brush = androidx.compose.ui.graphics.Brush.radialGradient(
-                        colors = listOf(NothingColors.Red.copy(alpha = 0.16f), Color.Transparent),
-                        center = androidx.compose.ui.geometry.Offset(w * 0.22f, h * 0.08f),
-                        radius = w * 0.68f
-                    ),
-                    radius = w * 0.68f,
-                    center = androidx.compose.ui.geometry.Offset(w * 0.22f, h * 0.08f)
-                )
-                drawCircle(
-                    brush = androidx.compose.ui.graphics.Brush.radialGradient(
-                        colors = listOf(NothingColors.Red.copy(alpha = 0.10f), Color.Transparent),
-                        center = androidx.compose.ui.geometry.Offset(w * 0.84f, h * 0.18f),
-                        radius = w * 0.56f
-                    ),
-                    radius = w * 0.56f,
-                    center = androidx.compose.ui.geometry.Offset(w * 0.84f, h * 0.18f)
-                )
-            }
+        } else if (!isTvUi && !isYoutubePreset && selectedTab != "shorts" && !isPlayerFullscreenOverlayNow && activeShortsItems.isEmpty() && effectiveTopGlow) {
+            com.nothingtube.app.ui.components.PremiumAuroraBackdrop(
+                artTheme = parallaxArtTheme,
+                accent = NothingColors.Red,
+                isLight = NothingColors.isLightTheme,
+                liteMode = liteModeEnabled || turboScrollEnabled
+            )
         }
         if (showNewYearNow) {
             com.nothingtube.app.ui.components.NewYearSnowfallOverlay(
@@ -2773,12 +2767,12 @@ private fun NothingTubeApp() {
 
                         }
                     }
-                    val hdrBtnFill = if (isYoutubePreset) Color.Transparent else NothingColors.SurfaceElevated.copy(alpha = if (NothingColors.isLightTheme) 0.94f else 0.88f)
+                    val hdrBtnFill = if (isYoutubePreset) Color.Transparent else if (NothingColors.isLightTheme) Color(0xEBFFFFFF) else Color(0xA6191B24)
                     val hdrBtnRim = androidx.compose.ui.graphics.Brush.verticalGradient(
                         when {
                             isYoutubePreset -> listOf(Color.Transparent, Color.Transparent)
-                            NothingColors.isLightTheme -> listOf(NothingColors.BorderSubtle, NothingColors.BorderSubtle)
-                            else -> listOf(Color(0x24FFFFFF), Color(0x0DFFFFFF))
+                            NothingColors.isLightTheme -> listOf(Color(0xFFD8DDE8), Color(0xFFECEFF5))
+                            else -> listOf(Color(0x3DFFFFFF), Color(0x0EFFFFFF))
                         }
                     )
                     Row(
@@ -3038,6 +3032,76 @@ private fun NothingTubeApp() {
                             }
                         }
 
+
+                        AnimatedVisibility(
+                            visible = broadcastBanner != null,
+                            enter = expandVertically(tween(220)) + fadeIn(tween(180)),
+                            exit = shrinkVertically(tween(180)) + fadeOut(tween(140))
+                        ) {
+                            val bc = broadcastBanner
+                            if (bc != null) {
+                                val bcAccent = when (bc.kind) {
+                                    "update" -> Color(0xFF34C759)
+                                    "warn" -> Color(0xFFFF9F0A)
+                                    else -> NothingColors.Red
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = if (NothingColors.isLightTheme) Color(0xF5FFFFFF) else Color(0xD9161822),
+                                    border = BorderStroke(1.dp, bcAccent.copy(alpha = 0.65f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 6.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.Top,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = 11.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .padding(top = 5.dp)
+                                                .size(8.dp)
+                                                .clip(CircleShape)
+                                                .background(bcAccent)
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = bc.title,
+                                                color = NothingColors.TextPrimary,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 13.5.sp
+                                            )
+                                            Spacer(modifier = Modifier.height(2.dp))
+                                            Text(
+                                                text = bc.body,
+                                                color = NothingColors.TextSecondary,
+                                                fontSize = 12.5.sp,
+                                                lineHeight = 17.sp
+                                            )
+                                        }
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .size(26.dp)
+                                                .clip(CircleShape)
+                                                .background(NothingColors.SurfaceElevated)
+                                                .clickable {
+                                                    NothingHaptics.tick()
+                                                    com.nothingtube.app.data.BroadcastManager.dismissLocally(context)
+                                                }
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Close,
+                                                contentDescription = "Скрыть",
+                                                tint = NothingColors.TextSecondary,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
 
                         val localHistoryKeys = remember(selectedCategory, watchHistory) {
                             if (selectedCategory == "ИСТОРИЯ") {

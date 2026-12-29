@@ -233,6 +233,130 @@ fun PremiumCommentBadge(
 }
 
 @Composable
+fun PremiumAuroraBackdrop(
+    artTheme: String,
+    accent: Color,
+    isLight: Boolean,
+    liteMode: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val phase = if (liteMode) {
+        0.4f
+    } else {
+        val transition = rememberInfiniteTransition(label = "aurora4k")
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 6.2831855f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 22_000, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "auroraPhase"
+        ).value
+    }
+    val palette = remember(artTheme, accent, isLight) {
+        when (artTheme) {
+            "aurora" -> if (isLight) {
+                listOf(Color(0xFFF3F8FA), Color(0xFF10B981), Color(0xFF06B6D4), Color(0xFF7C3AED))
+            } else {
+                listOf(Color(0xFF04080E), Color(0xFF10B981), Color(0xFF06B6D4), Color(0xFF7C3AED))
+            }
+            "nocturnal" -> if (isLight) {
+                listOf(Color(0xFFF8F4FA), Color(0xFFEC4899), Color(0xFF6366F1), Color(0xFF22D3EE))
+            } else {
+                listOf(Color(0xFF080510), Color(0xFFEC4899), Color(0xFF6366F1), Color(0xFF22D3EE))
+            }
+            "alpine" -> if (isLight) {
+                listOf(Color(0xFFF2F6FC), Color(0xFF2563EB), Color(0xFF38BDF8), Color(0xFF818CF8))
+            } else {
+                listOf(Color(0xFF040812), Color(0xFF2563EB), Color(0xFF38BDF8), Color(0xFF6366F1))
+            }
+            "crimson" -> if (isLight) {
+                listOf(Color(0xFFFAF3F4), Color(0xFFE11D48), Color(0xFFF59E0B), Color(0xFF9333EA))
+            } else {
+                listOf(Color(0xFF0C0408), Color(0xFFE11D48), Color(0xFFF97316), Color(0xFF9333EA))
+            }
+            "custom_4k" -> if (isLight) {
+                listOf(Color(0xFFF4F3FA), Color(0xFF4F46E5), Color(0xFF9333EA), Color(0xFF0EA5E9))
+            } else {
+                listOf(Color(0xFF04040C), Color(0xFF4F46E5), Color(0xFFA855F7), Color(0xFF0EA5E9))
+            }
+            else -> if (isLight) {
+                listOf(Color(0xFFF4F5FA), accent, Color(0xFF3B82F6), Color(0xFF8B5CF6))
+            } else {
+                listOf(Color(0xFF05060A), accent, Color(0xFF2563EB), Color(0xFF7C3AED))
+            }
+        }
+    }
+    val starSeeds = remember {
+        List(36) { i ->
+            val fx = ((i * 73 + 19) % 100) / 100f
+            val fy = ((i * 41 + 11) % 62) / 100f
+            val r = 0.8f + (i % 3) * 0.55f
+            Triple(fx, fy, r)
+        }
+    }
+    Canvas(modifier = modifier.fillMaxSize()) {
+        val w = size.width
+        val h = size.height
+        if (w <= 1f || h <= 1f) return@Canvas
+        drawRect(color = palette[0])
+        val alphaScale = if (isLight) 0.16f else 0.30f
+        val sx = kotlin.math.sin(phase.toDouble()).toFloat()
+        val cx = kotlin.math.cos(phase.toDouble()).toFloat()
+        val sx2 = kotlin.math.sin((phase * 1.4f + 1.1f).toDouble()).toFloat()
+        val cx2 = kotlin.math.cos((phase * 0.8f + 2.2f).toDouble()).toFloat()
+
+        val c1 = Offset(w * (0.20f + 0.12f * sx), h * (0.12f + 0.06f * cx))
+        val r1 = w * 0.92f
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(palette[1].copy(alpha = alphaScale * 1.15f), palette[1].copy(alpha = alphaScale * 0.25f), Color.Transparent),
+                center = c1,
+                radius = r1
+            ),
+            radius = r1,
+            center = c1
+        )
+
+        val c2 = Offset(w * (0.84f + 0.10f * cx2), h * (0.26f + 0.09f * sx2))
+        val r2 = w * 0.85f
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(palette[2].copy(alpha = alphaScale), palette[2].copy(alpha = alphaScale * 0.18f), Color.Transparent),
+                center = c2,
+                radius = r2
+            ),
+            radius = r2,
+            center = c2
+        )
+
+        val c3 = Offset(w * (0.48f - 0.14f * sx2), h * (0.78f + 0.08f * cx))
+        val r3 = w * 0.95f
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(palette[3].copy(alpha = alphaScale * 0.78f), Color.Transparent),
+                center = c3,
+                radius = r3
+            ),
+            radius = r3,
+            center = c3
+        )
+
+        if (!isLight && (artTheme == "custom_4k" || artTheme == "aurora" || artTheme == "nocturnal")) {
+            starSeeds.forEachIndexed { idx, (fx, fy, rad) ->
+                val twinkle = 0.22f + 0.42f * (0.5f + 0.5f * kotlin.math.sin((phase * 2f + idx * 0.9f).toDouble()).toFloat())
+                drawCircle(
+                    color = Color.White.copy(alpha = twinkle),
+                    radius = rad.dp.toPx(),
+                    center = Offset(fx * w, fy * h)
+                )
+            }
+        }
+    }
+}
+
+@Composable
 fun NothingPillTag(
     text: String,
     accent: Boolean = false,
@@ -242,14 +366,14 @@ fun NothingPillTag(
     val targetBg = if (accent) {
         NothingColors.Red
     } else {
-        if (isLight) Color(0xF2FFFFFF) else Color(0xCC1B1E28)
+        if (isLight) Color(0xEBFFFFFF) else Color(0xA6191B24)
     }
     val bg by animateColorAsState(
         targetValue = targetBg,
         animationSpec = tween(180, easing = CalmEaseOut),
         label = "pillBg"
     )
-    val onAccentFg = if (NothingColors.Red.luminance() > 0.62f) Color(0xFF111318) else Color(0xFFF6F7F9)
+    val onAccentFg = if (NothingColors.Red.luminance() > 0.62f) Color(0xFF111318) else Color(0xFFFFFFFF)
     val fg by animateColorAsState(
         targetValue = if (accent) onAccentFg else NothingColors.TextPrimary,
         animationSpec = tween(160, easing = CalmEaseOut),
@@ -257,36 +381,44 @@ fun NothingPillTag(
     )
     val glassRim = remember(accent, isLight) {
         when {
-            accent -> Brush.verticalGradient(listOf(Color(0x45FFFFFF), Color(0x0DFFFFFF)))
+            accent -> Brush.verticalGradient(listOf(Color(0x66FFFFFF), Color(0x14FFFFFF)))
             isLight -> Brush.verticalGradient(listOf(Color(0xFFD5DAE6), Color(0xFFE9ECF2)))
-            else -> Brush.verticalGradient(listOf(Color(0x2EFFFFFF), Color(0x0BFFFFFF)))
+            else -> Brush.verticalGradient(listOf(Color(0x38FFFFFF), Color(0x0EFFFFFF)))
+        }
+    }
+    val bgBrush = remember(bg, accent) {
+        if (accent) {
+            Brush.verticalGradient(listOf(bg.copy(alpha = 1f), bg.copy(alpha = 0.86f)))
+        } else {
+            Brush.verticalGradient(listOf(bg, bg))
         }
     }
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
+            .then(if (accent) Modifier.shadow(elevation = 6.dp, shape = CircleShape, ambientColor = bg, spotColor = bg) else Modifier)
             .then(
                 if (onClick != null) {
                     Modifier
                         .tvFocusOutline(shape = CircleShape, scaleOnFocus = 1.05f, borderWidth = 2.dp, accentColor = if (accent) Color.White else NothingColors.Red)
                         .clip(CircleShape)
-                        .background(bg)
+                        .background(bgBrush)
                         .border(0.75.dp, glassRim, CircleShape)
-                        .bounceClickable(scaleDown = 0.95f, haptic = false, onClick = onClick)
+                        .bounceClickable(scaleDown = 0.94f, haptic = false, onClick = onClick)
                 } else {
                     Modifier
                         .clip(CircleShape)
-                        .background(bg)
+                        .background(bgBrush)
                         .border(0.75.dp, glassRim, CircleShape)
                 }
             )
-            .padding(horizontal = 15.dp, vertical = 8.dp)
+            .padding(horizontal = 14.dp, vertical = 7.dp)
     ) {
         Text(
             text = text,
             color = fg,
             fontWeight = FontWeight.SemiBold,
-            fontSize = 13.sp,
+            fontSize = 12.5.sp,
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,

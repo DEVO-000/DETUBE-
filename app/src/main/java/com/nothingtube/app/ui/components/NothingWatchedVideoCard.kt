@@ -164,9 +164,9 @@ fun NothingWatchedVideoCard(
         if (effectiveThumbUrl.isNullOrBlank()) null
         else ImageRequest.Builder(context)
             .data(effectiveThumbUrl)
-            .size(if (compactCards) 320 else if (liteMode) 480 else 640, if (compactCards) 180 else if (liteMode) 270 else 360)
+            .size(if (compactCards) 360 else if (liteMode) 640 else 1080, if (compactCards) 202 else if (liteMode) 360 else 608)
             .precision(coil.size.Precision.INEXACT)
-            .crossfade(if (fastMode) 0 else 160)
+            .crossfade(if (fastMode) 0 else 210)
             .allowHardware(true)
             .build()
     }
@@ -184,8 +184,8 @@ fun NothingWatchedVideoCard(
         isTvCard -> Color(0xFF161616)
         isYtEdgeCard -> Color.Transparent
         isCustomPreset -> (if (isLight) NothingColors.Surface else Color(0xFF13161F)).copy(alpha = customCardAlpha)
-        isLight -> NothingColors.Surface
-        else -> Color(0xF013161F)
+        isLight -> Color(0xF2FFFFFF)
+        else -> Color(0xCC14161F)
     }
     val cardBorder = when {
         isTvCard -> null
@@ -234,6 +234,12 @@ fun NothingWatchedVideoCard(
         else -> cardBorder
     }
     val effectiveCardFill = if (isTvCard && isFocused) Color(0xFF222222) else cardFill
+    val enterAnim = remember { androidx.compose.animation.core.Animatable(if (fastMode || isTvCard) 1f else 0f) }
+    LaunchedEffect(Unit) {
+        if (!fastMode && !isTvCard && enterAnim.value < 1f) {
+            enterAnim.animateTo(1f, tween(260, easing = CardEaseOut))
+        }
+    }
     Surface(
         shape = effectiveCardShape,
         color = effectiveCardFill,
@@ -244,8 +250,12 @@ fun NothingWatchedVideoCard(
             .then(
                 if (fastMode && !isFocused) Modifier
                 else Modifier.graphicsLayer {
-                    scaleX = cardScale
-                    scaleY = cardScale
+                    val p = enterAnim.value
+                    alpha = 0.25f + 0.75f * p
+                    translationY = (1f - p) * 14.dp.toPx()
+                    val sc = cardScale * (0.975f + 0.025f * p)
+                    scaleX = sc
+                    scaleY = sc
                 }
             )
             .clip(effectiveCardShape)
@@ -410,18 +420,13 @@ fun NothingWatchedVideoCard(
             }
         } else {
             Column {
-                val thumbPad = when {
-                    isYtEdgeCard -> 0.dp
-                    adaptive.isSmallPhone -> 4.dp
-                    adaptive.isLargePhone -> 4.dp
-                    else -> 6.dp
-                }
+                val thumbPad = if (isCustomPreset && !isYtEdgeCard) 6.dp else 0.dp
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .then(if (thumbPad == 0.dp) Modifier else Modifier.padding(start = thumbPad, end = thumbPad, top = thumbPad))
                         .aspectRatio(16f / 9f)
-                        .then(if (isYtEdgeCard) Modifier else Modifier.clip(effInnerThumbShape))
+                        .then(if (thumbPad == 0.dp) Modifier else Modifier.clip(effInnerThumbShape))
                         .background(NothingColors.SurfaceElevated)
                 ) {
                     if (thumbRequest != null) {
@@ -443,12 +448,12 @@ fun NothingWatchedVideoCard(
                             modifier = Modifier.fillMaxSize()
                         )
                     }
-                    if (!isYtEdgeCard) {
+                    if (!isYtEdgeCard && effShowProgress && hasProgress) {
                         Box(
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
                                 .fillMaxWidth()
-                                .height(44.dp)
+                                .height(20.dp)
                                 .background(CardThumbBottomScrim)
                         )
                     }
@@ -511,35 +516,35 @@ fun NothingWatchedVideoCard(
                     verticalAlignment = Alignment.Top,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 13.dp)
+                        .padding(start = 13.dp, end = 6.dp, top = 10.dp, bottom = 12.dp)
                 ) {
                     if (effShowAvatar) {
                         YouTubeAvatar(
                             name = channel,
                             avatarUrl = avatarUrl,
                             size = effAvatarDp,
-                            fontSize = (14f * effFontScale).sp
+                            fontSize = (13.5f * effFontScale).sp
                         )
-                        Spacer(modifier = Modifier.width(12.dp))
+                        Spacer(modifier = Modifier.width(11.dp))
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = displayTitle,
                             color = NothingColors.TextPrimary,
                             fontWeight = FontWeight.SemiBold,
-                            fontSize = (15f * effFontScale).sp,
-                            lineHeight = (20.5f * effFontScale).sp,
-                            letterSpacing = (-0.2).sp,
+                            fontSize = (14.2f * effFontScale).sp,
+                            lineHeight = (19f * effFontScale).sp,
+                            letterSpacing = (-0.25).sp,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                         if (effShowMeta) {
-                            Spacer(modifier = Modifier.height(4.dp))
+                            Spacer(modifier = Modifier.height(3.dp))
                             Text(
                                 text = subtitleLine,
                                 color = NothingColors.TextSecondary,
-                                fontSize = (13f * effFontScale).sp,
-                                lineHeight = (17f * effFontScale).sp,
+                                fontSize = (12f * effFontScale).sp,
+                                lineHeight = (15.5f * effFontScale).sp,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                                 style = TextStyle(fontFeatureSettings = "tnum")

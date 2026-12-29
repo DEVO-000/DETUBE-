@@ -871,6 +871,18 @@ fun SettingsScreen(
                             }
                         }
                         item {
+                            GroupLabel("Живые 4K-сцены (Aurora)", sectionAccent, isYtMode)
+                            AuroraScenePickerCard(
+                                accent = switchAccent,
+                                isLight = isLight,
+                                hasCustomWall = hasWall,
+                                onSelected = { title ->
+                                    if (hasWall) AppSettings.setWallpaperPath("")
+                                    statusNote = "Активна сцена «$title»"
+                                }
+                            )
+                        }
+                        item {
                             GroupLabel("Обои и эффекты", sectionAccent, isYtMode)
                             AdaptiveGroupContainer(isYtMode, isLight) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(14.dp)) {
@@ -1920,6 +1932,17 @@ private fun MainSettingsHub(
                     }
                 }
             } else {
+                if (!isYtMode && !adaptive.isTvMode) {
+                    item(key = "settings_hero_card") {
+                        SettingsPremiumHeroCard(
+                            isLoggedIn = isLoggedIn,
+                            activeAccount = activeAccount,
+                            accent = sectionAccent,
+                            isLight = isLight,
+                            onClick = onOpenAccounts
+                        )
+                    }
+                }
                 item {
                     val isTvHub = adaptive.isTvMode
                     AdaptiveGroupContainer(isYtMode, isLight) {
@@ -2268,10 +2291,10 @@ private fun AdaptiveDivider(isYtMode: Boolean, isLight: Boolean, indented: Boole
 
 @Composable
 private fun InsetGroupCard(isLight: Boolean, content: @Composable ColumnScope.() -> Unit) {
-    val fill = if (isLight) Color(0xFFFFFFFF) else Color(0xF21C1C1E)
-    val rim = if (isLight) BorderStroke(0.55.dp, Color(0xFFE5E5EA)) else BorderStroke(0.7.dp, androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0x2AFFFFFF), Color(0x0AFFFFFF))))
+    val fill = if (isLight) Color(0xF0FFFFFF) else Color(0xCC14161F)
+    val rim = if (isLight) BorderStroke(0.6.dp, Color(0xFFE5E5EA)) else BorderStroke(0.75.dp, androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0x33FFFFFF), Color(0x0DFFFFFF))))
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(20.dp),
         color = fill,
         border = rim,
         modifier = Modifier.fillMaxWidth()
@@ -2305,7 +2328,7 @@ private fun AdaptiveNavRow(
         modifier = Modifier
             .fillMaxWidth()
             .tvClickable(shape = RoundedCornerShape(14.dp), scaleOnFocus = 1.015f, borderWidth = 1.8.dp) { NothingHaptics.tick(); onClick() }
-            .padding(horizontal = 16.dp, vertical = 14.dp)
+            .padding(horizontal = 14.dp, vertical = 11.5.dp)
     ) {
         if (isYtMode) {
             Icon(
@@ -2316,30 +2339,37 @@ private fun AdaptiveNavRow(
             )
             Spacer(modifier = Modifier.width(16.dp))
         } else {
-            val iosBadgeBg = if (tint.luminance() > 0.75f || tint == Color(0xFFC6CBD6) || tint == Color(0xFF3E4350)) {
-                if (isLight) Color(0xFF8E8E93) else Color(0xFF636366)
+            val baseCol = if (tint.luminance() > 0.78f || tint == Color(0xFFC6CBD6) || tint == Color(0xFF3E4350)) {
+                if (isLight) Color(0xFF7A7E8A) else Color(0xFF565A66)
             } else tint
+            val deepCol = Color(
+                red = (baseCol.red * 0.72f).coerceIn(0f, 1f),
+                green = (baseCol.green * 0.72f).coerceIn(0f, 1f),
+                blue = (baseCol.blue * 0.78f).coerceIn(0f, 1f),
+                alpha = 1f
+            )
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(32.dp)
-                    .clip(RoundedCornerShape(8.5.dp))
-                    .background(iosBadgeBg)
+                    .size(31.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(baseCol, deepCol)))
+                    .border(0.6.dp, Color(0x45FFFFFF), RoundedCornerShape(9.dp))
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
                     tint = Color.White,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(17.dp)
                 )
             }
-            Spacer(modifier = Modifier.width(14.dp))
+            Spacer(modifier = Modifier.width(13.dp))
         }
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, color = primaryFg, fontWeight = FontWeight.Medium, fontSize = 15.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, color = primaryFg, fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp, letterSpacing = (-0.2).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (!subtitle.isNullOrBlank()) {
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(subtitle, color = secondaryFg, fontSize = 12.5.sp, lineHeight = 16.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Spacer(modifier = Modifier.height(1.5.dp))
+                Text(subtitle, color = secondaryFg, fontSize = 11.8.sp, lineHeight = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         if (!value.isNullOrBlank()) {
@@ -2435,6 +2465,213 @@ private fun AdaptiveChip(label: String, selected: Boolean, accent: Color, isLigh
             .padding(horizontal = 13.dp, vertical = 7.dp)
     ) {
         Text(label, color = fg, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium, fontSize = 13.sp, maxLines = 1, softWrap = false)
+    }
+}
+
+@Composable
+private fun SettingsPremiumHeroCard(
+    isLoggedIn: Boolean,
+    activeAccount: SavedGoogleAccount?,
+    accent: Color,
+    isLight: Boolean,
+    onClick: () -> Unit
+) {
+    val stats by UsageStatsManager.stats.collectAsState()
+    val myCode by com.nothingtube.app.data.SocialFriendsManager.myFriendCode.collectAsState()
+    val aclEntries by com.nothingtube.app.data.DevModeManager.userAcl.collectAsState()
+    val devUnlocked by com.nothingtube.app.data.DevModeManager.isUnlocked.collectAsState()
+    val artTheme by UiStyleManager.parallaxArtTheme.collectAsState()
+    val displayName = activeAccount?.name?.takeIf { it.isNotBlank() } ?: if (isLoggedIn) "Аккаунт Google" else "Гость"
+    val subLine = buildString {
+        val handle = activeAccount?.handle?.takeIf { it.isNotBlank() }
+        if (!handle.isNullOrBlank()) append(handle)
+        if (myCode.length == 6) {
+            if (isNotEmpty()) append(" · ")
+            append("ID $myCode")
+        }
+    }.ifBlank { if (isLoggedIn) "Единый профиль синхронизирован" else "Нажми, чтобы войти в Google" }
+    val heroBadge = remember(activeAccount, myCode, aclEntries, devUnlocked) {
+        activeAccount?.handle?.let { com.nothingtube.app.data.DevModeManager.resolveCustomBadgeForAuthor(it) }
+            ?: activeAccount?.name?.let { com.nothingtube.app.data.DevModeManager.resolveCustomBadgeForAuthor(it) }
+            ?: myCode.takeIf { it.length == 6 }?.let { com.nothingtube.app.data.DevModeManager.resolveCustomBadgeForAuthor("USR$it") }
+            ?: com.nothingtube.app.data.YouTubeInteractionsApi.currentClientBadgeType()
+    }
+    val shape = RoundedCornerShape(22.dp)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .border(
+                0.85.dp,
+                androidx.compose.ui.graphics.Brush.verticalGradient(
+                    if (isLight) listOf(Color(0xFFFFFFFF), Color(0xFFD8DDE8))
+                    else listOf(Color(0x45FFFFFF), Color(0x12FFFFFF))
+                ),
+                shape
+            )
+            .bounceClickable(scaleDown = 0.98f, onClick = onClick)
+    ) {
+        com.nothingtube.app.ui.components.PremiumAuroraBackdrop(
+            artTheme = artTheme,
+            accent = accent,
+            isLight = isLight,
+            liteMode = false,
+            modifier = Modifier.matchParentSize()
+        )
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .background(if (isLight) Color(0x88FFFFFF) else Color(0x780B0C12))
+        )
+        Column(modifier = Modifier.fillMaxWidth().padding(15.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Box(
+                    modifier = Modifier
+                        .size(52.dp)
+                        .clip(CircleShape)
+                        .border(1.5.dp, Color(0x66FFFFFF), CircleShape)
+                        .padding(2.dp)
+                ) {
+                    com.nothingtube.app.ui.components.YouTubeAvatar(
+                        name = displayName,
+                        avatarUrl = activeAccount?.avatarUrl,
+                        size = 48.dp,
+                        fontSize = 19.sp
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = displayName,
+                            color = if (isLight) Color(0xFF0F1117) else Color.White,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 17.sp,
+                            letterSpacing = (-0.3).sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        com.nothingtube.app.ui.components.PremiumCommentBadge(badgeSpec = heroBadge)
+                    }
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = subLine,
+                        color = if (isLight) Color(0xFF474C59) else Color(0xB8FFFFFF),
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Icon(
+                    imageVector = Icons.Rounded.ChevronRight,
+                    contentDescription = null,
+                    tint = if (isLight) Color(0xFF5E6472) else Color(0x99FFFFFF),
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                val pillBg = if (isLight) Color(0xB8FFFFFF) else Color(0x28FFFFFF)
+                val pillFg = if (isLight) Color(0xFF111318) else Color.White
+                val pillSub = if (isLight) Color(0xFF5A6070) else Color(0xB8FFFFFF)
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(13.dp))
+                        .background(pillBg)
+                        .padding(horizontal = 11.dp, vertical = 7.dp)
+                ) {
+                    Text("В приложении", color = pillSub, fontSize = 10.5.sp)
+                    Text(UsageStatsManager.formatDurationRu(stats.totalAppSec), color = pillFg, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                }
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(13.dp))
+                        .background(pillBg)
+                        .padding(horizontal = 11.dp, vertical = 7.dp)
+                ) {
+                    Text("Без рекламы", color = pillSub, fontSize = 10.5.sp)
+                    Text(UsageStatsManager.formatDurationRu(stats.sponsorSavedSec), color = Color(0xFF34C759), fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AuroraScenePickerCard(
+    accent: Color,
+    isLight: Boolean,
+    hasCustomWall: Boolean,
+    onSelected: (String) -> Unit
+) {
+    val activeArt by UiStyleManager.parallaxArtTheme.collectAsState()
+    val scenes = remember {
+        listOf(
+            "obsidian" to "Обсидиан",
+            "aurora" to "Сияние",
+            "nocturnal" to "Токио",
+            "alpine" to "Альпы",
+            "crimson" to "Рубин",
+            "custom_4k" to "Космос"
+        )
+    }
+    InsetGroupCard(isLight) {
+        LazyRow(
+            contentPadding = PaddingValues(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            items(scenes, key = { "sc_${it.first}" }) { (id, title) ->
+                val selected = !hasCustomWall && activeArt == id
+                val cardShape = RoundedCornerShape(15.dp)
+                Box(
+                    modifier = Modifier
+                        .width(86.dp)
+                        .height(108.dp)
+                        .clip(cardShape)
+                        .border(
+                            width = if (selected) 2.dp else 0.8.dp,
+                            color = if (selected) accent else if (isLight) Color(0xFFD5DAE6) else Color(0x28FFFFFF),
+                            shape = cardShape
+                        )
+                        .bounceClickable(scaleDown = 0.94f) {
+                            NothingHaptics.tick()
+                            UiStyleManager.setParallaxArtTheme(id)
+                            UiStyleManager.setCustomTopGlow(true)
+                            AppSettings.setTopGlowEnabled(true)
+                            onSelected(title)
+                        }
+                ) {
+                    com.nothingtube.app.ui.components.PremiumAuroraBackdrop(
+                        artTheme = id,
+                        accent = accent,
+                        isLight = isLight,
+                        liteMode = true,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .background(if (isLight) Color(0xCCFFFFFF) else Color(0x99000000))
+                            .padding(vertical = 5.dp, horizontal = 6.dp)
+                    ) {
+                        Text(
+                            text = title,
+                            color = if (isLight) Color(0xFF111318) else Color.White,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
