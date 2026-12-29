@@ -2268,10 +2268,10 @@ private fun AdaptiveDivider(isYtMode: Boolean, isLight: Boolean, indented: Boole
 
 @Composable
 private fun InsetGroupCard(isLight: Boolean, content: @Composable ColumnScope.() -> Unit) {
-    val fill = if (isLight) Color(0xFAFFFFFF) else Color(0xEC141722)
-    val rim = if (isLight) BorderStroke(0.75.dp, NothingColors.BorderSubtle) else BorderStroke(0.75.dp, androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0x28FFFFFF), Color(0x0BFFFFFF))))
+    val fill = if (isLight) Color(0xFFFFFFFF) else Color(0xF21C1C1E)
+    val rim = if (isLight) BorderStroke(0.55.dp, Color(0xFFE5E5EA)) else BorderStroke(0.7.dp, androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0x2AFFFFFF), Color(0x0AFFFFFF))))
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(16.dp),
         color = fill,
         border = rim,
         modifier = Modifier.fillMaxWidth()
@@ -2282,7 +2282,7 @@ private fun InsetGroupCard(isLight: Boolean, content: @Composable ColumnScope.()
 
 @Composable
 private fun InsetDivider(isLight: Boolean, indented: Boolean = true) {
-    Box(modifier = Modifier.fillMaxWidth().padding(start = if (indented) 66.dp else 16.dp, end = 16.dp).height(0.55.dp).background(if (isLight) Color(0xFFE8EAF0) else Color(0x12FFFFFF)))
+    Box(modifier = Modifier.fillMaxWidth().padding(start = if (indented) 60.dp else 16.dp, end = 0.dp).height(0.5.dp).background(if (isLight) Color(0xFFE5E5EA) else Color(0x1EFFFFFF)))
 }
 
 @Composable
@@ -2316,18 +2316,21 @@ private fun AdaptiveNavRow(
             )
             Spacer(modifier = Modifier.width(16.dp))
         } else {
+            val iosBadgeBg = if (tint.luminance() > 0.75f || tint == Color(0xFFC6CBD6) || tint == Color(0xFF3E4350)) {
+                if (isLight) Color(0xFF8E8E93) else Color(0xFF636366)
+            } else tint
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(36.dp)
-                    .clip(RoundedCornerShape(11.dp))
-                    .background(tint.copy(alpha = if (isLight) 0.12f else 0.15f))
+                    .size(32.dp)
+                    .clip(RoundedCornerShape(8.5.dp))
+                    .background(iosBadgeBg)
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = tint,
-                    modifier = Modifier.size(19.dp)
+                    tint = Color.White,
+                    modifier = Modifier.size(18.dp)
                 )
             }
             Spacer(modifier = Modifier.width(14.dp))
@@ -2392,13 +2395,13 @@ private fun AdaptiveActionRow(title: String, subtitle: String, actionLabel: Stri
         }
         Box(
             modifier = Modifier
-                .tvFocusOutline(shape = RoundedCornerShape(10.dp), scaleOnFocus = 1.05f, borderWidth = 1.8.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(if (isLight) Color(0xFFECECF2) else Color(0xFF242733))
-                .bounceClickable(scaleDown = 0.95f, onClick = onAction)
-                .padding(horizontal = 12.dp, vertical = 7.dp)
+                .tvFocusOutline(shape = CircleShape, scaleOnFocus = 1.05f, borderWidth = 1.8.dp)
+                .clip(CircleShape)
+                .background(if (isLight) Color(0xFFE5E5EA) else Color(0xFF2C2C2E))
+                .bounceClickable(scaleDown = 0.94f, onClick = onAction)
+                .padding(horizontal = 14.dp, vertical = 7.dp)
         ) {
-            Text(actionLabel, color = primaryFg, fontWeight = FontWeight.Medium, fontSize = 12.5.sp, maxLines = 1, softWrap = false)
+            Text(actionLabel, color = Color(0xFF0A84FF), fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1, softWrap = false)
         }
     }
 }

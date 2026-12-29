@@ -852,8 +852,8 @@ internal fun YouTubeCommentsSheet(
     val sheetFill = when {
         isYtComments && isLight -> Color.White
         isYtComments -> Color(0xFF0F0F0F)
-        isLight -> Color(0xFAFFFFFF)
-        else -> Color(0xF5111318)
+        isLight -> Color.White
+        else -> Color(0xFF121216)
     }
     val sheetBorder = Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent))
     val tileFill = if (isYtComments) Color.Transparent else if (isLight) Color(0xFFF1F1F7) else Color(0xFF191C24)
@@ -867,9 +867,8 @@ internal fun YouTubeCommentsSheet(
                 if (attachBelowVideo) {
                     Modifier
                         .statusBarsPadding()
-                        .padding(top = if (imeOpen) 8.dp else videoHeightDp)
-                        .navigationBarsPadding()
-                        .imePadding()
+                        .padding(top = if (imeOpen) 12.dp else videoHeightDp)
+                        .then(if (imeOpen) Modifier.imePadding() else Modifier.navigationBarsPadding())
                 } else {
                     Modifier
                         .background(Color(0x99000000))
@@ -879,10 +878,9 @@ internal fun YouTubeCommentsSheet(
                             onClick = onDismiss
                         )
                         .statusBarsPadding()
-                        .navigationBarsPadding()
                         .displayCutoutPadding()
-                        .imePadding()
-                        .padding(top = 44.dp, start = 10.dp, end = 10.dp, bottom = 18.dp)
+                        .then(if (imeOpen) Modifier.imePadding() else Modifier.navigationBarsPadding())
+                        .padding(top = if (imeOpen) 12.dp else 44.dp, start = 10.dp, end = 10.dp, bottom = if (imeOpen) 6.dp else 18.dp)
                 }
             )
     ) {

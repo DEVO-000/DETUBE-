@@ -280,6 +280,13 @@ internal fun rememberPlayerMetaAndCommentsState(
                         if (st.likeCount >= 0L && holder.fetchedVotes.likes < 0L) {
                             holder.fetchedVotes = holder.fetchedVotes.copy(likes = st.likeCount)
                         }
+                        val subNow = st.isSubscribed
+                        val chId = st.channelId
+                        if (subNow != null && !chId.isNullOrBlank()) {
+                            val chUrl = "https://www.youtube.com/channel/$chId"
+                            val chName = st.channelName?.takeIf { it.isNotBlank() } ?: holder.ruMeta?.author?.takeIf { it.isNotBlank() } ?: "Канал"
+                            WatchHistoryManager.syncSubscriptionState(chUrl, chName, null, subNow)
+                        }
                     }
                 }
             }

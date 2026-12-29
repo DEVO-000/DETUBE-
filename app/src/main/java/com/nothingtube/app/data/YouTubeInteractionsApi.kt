@@ -92,11 +92,13 @@ object YouTubeInteractionsApi {
     private val createCommentParamsCache = ConcurrentHashMap<String, String>()
     private val commentsContCache = ConcurrentHashMap<String, String>()
     private val commentsNewestContCache = ConcurrentHashMap<String, String>()
+    @Volatile private var latestVisitorData: String = ""
 
     fun clearSessionCaches() {
         createCommentParamsCache.clear()
         commentsContCache.clear()
         commentsNewestContCache.clear()
+        latestVisitorData = ""
     }
 
     fun currentClientBadgeType(): String = when {
@@ -105,16 +107,89 @@ object YouTubeInteractionsApi {
         else -> "nt"
     }
 
-    private fun buildWebContext(hl: String = "ru", gl: String = AppSettings.contentRegion.value.ifBlank { "RU" }): JSONObject {
-        return JSONObject().put(
-            "client",
-            JSONObject().apply {
-                put("clientName", "WEB")
-                put("clientVersion", WEB_CLIENT_VERSION)
-                put("hl", hl)
-                put("gl", gl)
+    private fun buildWebContext(
+        hl: String = "ru",
+        gl: String = AppSettings.contentRegion.value.ifBlank { "RU" },
+        originalUrl: String? = null
+    ): JSONObject {
+        return JSONObject().apply {
+            put(
+                "client",
+                JSONObject().apply {
+                    put("clientName", "WEB")
+                    put("clientVersion", WEB_CLIENT_VERSION)
+                    put("hl", hl)
+                    put("gl", gl)
+                    put("platform", "DESKTOP")
+                    put("browserName", "Chrome")
+                    put("browserVersion", "131.0.0.0")
+                    put("osName", "Windows")
+                    put("osVersion", "10.0")
+                    put("utcOffsetMinutes", 180)
+                    if (latestVisitorData.isNotBlank()) put("visitorData", latestVisitorData)
+                    if (!originalUrl.isNullOrBlank()) put("originalUrl", originalUrl)
+                }
+            )
+            put("user", JSONObject().put("lockedSafetyMode", false))
+            put("request", JSONObject().put("useSsl", true))
+        }
+    }
+
+    private fun captureVisitorData(root: JSONObject?) {
+        val vd = root?.optJSONObject("responseContext")?.optString("visitorData", "")?.trim().orEmpty()
+        if (vd.length >= 8) latestVisitorData = vd
+    }
+
+    private fun extractPopupOrErrorText(root: JSONObject?): String? {
+        if (root == null) return null
+        val topErr = root.optJSONObject("error")?.optString("message", "")?.trim().orEmpty()
+        if (topErr.isNotBlank()) return topErr
+        val actionResults = root.optJSONArray("actionResults")
+        if (actionResults != null) {
+            for (i in 0 until actionResults.length()) {
+                val ar = actionResults.optJSONObject(i) ?: continue
+                val st = ar.optString("status", "")
+                if (st.equals("STATUS_FAILED", true) || (st.isNotBlank() && !st.equals("STATUS_SUCCEEDED", true))) {
+                    val fb = extractJsonText(ar.optJSONObject("feedback")?.optJSONObject("feedbackText"))
+                        .ifBlank { ar.optString("statusMessage", "") }
+                    return fb.ifBlank { "YouTube отклонил отправку ($st)" }
+                }
             }
-        )
+        }
+        var foundMsg: String? = null
+        fun scanPopup(node: Any?, depth: Int) {
+            if (foundMsg != null || node == null || depth > 14) return
+            when (node) {
+                is JSONObject -> {
+                    node.optJSONObject("confirmDialogRenderer")?.let { dlg ->
+                        val title = extractJsonText(dlg.optJSONObject("title"))
+                        val msgs = dlg.optJSONArray("dialogMessages")
+                        val body = if (msgs != null && msgs.length() > 0) extractJsonText(msgs.optJSONObject(0)) else ""
+                        val combined = listOf(title, body).filter { it.isNotBlank() }.joinToString(": ")
+                        if (combined.isNotBlank()) { foundMsg = combined; return }
+                    }
+                    node.optJSONObject("notificationActionRenderer")?.let { nr ->
+                        val txt = extractJsonText(nr.optJSONObject("responseText"))
+                        if (txt.isNotBlank() && !txt.contains("добавлен", true) && !txt.contains("added", true) && !txt.contains("posted", true)) {
+                            foundMsg = txt
+                            return
+                        }
+                    }
+                    node.optJSONObject("errorMessage")?.let { em ->
+                        val txt = extractJsonText(em.optJSONObject("runs")?.let { em } ?: em.optJSONObject("simpleText"))
+                        if (txt.isNotBlank()) { foundMsg = txt; return }
+                    }
+                    val ks = node.keys()
+                    while (ks.hasNext()) scanPopup(node.opt(ks.next()), depth + 1)
+                }
+                is JSONArray -> {
+                    for (i in 0 until node.length()) scanPopup(node.opt(i), depth + 1)
+                }
+            }
+        }
+        scanPopup(root.optJSONArray("actions"), 0)
+        if (foundMsg == null) scanPopup(root.optJSONArray("onResponseReceivedEndpoints"), 0)
+        return foundMsg
     }
 
     private fun buildAuthedPostRequest(url: String, payload: JSONObject, referer: String? = null, requireAuth: Boolean = false): Request? {
@@ -128,6 +203,7 @@ object YouTubeInteractionsApi {
             .header("X-Origin", "https://www.youtube.com")
             .header("X-YouTube-Client-Name", "1")
             .header("X-YouTube-Client-Version", WEB_CLIENT_VERSION)
+        if (latestVisitorData.isNotBlank()) rb.header("X-Goog-Visitor-Id", latestVisitorData)
         if (!referer.isNullOrBlank()) rb.header("Referer", referer)
         if (YouTubeAuthManager.isLoggedIn()) {
             val cookie = YouTubeAuthManager.getCookieString()
@@ -139,6 +215,7 @@ object YouTubeInteractionsApi {
                 rb.header("Authorization", hash)
                 rb.header("X-Goog-AuthUser", "0")
                 rb.header("X-YouTube-Bootstrap-Logged-In", "true")
+                YouTubeAuthManager.getActivePageId()?.let { rb.header("X-Goog-PageId", it) }
             }
         } else if (requireAuth) {
             return null
@@ -271,43 +348,46 @@ object YouTubeInteractionsApi {
             ?: return@withContext Result.failure(IllegalArgumentException("Не удалось определить ID видео"))
         try {
             val isReply = replyTo != null
+            val watchUrl = "https://www.youtube.com/watch?v=$videoId"
             val endpoint: String
             val payload = JSONObject().apply {
-                put("context", buildWebContext())
                 put("commentText", cleanText)
             }
             if (isReply) {
                 val rp = replyTo!!.replyParams?.takeIf { it.isNotBlank() }
                     ?: return@withContext Result.failure(IllegalStateException("Не удалось получить токен ответа — обновите комментарии"))
+                if (latestVisitorData.isBlank()) loadCommentsViaInnerTube(videoId)
                 endpoint = "https://www.youtube.com/youtubei/v1/comment/create_comment_reply?prettyPrint=false"
                 payload.put("createCommentReplyParams", rp)
             } else {
                 var params = createCommentParamsCache[videoId]
-                if (params.isNullOrBlank()) {
+                if (params.isNullOrBlank() || latestVisitorData.isBlank()) {
+                    commentsContCache.remove(videoId)
                     loadCommentsViaInnerTube(videoId)
                     params = createCommentParamsCache[videoId]
                 }
                 if (params.isNullOrBlank()) {
-                    return@withContext Result.failure(IllegalStateException("YouTube не выдал токен комментариев (проверь вход в аккаунт или комментарии отключены)"))
+                    return@withContext Result.failure(IllegalStateException("YouTube не выдал токен комментариев — перевойдите в Google или комментарии отключены"))
                 }
                 endpoint = "https://www.youtube.com/youtubei/v1/comment/create_comment?prettyPrint=false"
                 payload.put("createCommentParams", params)
             }
+            payload.put("context", buildWebContext(originalUrl = watchUrl))
             val req = buildAuthedPostRequest(
                 url = endpoint,
                 payload = payload,
-                referer = "https://www.youtube.com/watch?v=$videoId",
+                referer = watchUrl,
                 requireAuth = true
             ) ?: return@withContext Result.failure(IllegalStateException("Сессия Google не найдена — войдите заново"))
 
             NetworkClient.okHttpClient.newCall(req).execute().use { resp ->
                 val raw = resp.body?.string().orEmpty()
-                NetworkClient.log("Публикация комментария (reply=$isReply): HTTP ${resp.code}")
+                NetworkClient.log("Публикация комментария (reply=$isReply): HTTP ${resp.code} len=${raw.length}")
                 if (!resp.isSuccessful) {
                     if (resp.code == 401 || resp.code == 403) {
                         createCommentParamsCache.remove(videoId)
                         commentsContCache.remove(videoId)
-                        return@withContext Result.failure(IllegalStateException("Сессия Google истекла или отклонена (HTTP ${resp.code}) — войдите заново"))
+                        return@withContext Result.failure(IllegalStateException("Сессия Google истекла (HTTP ${resp.code}) — войдите в аккаунт заново"))
                     }
                     return@withContext Result.failure(IllegalStateException("YouTube отклонил отправку (HTTP ${resp.code})"))
                 }
@@ -315,39 +395,41 @@ object YouTubeInteractionsApi {
                     return@withContext Result.failure(IllegalStateException("У этого Google-аккаунта ещё не создан канал YouTube"))
                 }
                 val respObj = try { if (raw.startsWith("{")) JSONObject(raw) else null } catch (_: Throwable) { null }
-                val topErr = respObj?.optJSONObject("error")?.optString("message", "")?.trim().orEmpty()
-                if (topErr.isNotBlank()) {
-                    return@withContext Result.failure(IllegalStateException(topErr))
-                }
-                val actionResults = respObj?.optJSONArray("actionResults")
-                if (actionResults != null) {
-                    for (i in 0 until actionResults.length()) {
-                        val ar = actionResults.optJSONObject(i) ?: continue
-                        if (ar.optString("status", "").equals("STATUS_FAILED", true)) {
-                            val fbMsg = extractJsonText(ar.optJSONObject("feedback")?.optJSONObject("feedbackText"))
-                                .ifBlank { ar.optString("statusMessage", "") }
-                                .ifBlank { "YouTube не принял комментарий" }
-                            return@withContext Result.failure(IllegalStateException(fbMsg))
-                        }
-                    }
+                captureVisitorData(respObj)
+                val ytErr = extractPopupOrErrorText(respObj)
+                if (!ytErr.isNullOrBlank()) {
+                    NetworkClient.log("YT comment ERR: $ytErr")
+                    return@withContext Result.failure(IllegalStateException(ytErr))
                 }
                 val realCid = Regex("\"commentId\"\\s*:\\s*\"([^\"]+)\"").find(raw)?.groupValues?.get(1)
                     ?.takeIf { it.isNotBlank() }
-                    ?: "nt_${System.currentTimeMillis()}"
+                val hasSuccessStatus = raw.contains("STATUS_SUCCEEDED", true) || raw.contains("createCommentAction", true) || raw.contains("createCommentReplyAction", true)
+                if (realCid == null && !hasSuccessStatus) {
+                    NetworkClient.log("YT comment не подтверждён: ${raw.take(260)}")
+                    createCommentParamsCache.remove(videoId)
+                    return@withContext Result.failure(IllegalStateException("YouTube не подтвердил публикацию (проверь вход в аккаунт и канал YouTube)"))
+                }
+                val finalCid = realCid ?: "nt_${System.currentTimeMillis()}"
                 val postedReplyParams = Regex("\"createCommentReplyParams\"\\s*:\\s*\"([^\"]+)\"").find(raw)?.groupValues?.get(1)
+                val respDisplayName = Regex("\"displayName\"\\s*:\\s*\"([^\"]+)\"").find(raw)?.groupValues?.get(1)?.takeIf { it.isNotBlank() }
+                val respAvatar = Regex("\"avatarThumbnailUrl\"\\s*:\\s*\"(https://[^\"]+)\"").find(raw)?.groupValues?.get(1)
                 val acc = YouTubeAuthManager.activeAccount.value
-                val authorName = acc?.handle?.takeIf { it.isNotBlank() } ?: acc?.name?.takeIf { it.isNotBlank() } ?: "Вы"
+                val safeHandle = acc?.handle?.takeIf { it.isNotBlank() && !it.contains("@gmail.", true) && !it.contains("@mail.", true) }
+                val authorName = respDisplayName ?: safeHandle ?: acc?.name?.takeIf { it.isNotBlank() } ?: "Вы"
                 val stdBadge = currentClientBadgeType()
                 val customBadge = DevModeManager.resolveCustomBadgeForAuthor(authorName)
+                    ?: acc?.handle?.let { DevModeManager.resolveCustomBadgeForAuthor(it) }
                     ?: acc?.name?.let { DevModeManager.resolveCustomBadgeForAuthor(it) }
                 val displayBadge = customBadge?.takeIf { it.isNotBlank() } ?: stdBadge
-                publishClientBadgeAsync(videoId, realCid, authorName, cleanText, stdBadge)
+                commentsContCache.remove(videoId)
+                commentsNewestContCache.remove(videoId)
+                publishClientBadgeAsync(videoId, finalCid, authorName, cleanText, stdBadge)
                 Result.success(
                     CommentItem(
-                        id = realCid,
+                        id = finalCid,
                         author = authorName,
                         authorUrl = null,
-                        avatarUrl = acc?.avatarUrl,
+                        avatarUrl = respAvatar ?: acc?.avatarUrl,
                         text = cleanText,
                         dateText = "только что",
                         likeCount = 0,
@@ -791,6 +873,7 @@ object YouTubeInteractionsApi {
                 if (!resp.isSuccessful || !raw.startsWith("{")) return null
                 JSONObject(raw)
             }
+            captureVisitorData(root)
             cont = extractCommentsContinuationToken(root)
             if (!cont.isNullOrBlank()) {
                 if (commentsContCache.size > 60) commentsContCache.clear()
@@ -819,6 +902,7 @@ object YouTubeInteractionsApi {
             body
         }
         val root = JSONObject(raw)
+        captureVisitorData(root)
         if (videoId.length == 11) {
             val createParams = Regex("\"createCommentParams\"\\s*:\\s*\"([^\"]+)\"").find(raw)?.groupValues?.get(1)
             if (!createParams.isNullOrBlank()) {

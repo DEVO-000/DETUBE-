@@ -176,6 +176,36 @@ object WatchHistoryManager {
         return nowSubscribed
     }
 
+    fun syncSubscriptionState(
+        channelUrl: String?,
+        channelName: String,
+        avatarUrl: String?,
+        subscribed: Boolean
+    ) {
+        val cleanName = channelName.trim().ifBlank { "Канал" }
+        val k = channelKey(channelUrl, cleanName)
+        val current = _subscriptions.value.toMutableList()
+        val existingIdx = current.indexOfFirst { isSameChannel(it, k, channelUrl, cleanName) }
+        if (subscribed && existingIdx < 0) {
+            current.add(
+                0,
+                SubscribedChannel(
+                    key = k,
+                    url = channelUrl?.takeIf { it.isNotBlank() },
+                    name = cleanName,
+                    avatarUrl = avatarUrl?.takeIf { it.isNotBlank() },
+                    subscribersText = ""
+                )
+            )
+            _subscriptions.value = dedupeSubscriptions(current)
+            persistSubscriptions(_subscriptions.value)
+        } else if (!subscribed && existingIdx >= 0) {
+            current.removeAt(existingIdx)
+            _subscriptions.value = current
+            persistSubscriptions(current)
+        }
+    }
+
     private fun dedupeSubscriptions(list: List<SubscribedChannel>): List<SubscribedChannel> {
         if (list.size <= 1) return list.map { it.copy(key = channelKey(it.url, it.name)) }
         val out = ArrayList<SubscribedChannel>(list.size)
@@ -448,6 +478,9 @@ object WatchHistoryManager {
         val trimmed = if (current.size > MAX_HISTORY) current.take(MAX_HISTORY) else current
         _history.value = trimmed
         persistHistory(trimmed)
+        if (YouTubeAuthManager.isLoggedIn()) {
+            YouTubeAccountApi.onLocalPlaybackProgress(video.url, safePos, safeDur)
+        }
     }
 
     fun clearHistory() {

@@ -1554,7 +1554,7 @@ private fun NothingTubeApp() {
             }
             val info = YouTubeAccountApi.fetchAccountProfile()
             if (info != null) {
-                YouTubeAuthManager.updateActiveAccountProfile(info.name, info.handle, info.avatarUrl)
+                YouTubeAuthManager.updateActiveAccountProfile(info.name, info.handle, info.avatarUrl, info.pageId)
                 com.nothingtube.app.data.CloudProfileManager.syncForGoogleAccountAsync(
                     info.name,
                     info.handle,
@@ -1563,9 +1563,14 @@ private fun NothingTubeApp() {
             }
         }
         if (AppSessionCache.cachedSubsSyncedAccountId != activeAccountId) {
+            launch {
+                val wl = try { YouTubeAccountApi.fetchBrowseFeed("VLWL").items } catch (_: Throwable) { emptyList() }
+                val ll = try { YouTubeAccountApi.fetchBrowseFeed("VLLL").items } catch (_: Throwable) { emptyList() }
+                UserLibraryManager.syncFromYouTube(wl, ll)
+            }
             val googleSubs = GoogleSyncApi.fetchGoogleSubscriptions()
             if (googleSubs.isNotEmpty()) {
-                WatchHistoryManager.mergeCloudSubscriptions(googleSubs)
+                WatchHistoryManager.replaceCloudSubscriptions(googleSubs)
                 AppSessionCache.cachedSubsSyncedAccountId = activeAccountId
             }
         }
@@ -2864,7 +2869,7 @@ private fun NothingTubeApp() {
                             ) {
                                 items(categories) { cat ->
                                     val niceLabel = when (cat) {
-                                        "РЕКОМЕНДАЦИИ" -> if (isYoutubePreset) "Главная" else "Для вас"
+                                        "РЕКОМЕНДАЦИИ" -> if (isYoutubePreset) "Все" else "Для вас"
                                         "ТЕХНО" -> "Техно"
                                         "МУЗЫКА" -> "Музыка"
                                         "ИГРЫ" -> "Игры"

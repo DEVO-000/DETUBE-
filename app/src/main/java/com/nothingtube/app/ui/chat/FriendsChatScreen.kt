@@ -173,7 +173,7 @@ fun FriendsChatScreen(
     val density = androidx.compose.ui.platform.LocalDensity.current
     val imeOpen = WindowInsets.ime.getBottom(density) > 0
     val bottomPad = if (hasMiniPlayer) 238.dp else 108.dp
-    val chatBottomPad = if (imeOpen) 10.dp else bottomPad
+    val chatBottomPad = if (imeOpen) 8.dp else bottomPad
     val glassCardBg = if (isLight) NothingColors.Surface else Color(0xE8111118)
     val glassBorder = remember(isLight) {
         Brush.verticalGradient(
@@ -372,21 +372,27 @@ fun FriendsChatScreen(
                                         .fillMaxWidth()
                                         .then(if (liteMode) Modifier else Modifier.animateItemPlacement(spring(dampingRatio = 0.82f, stiffness = 400f)))
                                 ) {
+                                    val bubbleShape = RoundedCornerShape(
+                                        topStart = 20.dp,
+                                        topEnd = 20.dp,
+                                        bottomStart = if (isMine) 20.dp else 6.dp,
+                                        bottomEnd = if (isMine) 6.dp else 20.dp
+                                    )
                                     Column(
                                         modifier = Modifier
-                                            .widthIn(max = 280.dp)
-                                            .clip(RoundedCornerShape(16.dp))
+                                            .widthIn(max = 286.dp)
+                                            .clip(bubbleShape)
                                             .background(
                                                 if (isMine) NothingColors.Red
-                                                else if (isLight) NothingColors.SurfaceElevated
-                                                else Color(0xFF1D1D26)
+                                                else if (isLight) Color(0xFFE9E9EB)
+                                                else Color(0xFF262629)
                                             )
                                             .border(
-                                                1.dp,
-                                                if (isMine) Color(0x38FFFFFF) else NothingColors.Border,
-                                                RoundedCornerShape(16.dp)
+                                                0.6.dp,
+                                                if (isMine) Color(0x33FFFFFF) else if (isLight) Color(0x14000000) else Color(0x1EFFFFFF),
+                                                bubbleShape
                                             )
-                                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                                            .padding(horizontal = 13.dp, vertical = 9.dp)
                                     ) {
                                         if (msg.text.isNotBlank()) {
                                             Text(

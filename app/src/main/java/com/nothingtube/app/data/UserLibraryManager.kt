@@ -57,6 +57,7 @@ object UserLibraryManager {
             (listOf(video) + current.filterNot { WatchHistoryManager.canonicalKey(it.url) == key }).take(MAX_ITEMS)
         }
         updateWatchLater(updated)
+        YouTubeAccountApi.syncWatchLaterAsync(video.url, !exists)
         return !exists
     }
 
@@ -64,6 +65,29 @@ object UserLibraryManager {
         val key = WatchHistoryManager.canonicalKey(videoUrl)
         val updated = _watchLater.value.filterNot { WatchHistoryManager.canonicalKey(it.url) == key }
         updateWatchLater(updated)
+        YouTubeAccountApi.syncWatchLaterAsync(videoUrl, false)
+    }
+
+    fun syncFromYouTube(watchLaterItems: List<VideoCardItem>, likedItems: List<VideoCardItem>) {
+        if (watchLaterItems.isNotEmpty()) {
+            val seen = HashSet<String>()
+            val mergedWl = (watchLaterItems + _watchLater.value).filter { seen.add(WatchHistoryManager.canonicalKey(it.url)) }.take(MAX_ITEMS)
+            _watchLater.value = mergedWl
+            _watchLaterKeys.value = mergedWl.mapTo(HashSet(mergedWl.size)) { WatchHistoryManager.canonicalKey(it.url) }
+            prefs?.edit()?.putString(KEY_WATCH_LATER, encodeList(mergedWl).toString())?.apply()
+        }
+        if (likedItems.isNotEmpty()) {
+            val seen = HashSet<String>()
+            val mergedLk = (likedItems + _likedVideos.value).filter { seen.add(WatchHistoryManager.canonicalKey(it.url)) }.take(MAX_ITEMS)
+            _likedVideos.value = mergedLk
+            prefs?.edit()?.putString(KEY_LIKED, encodeList(mergedLk).toString())?.apply()
+            likedItems.take(80).forEach { v ->
+                val k = WatchHistoryManager.canonicalKey(v.url)
+                if (WatchHistoryManager.getVideoReaction(k) == 0) {
+                    WatchHistoryManager.setVideoReaction(k, 1)
+                }
+            }
+        }
     }
 
     fun setLikedVideo(video: VideoCardItem, liked: Boolean) {

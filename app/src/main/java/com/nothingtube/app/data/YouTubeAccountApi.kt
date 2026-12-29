@@ -1,6 +1,9 @@
 package com.nothingtube.app.data
 
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import okhttp3.MediaType.Companion.toMediaType
@@ -17,7 +20,8 @@ data class AccountFeedPage(
 data class AccountProfileInfo(
     val name: String,
     val handle: String,
-    val avatarUrl: String?
+    val avatarUrl: String?,
+    val pageId: String = ""
 )
 
 object YouTubeAccountApi {
@@ -342,20 +346,36 @@ object YouTubeAccountApi {
                     videoId = null,
                     continuation = null
                 )
-                var found: AccountProfileInfo? = null
+                var foundName = ""
+                var foundHandle = ""
+                var foundAvatar: String? = null
+                var foundPageId = ""
                 fun scan(node: Any?) {
-                    if (found != null) return
                     when (node) {
                         is JSONObject -> {
                             val hdr = node.optJSONObject("activeAccountHeaderRenderer")
-                            if (hdr != null) {
-                                val name = extractText(hdr.optJSONObject("accountName"))
-                                val handle = extractText(hdr.optJSONObject("channelHandle"))
+                            if (hdr != null && foundName.isBlank()) {
+                                foundName = extractText(hdr.optJSONObject("accountName"))
+                                foundHandle = extractText(hdr.optJSONObject("channelHandle"))
                                     .ifBlank { extractText(hdr.optJSONObject("email")) }
-                                val avatar = lastImageUrl(hdr.optJSONObject("accountPhoto")?.optJSONArray("thumbnails"))
-                                if (name.isNotBlank() || handle.isNotBlank()) {
-                                    found = AccountProfileInfo(name, handle, avatar)
-                                    return
+                                foundAvatar = lastImageUrl(hdr.optJSONObject("accountPhoto")?.optJSONArray("thumbnails"))
+                            }
+                            val item = node.optJSONObject("accountItemRenderer")
+                            if (item != null && item.optBoolean("isSelected", false) && foundPageId.isBlank()) {
+                                val tokens = item.optJSONObject("serviceEndpoint")
+                                    ?.optJSONObject("selectActiveIdentityEndpoint")
+                                    ?.optJSONArray("supportedTokens")
+                                if (tokens != null) {
+                                    for (ti in 0 until tokens.length()) {
+                                        val pid = tokens.optJSONObject(ti)
+                                            ?.optJSONObject("pageIdToken")
+                                            ?.optString("pageId", "")
+                                            ?.trim().orEmpty()
+                                        if (pid.isNotBlank()) {
+                                            foundPageId = pid
+                                            break
+                                        }
+                                    }
                                 }
                             }
                             val keys = node.keys()
@@ -369,7 +389,9 @@ object YouTubeAccountApi {
                     }
                 }
                 scan(root)
-                found
+                if (foundName.isNotBlank() || foundHandle.isNotBlank()) {
+                    AccountProfileInfo(foundName, foundHandle, foundAvatar, foundPageId)
+                } else null
             } catch (_: Throwable) {
                 null
             }
@@ -439,6 +461,8 @@ object YouTubeAccountApi {
             if (!hash.isNullOrBlank()) {
                 reqBuilder.header("Authorization", hash)
                 reqBuilder.header("X-Goog-AuthUser", "0")
+                reqBuilder.header("X-YouTube-Bootstrap-Logged-In", "true")
+                YouTubeAuthManager.getActivePageId()?.let { reqBuilder.header("X-Goog-PageId", it) }
             }
         } else {
             reqBuilder.header("Cookie", forceRuPrefCookie(null))
@@ -875,5 +899,158 @@ object YouTubeAccountApi {
             else if (u.startsWith("//")) best = "https:$u"
         }
         return best
+    }
+
+    private val syncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val cpnAlphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"
+    private val cpnRandom = java.security.SecureRandom()
+    private data class PlaybackTrackSession(
+        val videoId: String,
+        val cpn: String,
+        val playbackUrl: String,
+        val watchtimeUrl: String,
+        val startedAtMs: Long,
+        @Volatile var playbackSent: Boolean = false,
+        @Volatile var lastPosSec: Float = 0f,
+        @Volatile var lastPingMs: Long = 0L
+    )
+    private val trackingSessions = java.util.concurrent.ConcurrentHashMap<String, PlaybackTrackSession>()
+    private val trackingFetching = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    private fun randomCpn(): String {
+        val sb = StringBuilder(16)
+        for (i in 0 until 16) sb.append(cpnAlphabet[cpnRandom.nextInt(cpnAlphabet.length)])
+        return sb.toString()
+    }
+
+    fun syncWatchLaterAsync(videoUrl: String, add: Boolean) {
+        if (!YouTubeAuthManager.isLoggedIn()) return
+        val vid = InnerTubeFallback.extractVideoId(videoUrl) ?: return
+        syncScope.launch {
+            editWatchLater(vid, add)
+        }
+    }
+
+    suspend fun editWatchLater(videoId: String, add: Boolean): Boolean = withContext(Dispatchers.IO) {
+        if (!YouTubeAuthManager.isLoggedIn() || videoId.length != 11) return@withContext false
+        try {
+            val cookie = YouTubeAuthManager.getCookieString() ?: return@withContext false
+            val hash = YouTubeAuthManager.buildSapisidHash("https://www.youtube.com") ?: return@withContext false
+            val actionObj = if (add) {
+                JSONObject().put("action", "ACTION_ADD_VIDEO").put("addedVideoId", videoId)
+            } else {
+                JSONObject().put("action", "ACTION_REMOVE_VIDEO_BY_VIDEO_ID").put("removedVideoId", videoId)
+            }
+            val payload = JSONObject().apply {
+                put(
+                    "context",
+                    JSONObject().put(
+                        "client",
+                        JSONObject().apply {
+                            put("clientName", "WEB")
+                            put("clientVersion", WEB_VERSION)
+                            put("hl", "ru")
+                            put("gl", AppSettings.contentRegion.value.ifBlank { "RU" })
+                        }
+                    )
+                )
+                put("playlistId", "WL")
+                put("actions", JSONArray().put(actionObj))
+            }
+            val rb = Request.Builder()
+                .url("https://www.youtube.com/youtubei/v1/browse/edit_playlist?prettyPrint=false")
+                .post(payload.toString().toRequestBody(JSON_MEDIA))
+                .header("User-Agent", NetworkClient.USER_AGENT)
+                .header("Content-Type", "application/json")
+                .header("Cookie", forceRuPrefCookie(cookie))
+                .header("Authorization", hash)
+                .header("Origin", "https://www.youtube.com")
+                .header("X-Origin", "https://www.youtube.com")
+                .header("X-Goog-AuthUser", "0")
+                .header("X-YouTube-Bootstrap-Logged-In", "true")
+                .header("X-YouTube-Client-Name", "1")
+                .header("X-YouTube-Client-Version", WEB_VERSION)
+            YouTubeAuthManager.getActivePageId()?.let { rb.header("X-Goog-PageId", it) }
+            NetworkClient.okHttpClient.newCall(rb.build()).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                val ok = resp.isSuccessful && !raw.contains("STATUS_FAILED", true) && !raw.contains("\"error\"", true)
+                NetworkClient.log("YT Смотреть позже (add=$add) $videoId: HTTP ${resp.code} ok=$ok")
+                ok
+            }
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    fun onLocalPlaybackProgress(videoUrl: String, positionSec: Float, durationSec: Float) {
+        if (!YouTubeAuthManager.isLoggedIn() || videoUrl.startsWith("file://")) return
+        val vid = InnerTubeFallback.extractVideoId(videoUrl) ?: return
+        val now = System.currentTimeMillis()
+        val existing = trackingSessions[vid]
+        if (existing != null && existing.playbackSent) {
+            val dt = now - existing.lastPingMs
+            val dPos = kotlin.math.abs(positionSec - existing.lastPosSec)
+            if (dt < 22_000L && dPos < 18f) return
+        }
+        syncScope.launch {
+            try {
+                var session = trackingSessions[vid]
+                if (session == null) {
+                    if (!trackingFetching.add(vid)) return@launch
+                    try {
+                        val root = postInnerTube(endpoint = "player", browseId = null, videoId = vid, continuation = null)
+                        val pt = root.optJSONObject("playbackTracking") ?: return@launch
+                        val pbUrl = pt.optJSONObject("videostatsPlaybackUrl")?.optString("baseUrl", "")?.trim().orEmpty()
+                        val wtUrl = pt.optJSONObject("videostatsWatchtimeUrl")?.optString("baseUrl", "")?.trim().orEmpty()
+                        if (pbUrl.isBlank() && wtUrl.isBlank()) return@launch
+                        if (trackingSessions.size > 20) trackingSessions.clear()
+                        session = PlaybackTrackSession(
+                            videoId = vid,
+                            cpn = randomCpn(),
+                            playbackUrl = pbUrl,
+                            watchtimeUrl = wtUrl,
+                            startedAtMs = System.currentTimeMillis()
+                        )
+                        trackingSessions[vid] = session
+                    } finally {
+                        trackingFetching.remove(vid)
+                    }
+                }
+                val s = session ?: return@launch
+                val cookie = YouTubeAuthManager.getCookieString() ?: return@launch
+                val hash = YouTubeAuthManager.buildSapisidHash("https://www.youtube.com") ?: return@launch
+                val reg = AppSettings.contentRegion.value.ifBlank { "RU" }
+                val rtSec = ((System.currentTimeMillis() - s.startedAtMs) / 1000.0).coerceAtLeast(1.0)
+                val safeLen = durationSec.coerceAtLeast(positionSec).coerceAtLeast(1f)
+                fun fireStatGet(url: String) {
+                    val rb = Request.Builder()
+                        .url(url)
+                        .get()
+                        .header("User-Agent", NetworkClient.USER_AGENT)
+                        .header("Cookie", forceRuPrefCookie(cookie))
+                        .header("Authorization", hash)
+                        .header("Origin", "https://www.youtube.com")
+                        .header("Referer", "https://www.youtube.com/watch?v=$vid")
+                        .header("X-Goog-AuthUser", "0")
+                    YouTubeAuthManager.getActivePageId()?.let { rb.header("X-Goog-PageId", it) }
+                    NetworkClient.okHttpClient.newCall(rb.build()).execute().close()
+                }
+                if (!s.playbackSent && s.playbackUrl.startsWith("http")) {
+                    val sep = if (s.playbackUrl.contains("?")) "&" else "?"
+                    val pbFull = "${s.playbackUrl}${sep}cpn=${s.cpn}&ver=2&c=WEB&cver=$WEB_VERSION&hl=ru&cr=$reg&ns=yt&el=detailpage&rt=${String.format(java.util.Locale.US, "%.3f", rtSec)}&len=${String.format(java.util.Locale.US, "%.3f", safeLen)}"
+                    fireStatGet(pbFull)
+                    s.playbackSent = true
+                }
+                if (s.watchtimeUrl.startsWith("http") && positionSec >= 1f) {
+                    val stSec = s.lastPosSec.coerceIn(0f, positionSec)
+                    val sep = if (s.watchtimeUrl.contains("?")) "&" else "?"
+                    val wtFull = "${s.watchtimeUrl}${sep}cpn=${s.cpn}&ver=2&c=WEB&cver=$WEB_VERSION&hl=ru&cr=$reg&ns=yt&el=detailpage&state=playing&st=${String.format(java.util.Locale.US, "%.3f", stSec)}&et=${String.format(java.util.Locale.US, "%.3f", positionSec)}&cmt=${String.format(java.util.Locale.US, "%.3f", positionSec)}&rt=${String.format(java.util.Locale.US, "%.3f", rtSec)}&len=${String.format(java.util.Locale.US, "%.3f", safeLen)}&final=0"
+                    fireStatGet(wtFull)
+                    s.lastPosSec = positionSec
+                    s.lastPingMs = System.currentTimeMillis()
+                }
+            } catch (_: Throwable) {
+            }
+        }
     }
 }

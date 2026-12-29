@@ -1178,12 +1178,10 @@ private fun ProfileUsageStatsCard(modifier: Modifier = Modifier) {
                     )
                     Spacer(modifier = Modifier.width(7.dp))
                     Text(
-                        text = "СТАТИСТИКА // КЛИЕНТ",
+                        text = "Статистика",
                         color = NothingColors.White,
-                        fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 11.sp,
-                        letterSpacing = 1.2.sp
+                        fontSize = 15.sp
                     )
                 }
                 Text(

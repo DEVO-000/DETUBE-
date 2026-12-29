@@ -103,7 +103,7 @@ object GoogleSyncApi {
             }
         }
 
-        val req = Request.Builder()
+        val rb = Request.Builder()
             .url("https://www.youtube.com/youtubei/v1/browse?prettyPrint=false")
             .post(payload.toString().toRequestBody(JSON_MEDIA))
             .header("User-Agent", NetworkClient.USER_AGENT)
@@ -114,11 +114,13 @@ object GoogleSyncApi {
             .header("Origin", "https://www.youtube.com")
             .header("X-Origin", "https://www.youtube.com")
             .header("X-Goog-AuthUser", "0")
+            .header("X-YouTube-Bootstrap-Logged-In", "true")
             .header("X-YouTube-Client-Name", "1")
             .header("X-YouTube-Client-Version", WEB_CLIENT_VERSION)
-            .build()
+        YouTubeAuthManager.getActivePageId()?.let { rb.header("X-Goog-PageId", it) }
+        val req = rb.build()
 
-        return NetworkClient.probeHttpClient.newCall(req).execute().use { resp ->
+        return NetworkClient.okHttpClient.newCall(req).execute().use { resp ->
             val raw = resp.body?.string().orEmpty()
             if (!resp.isSuccessful || !raw.startsWith("{")) null else JSONObject(raw)
         }
@@ -136,7 +138,7 @@ object GoogleSyncApi {
                         if (root != null) {
                             extractChannelsRecursive(root, collected, 0)
                         }
-                        if (collected.size >= 12) break
+                        if (collected.isNotEmpty()) break
                     }
                     val list = collected.values.toList()
                     if (list.isNotEmpty()) {
@@ -181,7 +183,7 @@ object GoogleSyncApi {
                         )
                         put("channelIds", JSONArray().put(channelId))
                     }
-                    val req = Request.Builder()
+                    val rb = Request.Builder()
                         .url(endpoint)
                         .post(payload.toString().toRequestBody(JSON_MEDIA))
                         .header("User-Agent", NetworkClient.USER_AGENT)
@@ -191,10 +193,12 @@ object GoogleSyncApi {
                         .header("Origin", "https://www.youtube.com")
                         .header("X-Origin", "https://www.youtube.com")
                         .header("X-Goog-AuthUser", "0")
+                        .header("X-YouTube-Bootstrap-Logged-In", "true")
                         .header("X-YouTube-Client-Name", "1")
                         .header("X-YouTube-Client-Version", WEB_CLIENT_VERSION)
-                        .build()
-                    NetworkClient.probeHttpClient.newCall(req).execute().use { resp ->
+                    YouTubeAuthManager.getActivePageId()?.let { rb.header("X-Goog-PageId", it) }
+                    val req = rb.build()
+                    NetworkClient.okHttpClient.newCall(req).execute().use { resp ->
                         val body = resp.body?.string().orEmpty()
                         val ok = resp.isSuccessful && !body.contains("\"error\"", ignoreCase = true)
                         NetworkClient.log("Подписка ($subscribe) $channelId: HTTP ${resp.code} ok=$ok")
@@ -432,7 +436,7 @@ object GoogleSyncApi {
         out: LinkedHashMap<String, SubscribedChannel>,
         depth: Int
     ) {
-        if (node == null || depth > 26 || out.size >= 80) return
+        if (node == null || depth > 26 || out.size >= 250) return
         when (node) {
             is JSONObject -> {
                 val chObj = node.optJSONObject("channelRenderer")

@@ -18,7 +18,8 @@ data class SavedGoogleAccount(
     val handle: String,
     val avatarUrl: String?,
     val cookie: String,
-    val addedAtMs: Long
+    val addedAtMs: Long,
+    val pageId: String = ""
 )
 
 object YouTubeAuthManager {
@@ -211,12 +212,62 @@ object YouTubeAuthManager {
         return true
     }
 
+    fun getActivePageId(): String? = _activeAccount.value?.pageId?.trim()?.takeIf { it.isNotBlank() }
+
     @Synchronized
-    fun updateActiveAccountProfile(name: String, handle: String, avatarUrl: String?) {
+    fun mergeResponseCookies(setCookieHeaders: List<String>) {
+        if (setCookieHeaders.isEmpty()) return
+        val active = _activeAccount.value ?: return
+        val currentMap = LinkedHashMap<String, String>()
+        for (part in active.cookie.split(";")) {
+            val eq = part.indexOf('=')
+            if (eq > 0) {
+                val k = part.substring(0, eq).trim()
+                val v = part.substring(eq + 1).trim()
+                if (k.isNotEmpty() && v.isNotEmpty()) currentMap[k] = v
+            }
+        }
+        var changed = false
+        var authChanged = false
+        for (header in setCookieHeaders) {
+            val pair = header.substringBefore(';').trim()
+            val eq = pair.indexOf('=')
+            if (eq <= 0) continue
+            val k = pair.substring(0, eq).trim()
+            val v = pair.substring(eq + 1).trim()
+            if (k.isEmpty() || v.isEmpty() || v.equals("deleted", true) || v == "\"\"") continue
+            if (header.contains("Max-Age=0", true)) continue
+            if (currentMap[k] != v) {
+                currentMap[k] = v
+                changed = true
+                if (k.startsWith("__Secure-") || k.contains("SID", true) || k == "LOGIN_INFO") {
+                    authChanged = true
+                }
+            }
+        }
+        if (!changed) return
+        val merged = currentMap.entries.joinToString("; ") { "${it.key}=${it.value}" }
+        val updated = active.copy(cookie = merged)
+        val currentList = _accounts.value.toMutableList()
+        val idx = currentList.indexOfFirst { it.id == active.id }
+        if (idx >= 0) {
+            currentList[idx] = updated
+            _accounts.value = currentList
+            _activeAccount.value = updated
+            if (authChanged) {
+                persistAccounts()
+                syncLegacyCookiePref(merged)
+            }
+        }
+    }
+
+    @Synchronized
+    fun updateActiveAccountProfile(name: String, handle: String, avatarUrl: String?, pageId: String? = null) {
         val curId = _activeAccountId.value ?: return
         val cleanName = name.trim()
         val cleanHandle = handle.trim()
-        if (cleanName.isBlank() && cleanHandle.isBlank() && avatarUrl.isNullOrBlank()) return
+        val cleanPageId = pageId?.trim().orEmpty()
+        if (cleanName.isBlank() && cleanHandle.isBlank() && avatarUrl.isNullOrBlank() && cleanPageId.isBlank()) return
         val currentList = _accounts.value.toMutableList()
         val idx = currentList.indexOfFirst { it.id == curId }
         if (idx < 0) return
@@ -224,7 +275,8 @@ object YouTubeAuthManager {
         val next = old.copy(
             name = cleanName.ifBlank { old.name },
             handle = cleanHandle.ifBlank { old.handle },
-            avatarUrl = avatarUrl?.takeIf { it.isNotBlank() } ?: old.avatarUrl
+            avatarUrl = avatarUrl?.takeIf { it.isNotBlank() } ?: old.avatarUrl,
+            pageId = cleanPageId.ifBlank { old.pageId }
         )
         currentList[idx] = next
         // Убираем возможный дубликат того же канала по handle
@@ -349,6 +401,7 @@ object YouTubeAuthManager {
                 put("avatar", a.avatarUrl ?: "")
                 put("cookie", a.cookie)
                 put("ts", a.addedAtMs)
+                put("pageId", a.pageId)
             })
         }
         val enc = SecureStorage.encryptOrNull(arr.toString())
@@ -379,7 +432,8 @@ object YouTubeAuthManager {
                         handle = o.optString("handle", ""),
                         avatarUrl = o.optString("avatar", "").takeIf { it.isNotBlank() },
                         cookie = ck,
-                        addedAtMs = o.optLong("ts", 0L)
+                        addedAtMs = o.optLong("ts", 0L),
+                        pageId = o.optString("pageId", "").trim()
                     )
                 )
             }

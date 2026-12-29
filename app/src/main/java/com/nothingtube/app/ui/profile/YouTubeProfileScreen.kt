@@ -112,6 +112,8 @@ fun YouTubeProfileScreen(
     val savedAccounts by YouTubeAuthManager.accounts.collectAsState()
     val activeAccount by YouTubeAuthManager.activeAccount.collectAsState()
     val usageStats by UsageStatsManager.stats.collectAsState()
+    val watchLaterList by UserLibraryManager.watchLater.collectAsState()
+    val likedList by UserLibraryManager.likedVideos.collectAsState()
     val watchLaterKeys by UserLibraryManager.watchLaterKeys.collectAsState()
     val videoReactions by WatchHistoryManager.videoReactions.collectAsState()
 
@@ -163,16 +165,19 @@ fun YouTubeProfileScreen(
     }
     val avatarUrl = activeAccount?.avatarUrl
 
-    val localWatchLater = remember(historyVideos, watchLaterKeys) {
-        historyVideos.filter { WatchHistoryManager.canonicalKey(it.url) in watchLaterKeys }
+    val localWatchLater = remember(watchLaterList, historyVideos, watchLaterKeys) {
+        if (watchLaterList.isNotEmpty()) watchLaterList
+        else historyVideos.filter { WatchHistoryManager.canonicalKey(it.url) in watchLaterKeys }
     }
-    val localLiked = remember(historyVideos, videoReactions) {
-        historyVideos.filter {
+    val localLiked = remember(likedList, historyVideos, videoReactions) {
+        if (likedList.isNotEmpty()) likedList
+        else historyVideos.filter {
             val k = WatchHistoryManager.canonicalKey(it.url)
             val vid = InnerTubeFallback.extractVideoId(it.url)
             (videoReactions[k] ?: vid?.let { id -> videoReactions[id] } ?: 0) == 1
         }
     }
+    val effectiveLikedCount = maxOf(likedCount, localLiked.size)
     val watchLaterThumb = localWatchLater.firstOrNull()?.thumbnailUrl ?: historyVideos.firstOrNull()?.thumbnailUrl
     val likedThumb = localLiked.firstOrNull()?.thumbnailUrl ?: historyVideos.getOrNull(1)?.thumbnailUrl ?: historyVideos.firstOrNull()?.thumbnailUrl
 
@@ -550,7 +555,7 @@ fun YouTubeProfileScreen(
             item {
                 YtLibraryShelfRow(
                     title = "Понравившиеся",
-                    subtitle = if (likedCount <= 0) "Ограниченный доступ" else "Ограниченный доступ • $likedCount",
+                    subtitle = if (effectiveLikedCount <= 0) "Ограниченный доступ" else "Ограниченный доступ • $effectiveLikedCount",
                     thumbUrl = likedThumb,
                     badgeIcon = Icons.Rounded.ThumbUp,
                     primaryFg = primaryFg,

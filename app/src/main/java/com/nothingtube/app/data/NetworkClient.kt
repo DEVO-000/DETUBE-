@@ -109,6 +109,12 @@ object NetworkClient {
                     val ms = (System.nanoTime() - started) / 1_000_000L
                     totalLatencyMs.addAndGet(ms)
                     timedRequests.incrementAndGet()
+                    if (isYtHost && YouTubeAuthManager.isLoggedIn()) {
+                        val setCookies = resp.headers("Set-Cookie")
+                        if (setCookies.isNotEmpty()) {
+                            YouTubeAuthManager.mergeResponseCookies(setCookies)
+                        }
+                    }
                     if (resp.isSuccessful && !isInternalProbe && isBypassHost) {
                         DpiAutoReconnect.onYouTubeSuccess()
                     } else if (!resp.isSuccessful && resp.code != 404) {

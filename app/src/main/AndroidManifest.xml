@@ -38,6 +38,7 @@
             android:hardwareAccelerated="true"
             android:launchMode="singleTask"
             android:supportsPictureInPicture="true"
+            android:windowSoftInputMode="adjustResize"
             android:theme="@style/Theme.NothingTube">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
