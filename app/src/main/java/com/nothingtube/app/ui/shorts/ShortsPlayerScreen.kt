@@ -21,6 +21,22 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.hls.HlsMediaSource
+import androidx.media3.exoplayer.source.MergingMediaSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -194,7 +210,15 @@ private class ShortsPreloadPool(
         "/youtubei/v1/browse",
         "/youtubei/v1/feedback",
         "/pcs/activeview",
-        "/generate_204"
+        "/generate_204",
+        "/youtubei/v1/reel",
+        "/youtubei/v1/account",
+        "/youtubei/v1/notification",
+        "/youtubei/v1/updated_metadata",
+        "/youtubei/v1/att/",
+        "/api/timedtext",
+        "play.google.com/log",
+        "gstatic.com/cv/"
     )
 
     private fun triggerPendingPreloadNow() {
@@ -239,7 +263,7 @@ private class ShortsPreloadPool(
                     }
                 }
                 pendingPreloadTask = task
-                mainHandler.postDelayed(task, 650L)
+                mainHandler.postDelayed(task, 140L)
             }
         }
 
@@ -493,6 +517,7 @@ private class ShortsPreloadPool(
 }
 
 @OptIn(ExperimentalFoundationApi::class)
+@androidx.annotation.OptIn(UnstableApi::class)
 @Composable
 fun ShortsPlayerScreen(
     items: List<VideoCardItem>,
@@ -535,6 +560,115 @@ fun ShortsPlayerScreen(
     var commentsLoading by remember { mutableStateOf(false) }
     var commentsLoadingMore by remember { mutableStateOf(false) }
     var commentsError by remember { mutableStateOf<String?>(null) }
+    val webFallbackIds = remember { mutableStateMapOf<String, Boolean>() }
+    val forceWebShorts by com.nothingtube.app.data.DevModeManager.forceWebPlayer.collectAsState()
+    var activeExoVideoId by remember { mutableStateOf<String?>(null) }
+    var activeExoResizeMode by remember { mutableStateOf(AspectRatioFrameLayout.RESIZE_MODE_ZOOM) }
+
+    val shortsExoPlayer = remember {
+        val audioAttrs = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build()
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(6_000, 18_000, 200, 800)
+            .setBackBuffer(4_000, true)
+            .setPrioritizeTimeOverSizeThresholds(true)
+            .build()
+        ExoPlayer.Builder(context)
+            .setLoadControl(loadControl)
+            .setAudioAttributes(audioAttrs, true)
+            .setHandleAudioBecomingNoisy(true)
+            .build()
+            .apply {
+                repeatMode = Player.REPEAT_MODE_ONE
+                playWhenReady = true
+            }
+    }
+
+    DisposableEffect(shortsExoPlayer) {
+        val listener = object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                val vid = activeExoVideoId ?: return
+                val prev = statesMap[vid] ?: ShortPlaybackState()
+                statesMap[vid] = prev.copy(
+                    isReady = prev.isReady || playbackState == Player.STATE_READY,
+                    isBuffering = playbackState == Player.STATE_BUFFERING,
+                    isPlaying = shortsExoPlayer.isPlaying
+                )
+            }
+
+            override fun onRenderedFirstFrame() {
+                val vid = activeExoVideoId ?: return
+                val prev = statesMap[vid] ?: ShortPlaybackState()
+                statesMap[vid] = prev.copy(
+                    isReady = true,
+                    isBuffering = false,
+                    isPlaying = shortsExoPlayer.isPlaying
+                )
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                val vid = activeExoVideoId ?: return
+                val prev = statesMap[vid] ?: ShortPlaybackState()
+                statesMap[vid] = prev.copy(isPlaying = isPlaying)
+            }
+
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                if (videoSize.width > 0 && videoSize.height > 0) {
+                    activeExoResizeMode = if (videoSize.height >= videoSize.width) {
+                        AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                    } else {
+                        AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    }
+                }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                val vid = activeExoVideoId ?: return
+                com.nothingtube.app.data.NetworkClient.log("Shorts EXO ERR ($vid): ${error.errorCodeName} -> WebView")
+                try { shortsExoPlayer.stop() } catch (_: Throwable) {}
+                webFallbackIds[vid] = true
+            }
+        }
+        shortsExoPlayer.addListener(listener)
+        onDispose { shortsExoPlayer.removeListener(listener) }
+    }
+
+    LaunchedEffect(isMuted) {
+        shortsExoPlayer.volume = if (isMuted) 0f else 1f
+    }
+
+    LaunchedEffect(activeExoVideoId, webFallbackIds[activeExoVideoId], forceWebShorts) {
+        val vid = activeExoVideoId ?: return@LaunchedEffect
+        if (forceWebShorts || webFallbackIds[vid] == true) return@LaunchedEffect
+        while (activeExoVideoId == vid && !forceWebShorts && webFallbackIds[vid] != true) {
+            val durMs = shortsExoPlayer.duration
+            val posMs = shortsExoPlayer.currentPosition.coerceAtLeast(0L)
+            val durSec = if (durMs > 0L && durMs != C.TIME_UNSET) durMs / 1000f else 0f
+            val curSec = posMs / 1000f
+            val ready = shortsExoPlayer.playbackState == Player.STATE_READY || curSec > 0.05f
+            val buf = shortsExoPlayer.playbackState == Player.STATE_BUFFERING
+            val playing = shortsExoPlayer.isPlaying
+            val prev = statesMap[vid]
+            if (prev == null ||
+                prev.isReady != ready ||
+                prev.isPlaying != playing ||
+                prev.isBuffering != buf ||
+                kotlin.math.abs(prev.durationSec - durSec) >= 0.4f ||
+                kotlin.math.abs(prev.currentSec - curSec) >= 0.18f
+            ) {
+                statesMap[vid] = (prev ?: ShortPlaybackState()).copy(
+                    isReady = ready || (prev?.isReady == true && durSec > 0f),
+                    isPlaying = playing,
+                    isBuffering = buf,
+                    currentSec = curSec,
+                    durationSec = durSec
+                )
+            }
+            delay(200L)
+        }
+    }
 
     val pool = remember {
         ShortsPreloadPool(
@@ -573,6 +707,7 @@ fun ShortsPlayerScreen(
 
     DisposableEffect(Unit) {
         onDispose {
+            try { shortsExoPlayer.release() } catch (_: Throwable) {}
             pool.releaseAll()
         }
     }
@@ -622,12 +757,12 @@ fun ShortsPlayerScreen(
         statusToast = "Поиск потока для скачивания..."
         scope.launch {
             try {
+                val cachedQs = YouTubeRepository.getCachedStream(item.url)?.qualities.orEmpty()
                 val webQs = pool.getExtractedStreams(videoId)
-                val chosen = webQs.firstOrNull { it.height in 480..1080 }
-                    ?: webQs.firstOrNull()
-                    ?: YouTubeRepository.loadStreamDetails(item.url).qualities.let { qs ->
-                        qs.firstOrNull { it.height in 480..1080 } ?: qs.firstOrNull()
-                    }
+                val allQs = cachedQs.ifEmpty { webQs }.ifEmpty { YouTubeRepository.loadStreamDetails(item.url).qualities }
+                val chosen = allQs.firstOrNull { it.height in 480..1080 }
+                    ?: allQs.firstOrNull { it.height >= 144 }
+                    ?: allQs.firstOrNull()
                 if (chosen != null) {
                     VideoDownloadManager.startDownload(
                         context = context,
@@ -694,9 +829,97 @@ fun ShortsPlayerScreen(
                 pool.setScrolling(pagerState.isScrollInProgress)
             }
 
-            LaunchedEffect(pagerState.currentPage, items.size) {
+            val activeShortItemNow = items.getOrNull(pagerState.currentPage)
+            val activeShortVidNow = activeShortItemNow?.let { InnerTubeFallback.extractVideoId(it.url) ?: it.id }
+            val activeUsesWebNow = activeShortVidNow != null && (forceWebShorts || webFallbackIds[activeShortVidNow] == true)
+            LaunchedEffect(activeShortVidNow, activeUsesWebNow, items.size) {
+                if (activeUsesWebNow) {
+                    try { shortsExoPlayer.stop() } catch (_: Throwable) {}
+                    pool.syncWindow(pagerState.currentPage, items)
+                }
+            }
+
+            LaunchedEffect(pagerState.currentPage, items.size, forceWebShorts) {
                 val cur = pagerState.currentPage
-                pool.syncWindow(cur, items)
+                val curItem = items.getOrNull(cur)
+                val curVid = curItem?.let { InnerTubeFallback.extractVideoId(it.url) ?: it.id }
+                activeExoVideoId = curVid
+                if (!forceWebShorts) {
+                    for (off in 1..2) {
+                        items.getOrNull(cur + off)?.url?.let { YouTubeRepository.prefetchStreamAsync(it) }
+                    }
+                }
+                if (curItem != null && curVid != null) {
+                    if (forceWebShorts || webFallbackIds[curVid] == true) {
+                        try { shortsExoPlayer.stop() } catch (_: Throwable) {}
+                        pool.syncWindow(cur, items)
+                    } else {
+                        pool.pauseAll()
+                        try {
+                            shortsExoPlayer.stop()
+                            shortsExoPlayer.clearMediaItems()
+                            shortsExoPlayer.setPlaybackSpeed(1f)
+                            shortsExoPlayer.volume = if (isMuted) 0f else 1f
+                        } catch (_: Throwable) {
+                        }
+                        statesMap[curVid] = ShortPlaybackState(isReady = false, isPlaying = false, isBuffering = true)
+                        val details = try {
+                            YouTubeRepository.getCachedStream(curItem.url)
+                                ?: withTimeoutOrNull(6_500L) { YouTubeRepository.loadStreamDetails(curItem.url) }
+                        } catch (ce: CancellationException) {
+                            throw ce
+                        } catch (_: Throwable) {
+                            null
+                        }
+                        if (details != null) {
+                            val oldM = ruMetaMap[curVid]
+                            ruMetaMap[curVid] = VideoRuMeta(
+                                title = details.title.ifBlank { oldM?.title.orEmpty() },
+                                author = details.channel.ifBlank { oldM?.author.orEmpty() },
+                                channelId = details.channelUrl?.substringAfterLast('/')?.takeIf { it.startsWith("UC") } ?: oldM?.channelId.orEmpty(),
+                                viewCount = oldM?.viewCount ?: -1L,
+                                likeCount = if (details.likeCount >= 0L) details.likeCount else (oldM?.likeCount ?: -1L),
+                                uploadDate = oldM?.uploadDate.orEmpty(),
+                                description = details.description.ifBlank { oldM?.description.orEmpty() }
+                            )
+                            val playable = details.qualities.filter { it.height >= 144 && (!it.isVideoOnly || !it.audioUrl.isNullOrBlank()) }
+                            val chosen = playable.firstOrNull { !it.isHls && it.height in 480..1080 }
+                                ?: playable.firstOrNull { !it.isHls }
+                                ?: playable.firstOrNull()
+                            val hlsFallback = details.hlsUrl?.takeIf { it.isNotBlank() }
+                            if (chosen != null || hlsFallback != null) {
+                                try {
+                                    val ua = chosen?.userAgent ?: details.streamUserAgent
+                                    val dsFactory = OkHttpDataSource.Factory(com.nothingtube.app.data.NetworkClient.streamingHttpClient)
+                                        .setUserAgent(ua)
+                                    val src = when {
+                                        chosen != null && !chosen.isHls && chosen.isVideoOnly && !chosen.audioUrl.isNullOrBlank() -> {
+                                            val vSrc = ProgressiveMediaSource.Factory(dsFactory).createMediaSource(MediaItem.fromUri(chosen.videoUrl))
+                                            val aSrc = ProgressiveMediaSource.Factory(dsFactory).createMediaSource(MediaItem.fromUri(chosen.audioUrl))
+                                            MergingMediaSource(vSrc, aSrc)
+                                        }
+                                        chosen != null && !chosen.isHls -> {
+                                            ProgressiveMediaSource.Factory(dsFactory).createMediaSource(MediaItem.fromUri(chosen.videoUrl))
+                                        }
+                                        else -> {
+                                            val u = chosen?.videoUrl ?: hlsFallback!!
+                                            HlsMediaSource.Factory(dsFactory).createMediaSource(MediaItem.fromUri(u))
+                                        }
+                                    }
+                                    shortsExoPlayer.setMediaSource(src)
+                                    shortsExoPlayer.prepare()
+                                    shortsExoPlayer.playWhenReady = true
+                                } catch (_: Throwable) {
+                                    webFallbackIds[curVid] = true
+                                }
+                            } else {
+                                webFallbackIds[curVid] = true
+                            }
+                        } else {
+                            webFallbackIds[curVid] = true
+                        }
+                    }
+                }
                 if (cur >= items.size - 6) {
                     onNeedMore()
                 }
@@ -811,36 +1034,62 @@ fun ShortsPlayerScreen(
                         .then(if (adaptiveShorts.isFoldOrTablet) Modifier.widthIn(max = 460.dp).fillMaxWidth().clip(RoundedCornerShape(24.dp)) else Modifier.fillMaxWidth())
                         .background(Color.Black)
                 ) {
-                    AndroidView(
-                        factory = { ctx ->
-                            FrameLayout(ctx).apply {
-                                layoutParams = ViewGroup.LayoutParams(
-                                    ViewGroup.LayoutParams.MATCH_PARENT,
-                                    ViewGroup.LayoutParams.MATCH_PARENT
-                                )
-                            }
-                        },
-                        update = { host ->
-                            val child = pool.getOrCreateContainer(videoId)
-                            if (child.parent !== host) {
-                                (child.parent as? ViewGroup)?.removeView(child)
-                                host.removeAllViews()
-                                host.addView(
-                                    child,
-                                    FrameLayout.LayoutParams(
+                    val useWebForPage = forceWebShorts || webFallbackIds[videoId] == true
+                    val isCurrentPage = pagerState.currentPage == pageIndex
+                    if (!useWebForPage) {
+                        if (isCurrentPage) {
+                            AndroidView(
+                                factory = { ctx ->
+                                    PlayerView(ctx).apply {
+                                        layoutParams = ViewGroup.LayoutParams(
+                                            ViewGroup.LayoutParams.MATCH_PARENT,
+                                            ViewGroup.LayoutParams.MATCH_PARENT
+                                        )
+                                        useController = false
+                                        setShutterBackgroundColor(AndroidColor.BLACK)
+                                        resizeMode = activeExoResizeMode
+                                        player = shortsExoPlayer
+                                    }
+                                },
+                                update = { pv ->
+                                    if (pv.player !== shortsExoPlayer) pv.player = shortsExoPlayer
+                                    if (pv.resizeMode != activeExoResizeMode) pv.resizeMode = activeExoResizeMode
+                                },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    } else {
+                        AndroidView(
+                            factory = { ctx ->
+                                FrameLayout(ctx).apply {
+                                    layoutParams = ViewGroup.LayoutParams(
                                         ViewGroup.LayoutParams.MATCH_PARENT,
                                         ViewGroup.LayoutParams.MATCH_PARENT
                                     )
-                                )
-                            }
-                        },
-                        modifier = Modifier.fillMaxSize()
-                    )
+                                }
+                            },
+                            update = { host ->
+                                val child = pool.getOrCreateContainer(videoId)
+                                if (child.parent !== host) {
+                                    (child.parent as? ViewGroup)?.removeView(child)
+                                    host.removeAllViews()
+                                    host.addView(
+                                        child,
+                                        FrameLayout.LayoutParams(
+                                            ViewGroup.LayoutParams.MATCH_PARENT,
+                                            ViewGroup.LayoutParams.MATCH_PARENT
+                                        )
+                                    )
+                                }
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
 
                     androidx.compose.animation.AnimatedVisibility(
-                        visible = !st.isReady,
-                        enter = fadeIn(tween(150)),
-                        exit = fadeOut(tween(180)),
+                        visible = !st.isReady || (!useWebForPage && !isCurrentPage),
+                        enter = fadeIn(tween(120)),
+                        exit = fadeOut(tween(160)),
                         modifier = Modifier.fillMaxSize()
                     ) {
                         Box(
@@ -863,11 +1112,13 @@ fun ShortsPlayerScreen(
                                     modifier = Modifier.fillMaxSize()
                                 )
                             }
-                            CircularProgressIndicator(
-                                color = NothingColors.Red,
-                                strokeWidth = 2.5.dp,
-                                modifier = Modifier.size(34.dp)
-                            )
+                            if (isCurrentPage) {
+                                CircularProgressIndicator(
+                                    color = if (isYtShorts) Color(0xFFFF0033) else Color.White,
+                                    strokeWidth = 2.5.dp,
+                                    modifier = Modifier.size(34.dp)
+                                )
+                            }
                         }
                     }
 
@@ -876,7 +1127,7 @@ fun ShortsPlayerScreen(
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(bottom = overlayBottomPad)
-                            .pointerInput(videoId) {
+                            .pointerInput(videoId, useWebForPage) {
                                 detectTapGestures(
                                     onPress = {
                                         var boosted = false
@@ -884,18 +1135,24 @@ fun ShortsPlayerScreen(
                                             delay(360L)
                                             boosted = true
                                             isSpeedBoost = true
-                                            pool.setRate(videoId, 2f)
+                                            if (useWebForPage) pool.setRate(videoId, 2f) else shortsExoPlayer.setPlaybackSpeed(2f)
                                         }
                                         tryAwaitRelease()
                                         boostJob.cancel()
                                         if (boosted) {
                                             isSpeedBoost = false
-                                            pool.setRate(videoId, 1f)
+                                            if (useWebForPage) pool.setRate(videoId, 1f) else shortsExoPlayer.setPlaybackSpeed(1f)
                                         }
                                     },
                                     onTap = {
-                                        pool.togglePlay(videoId)
-                                        centerPulseIcon = if (st.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow
+                                        if (useWebForPage) {
+                                            pool.togglePlay(videoId)
+                                            centerPulseIcon = if (st.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow
+                                        } else {
+                                            val nextPlay = !shortsExoPlayer.playWhenReady
+                                            shortsExoPlayer.playWhenReady = nextPlay
+                                            centerPulseIcon = if (nextPlay) Icons.Rounded.PlayArrow else Icons.Rounded.Pause
+                                        }
                                         centerPulseTint = Color.White
                                     },
                                     onDoubleTap = {
@@ -1086,6 +1343,7 @@ fun ShortsPlayerScreen(
                                 fontSize = 14.sp,
                                 borderColor = Color(0x55FFFFFF),
                                 modifier = Modifier.clickable {
+                                    shortsExoPlayer.playWhenReady = false
                                     pool.pauseAll()
                                     onOpenChannel(resolvedChUrl, resolvedAuthor, item.avatarUrl, item.url)
                                 }
@@ -1102,6 +1360,7 @@ fun ShortsPlayerScreen(
                                 modifier = Modifier
                                     .weight(1f, fill = false)
                                     .clickable {
+                                        shortsExoPlayer.playWhenReady = false
                                         pool.pauseAll()
                                         onOpenChannel(resolvedChUrl, resolvedAuthor, item.avatarUrl, item.url)
                                     }
@@ -1190,7 +1449,7 @@ fun ShortsPlayerScreen(
                             dragSec = frac * safeMax
                         },
                         onDragEnd = {
-                            pool.seekTo(videoId, dragSec)
+                            if (useWebForPage) pool.seekTo(videoId, dragSec) else shortsExoPlayer.seekTo((dragSec * 1000f).toLong())
                             isDragging = false
                         },
                         modifier = Modifier
@@ -1328,6 +1587,7 @@ fun ShortsPlayerScreen(
                     },
                     onOpenAuthor = {
                         descSheetVideoId = null
+                        shortsExoPlayer.playWhenReady = false
                         pool.pauseAll()
                         onOpenChannel(itm.channelUrl, itm.channel, itm.avatarUrl, itm.url)
                     },
@@ -1396,6 +1656,7 @@ fun ShortsPlayerScreen(
                     onRetry = { if (targetUrl.isNotBlank()) openCommentsFor(targetUrl) },
                     onOpenAuthorChannel = { chUrl, chName, chAvatar ->
                         commentsVideoUrl = null
+                        shortsExoPlayer.playWhenReady = false
                         pool.pauseAll()
                         onOpenChannel(chUrl, chName, chAvatar, targetUrl)
                     },
@@ -1823,5 +2084,5 @@ private const val SHORTS_JS =
     "window.__ntShTick=function(){if(window.__ntShScrolling)return;var p=getP(),v=getV();extractShMeta(p);if(!v)return;styleV(v);var isAd=!!document.querySelector('.ad-showing,.ad-interrupting');if(isAd&&isFinite(v.duration)&&v.duration>0){v.muted=true;v.currentTime=v.duration;}" +
     "if(window.__ntShortActive){if(!isAd&&!window.__ntShortUserPaused&&v.paused&&!document.hidden){playActive(v);}if(!isAd&&!window.__ntShortMuted&&v.muted&&!v.paused){v.muted=false;v.volume=1;}}else{if(!window.__ntShPrewarmed){if(v.readyState>=2){window.__ntShPrewarmed=true;pauseHard(v);try{v.currentTime=0;}catch(e){}}else if(v.paused){v.muted=true;v.play().catch(function(){});}}else if(!v.paused){pauseHard(v);}}" +
     "var cur=isFinite(v.currentTime)?v.currentTime:0;var dur=isFinite(v.duration)?v.duration:0;var ready=!isAd&&(v.readyState>=2||cur>0.05);var buf=!ready||(v.seeking||(!v.paused&&v.readyState<3));var playing=!v.paused&&!v.ended&&!buf;if(window.ShortBridge&&window.ShortBridge.onState){window.ShortBridge.onState(JSON.stringify({ready:ready,playing:playing,buffering:buf,cur:cur,dur:dur,cid:window.__ntShChanId||''}));}};" +
-    "function loop(){try{window.__ntShTick();}catch(e){}var delay=window.__ntShortActive?260:(window.__ntShPrewarmed?1500:450);setTimeout(loop,delay);}" +
+    "function loop(){try{window.__ntShTick();}catch(e){}var delay=window.__ntShortActive?180:(window.__ntShPrewarmed?1400:260);setTimeout(loop,delay);}" +
     "loop();}catch(e){}})();"

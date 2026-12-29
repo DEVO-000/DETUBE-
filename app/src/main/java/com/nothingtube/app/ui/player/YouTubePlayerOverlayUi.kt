@@ -225,6 +225,10 @@ internal fun YouTubeNativePlayerHud(
                     val startPos = down.position
                     var mode = 0
                     var curLevel = 0.5f
+                    var gestureAnchorY = startPos.y
+                    var gestureStartLevel = 0.5f
+                    var lastDragDir = 0
+                    var peakY = startPos.y
                     var totalDown = 0f
                     var zoomAccum = 1f
                     var zoomDone = false
@@ -302,12 +306,20 @@ internal fun YouTubeNativePlayerHud(
                                                 startPos.x > boxW * (1f - rFrac) -> if (curBrLeft) 2 else 1
                                                 else -> 3
                                             }
+                                            gestureAnchorY = ch.position.y
+                                            peakY = ch.position.y
+                                            lastDragDir = 0
                                             if (mode == 1) {
                                                 val a = act?.window?.attributes?.screenBrightness ?: -1f
-                                                curLevel = if (a in 0f..1f) a else 0.5f
+                                                val sysBr = try {
+                                                    android.provider.Settings.System.getInt(ctx.contentResolver, android.provider.Settings.System.SCREEN_BRIGHTNESS, 128) / 255f
+                                                } catch (_: Throwable) { 0.5f }
+                                                curLevel = if (a in 0f..1f) a else sysBr.coerceIn(0.05f, 1f)
+                                                gestureStartLevel = curLevel
                                             } else if (mode == 2) {
                                                 val maxV = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
                                                 curLevel = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maxV.toFloat()
+                                                gestureStartLevel = curLevel
                                             }
                                         } else {
                                             mode = 3
@@ -321,16 +333,34 @@ internal fun YouTubeNativePlayerHud(
                             when (mode) {
                                 1 -> {
                                     ch.consume()
-                                    curLevel = (curLevel - dY / (boxH.coerceAtLeast(220) * 0.85f)).coerceIn(0.04f, 1f)
-                                    act?.window?.let { w -> w.attributes = w.attributes.apply { screenBrightness = curLevel } }
-                                    curGestureOverlay("Яркость ${(curLevel * 100).toInt()}%", curLevel, true)
+                                    if (ch.pressed) {
+                                        val stepDir = when { dY < -1.5f -> -1; dY > 1.5f -> 1; else -> 0 }
+                                        val ignoreLiftDrift = lastDragDir != 0 && stepDir != 0 && stepDir != lastDragDir && kotlin.math.abs(ch.position.y - peakY) < 16f
+                                        if (!ignoreLiftDrift) {
+                                            if (stepDir != 0) {
+                                                lastDragDir = stepDir
+                                                peakY = ch.position.y
+                                            }
+                                            val span = (boxH.coerceAtLeast(220) * 0.85f)
+                                            curLevel = (gestureStartLevel + (gestureAnchorY - ch.position.y) / span).coerceIn(0.04f, 1f)
+                                            act?.window?.let { w ->
+                                                val lp = w.attributes
+                                                lp.screenBrightness = curLevel
+                                                w.attributes = lp
+                                            }
+                                            curGestureOverlay("Яркость ${(curLevel * 100).toInt()}%", curLevel, true)
+                                        }
+                                    }
                                 }
                                 2 -> {
                                     ch.consume()
-                                    curLevel = (curLevel - dY / (boxH.coerceAtLeast(220) * 0.85f)).coerceIn(0f, 1f)
-                                    val maxV = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-                                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, kotlin.math.round(curLevel * maxV).toInt().coerceIn(0, maxV), 0)
-                                    curGestureOverlay("Громкость ${(curLevel * 100).toInt()}%", curLevel, false)
+                                    if (ch.pressed) {
+                                        val span = (boxH.coerceAtLeast(220) * 0.85f)
+                                        curLevel = (gestureStartLevel + (gestureAnchorY - ch.position.y) / span).coerceIn(0f, 1f)
+                                        val maxV = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                                        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, kotlin.math.round(curLevel * maxV).toInt().coerceIn(0, maxV), 0)
+                                        curGestureOverlay("Громкость ${(curLevel * 100).toInt()}%", curLevel, false)
+                                    }
                                 }
                                 3 -> {
                                     totalDown = (totalDown + dY).coerceAtLeast(0f)

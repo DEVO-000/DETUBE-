@@ -578,7 +578,8 @@ fun SettingsScreen(
                     val st = AppUpdater.state.value
                     if (st.availableRelease != null) AppUpdater.openUpdateDialog()
                     else AppUpdater.checkForUpdates(context, manual = true)
-                }
+                },
+                onOpenDevConsole = { showDevConsole = true }
             )
 
             "appearance" -> {
@@ -607,8 +608,19 @@ fun SettingsScreen(
                 val avatarSpin by UiStyleExtras.avatarSpinEnabled.collectAsState()
                 val activeArgb = if (accentId == "custom") customArgb else AppSettings.accentColorArgb(accentId)
                 val hasWall = wallpaperPath.isNotBlank() && File(wallpaperPath).exists()
+                var appearanceTab by remember { mutableStateOf("style") }
 
                 SettingsSubPage(title = if (isTvSettings) "Оформление ТВ" else "Внешний вид", isYtMode = isYtMode, primaryFg = primaryFg, isLight = isLight, onBack = { page = "main" }) {
+                    if (!isYtMode && !isTvSettings) {
+                        item(key = "appearance_tabs") {
+                            SmoothSegmentedControl(
+                                options = listOf("style" to "Стиль", "colors" to "Цвета", "fx" to "Эффекты", "cards" to "Карточки"),
+                                selectedId = appearanceTab,
+                                onSelect = { appearanceTab = it }
+                            )
+                        }
+                    }
+                    if (isYtMode || isTvSettings || appearanceTab == "style") {
                     item {
                         GroupLabel(if (isTvSettings) "Режим экрана" else "Стиль и тема", sectionAccent, isYtMode)
                         AdaptiveGroupContainer(isYtMode, isLight) {
@@ -636,18 +648,6 @@ fun SettingsScreen(
                                     )
                                 }
                             }
-                            if (!isTvSettings && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-                                AdaptiveDivider(isYtMode, isLight, indented = false)
-                                AdaptiveSwitchRow(
-                                    title = "Цвета из обоев (Material You)",
-                                    subtitle = "Палитра акцента подстраивается под обои системы",
-                                    checked = dynColors,
-                                    primaryFg = primaryFg,
-                                    secondaryFg = secondaryFg,
-                                    accent = switchAccent,
-                                    onCheckedChange = { UiStyleExtras.setDynamicColorsEnabled(context, it) }
-                                )
-                            }
                             if (!isTvSettings) {
                                 AdaptiveDivider(isYtMode, isLight, indented = false)
                                 AdaptiveNavRow(Icons.Rounded.Tune, monoIconTint, "Панели и вкладки", "Порядок вкладок и позиция нижней панели", isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight, onClick = onOpenUiCustomizer)
@@ -663,7 +663,24 @@ fun SettingsScreen(
                                     primaryFg = primaryFg,
                                     secondaryFg = secondaryFg,
                                     accent = sectionAccent,
-                                    onIconChanged = { label -> statusNote = "Значок изменён на «$label»" }
+                                    onIconChanged = { label -> com.nothingtube.app.ui.components.GlassToastManager.show("Значок «$label» применён") }
+                                )
+                            }
+                        }
+                    }
+                    }
+                    if (isYtMode || isTvSettings || appearanceTab == "colors") {
+                    if (!isTvSettings && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                        item {
+                            AdaptiveGroupContainer(isYtMode, isLight) {
+                                AdaptiveSwitchRow(
+                                    title = "Цвета из обоев (Material You)",
+                                    subtitle = "Палитра акцента подстраивается под обои системы",
+                                    checked = dynColors,
+                                    primaryFg = primaryFg,
+                                    secondaryFg = secondaryFg,
+                                    accent = switchAccent,
+                                    onCheckedChange = { UiStyleExtras.setDynamicColorsEnabled(context, it) }
                                 )
                             }
                         }
@@ -674,26 +691,11 @@ fun SettingsScreen(
                             Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
                                 Text("Шрифт интерфейса", color = primaryFg, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                                 Spacer(modifier = Modifier.height(10.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                    listOf("default" to "Стандарт", "serif" to "Засечки", "mono" to "Моно").forEach { (id, lbl) ->
-                                        val sel = appFont == id
-                                        val pillBg = if (sel) sectionAccent.copy(alpha = if (isLight) 0.16f else 0.22f) else if (isLight) Color(0xFFECEEF3) else Color(0xFF21242E)
-                                        Box(
-                                            contentAlignment = Alignment.Center,
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .background(pillBg)
-                                                .clickable {
-                                                    NothingHaptics.tick()
-                                                    UiStyleExtras.setAppFontStyle(context, id)
-                                                }
-                                                .padding(vertical = 10.dp)
-                                        ) {
-                                            Text(lbl, color = if (sel) primaryFg else secondaryFg, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium, fontSize = 13.sp, maxLines = 1)
-                                        }
-                                    }
-                                }
+                                SmoothSegmentedControl(
+                                    options = listOf("default" to "Стандарт", "serif" to "Засечки", "mono" to "Моно"),
+                                    selectedId = appFont,
+                                    onSelect = { UiStyleExtras.setAppFontStyle(context, it) }
+                                )
                             }
                             AdaptiveDivider(isYtMode, isLight, indented = false)
                             Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
@@ -702,13 +704,13 @@ fun SettingsScreen(
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                     listOf("circle" to "Круг", "squircle" to "Квадрат", "cookie" to "Печенька", "wave" to "Волны").forEach { (id, lbl) ->
                                         val sel = avatarShape == id
-                                        val boxBg = if (sel) sectionAccent.copy(alpha = if (isLight) 0.15f else 0.20f) else if (isLight) Color(0xFFECEEF3) else Color(0xFF1F222C)
-                                        val figCol = if (sel) sectionAccent else if (isLight) Color(0xFF9EA4B2) else Color(0xFF7B8090)
+                                        val boxBg = if (sel) (if (isLight) Color(0xFF141518) else Color.White) else if (isLight) Color(0xFFE9E9E6) else Color(0xFF25262A)
+                                        val figCol = if (sel) (if (isLight) Color.White else Color(0xFF121316)) else if (isLight) Color(0xFF7A7D85) else Color(0xFF9B9EA6)
                                         Column(
                                             horizontalAlignment = Alignment.CenterHorizontally,
                                             modifier = Modifier
                                                 .weight(1f)
-                                                .clip(RoundedCornerShape(14.dp))
+                                                .clip(RoundedCornerShape(16.dp))
                                                 .background(boxBg)
                                                 .clickable {
                                                     NothingHaptics.tick()
@@ -716,9 +718,9 @@ fun SettingsScreen(
                                                 }
                                                 .padding(vertical = 10.dp, horizontal = 4.dp)
                                         ) {
-                                            AvatarShapePreview(shapeId = id, color = figCol, modifier = Modifier.size(34.dp))
+                                            AvatarShapePreview(shapeId = id, color = figCol, modifier = Modifier.size(32.dp))
                                             Spacer(modifier = Modifier.height(6.dp))
-                                            Text(lbl, color = if (sel) primaryFg else secondaryFg, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(lbl, color = if (sel) figCol else secondaryFg, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         }
                                     }
                                 }
@@ -729,7 +731,8 @@ fun SettingsScreen(
                             }
                         }
                     }
-                    if (!isYtMode) {
+                    }
+                    if (!isYtMode && appearanceTab == "cards") {
                         item {
                             LiveAppearancePreviewCard(
                                 previewMode = previewMode,
@@ -832,6 +835,8 @@ fun SettingsScreen(
                                 }
                             }
                         }
+                    }
+                    if (!isYtMode && appearanceTab == "colors") {
                         item {
                             GroupLabel("Акцентный цвет", sectionAccent, isYtMode)
                             AdaptiveGroupContainer(isYtMode, isLight) {
@@ -869,6 +874,8 @@ fun SettingsScreen(
                                 }
                             }
                         }
+                    }
+                    if (!isYtMode && appearanceTab == "fx") {
                         item {
                             GroupLabel("Обои и эффекты", sectionAccent, isYtMode)
                             AdaptiveGroupContainer(isYtMode, isLight) {
@@ -877,15 +884,15 @@ fun SettingsScreen(
                                         contentAlignment = Alignment.Center,
                                         modifier = Modifier
                                             .weight(1f)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(switchAccent)
+                                            .clip(CircleShape)
+                                            .background(if (isLight) Color(0xFF141518) else Color.White)
                                             .bounceClickable(scaleDown = 0.96f) { pickWallpaper.launch("image/*") }
                                             .padding(vertical = 11.dp)
                                     ) {
                                         Text(
                                             text = if (hasWall) "Сменить обои" else "Выбрать обои из галереи",
-                                            color = if (switchAccent.luminance() > 0.72f) Color(0xFF0F0F0F) else Color.White,
-                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (isLight) Color.White else Color(0xFF121316),
+                                            fontWeight = FontWeight.Bold,
                                             fontSize = 13.5.sp
                                         )
                                     }
@@ -980,8 +987,18 @@ fun SettingsScreen(
                 val nightAudio by AppSettings.nightAudioEnabled.collectAsState()
                 val statsDef by AppSettings.statsForNerdsDefault.collectAsState()
 
+                var playerTab by remember { mutableStateOf("gestures") }
                 SettingsSubPage(title = if (isTvSettings) "Плеер" else "Плеер и жесты", isYtMode = isYtMode, primaryFg = primaryFg, isLight = isLight, onBack = { page = "main" }) {
-                    if (!isTvSettings) {
+                    if (!isTvSettings && !isYtMode) {
+                        item(key = "player_tabs") {
+                            SmoothSegmentedControl(
+                                options = listOf("gestures" to "Жесты и HUD", "playback" to "Фон, звук и титры"),
+                                selectedId = playerTab,
+                                onSelect = { playerTab = it }
+                            )
+                        }
+                    }
+                    if (!isTvSettings && (isYtMode || playerTab == "gestures")) {
                         item {
                             GroupLabel("Жесты управления", sectionAccent, isYtMode)
                             AdaptiveGroupContainer(isYtMode, isLight) {
@@ -1009,6 +1026,7 @@ fun SettingsScreen(
                             }
                         }
                     }
+                    if (isTvSettings || isYtMode || playerTab == "playback") {
                     item {
                         GroupLabel(if (isTvSettings) "Воспроизведение" else "Воспроизведение и фон", sectionAccent, isYtMode)
                         AdaptiveGroupContainer(isYtMode, isLight) {
@@ -1054,6 +1072,7 @@ fun SettingsScreen(
                             AdaptiveDivider(isYtMode, isLight, indented = false)
                             AdaptiveSwitchRow("Статистика для сисадминов", "Показывать кодек, буфер и битрейт поверх видео", statsDef, primaryFg, secondaryFg, switchAccent) { AppSettings.setStatsForNerdsDefault(it) }
                         }
+                    }
                     }
                 }
             }
@@ -1702,7 +1721,8 @@ private fun MainSettingsHub(
     onOpenBackup: () -> Unit,
     onOpenCodecs: () -> Unit,
     onOpenBugs: () -> Unit,
-    onUpdateClick: () -> Unit
+    onUpdateClick: () -> Unit,
+    onOpenDevConsole: () -> Unit
 ) {
     val hubContext = LocalContext.current
     val dpiMode by AppSettings.dpiBypassMode.collectAsState()
@@ -1838,7 +1858,8 @@ private fun MainSettingsHub(
                     onClickProfile = onOpenAccounts,
                     onClickUpdate = onUpdateClick,
                     onClickCustomize = onOpenUiCustomizer,
-                    onToggleSearch = onToggleSearch
+                    onToggleSearch = onToggleSearch,
+                    onOpenDevConsole = onOpenDevConsole
                 )
                 AnimatedVisibility(
                     visible = searchActive || searchQuery.isNotEmpty(),
@@ -1958,6 +1979,13 @@ private fun MainSettingsHub(
                     val devUnlockedState by com.nothingtube.app.data.DevModeManager.isUnlocked.collectAsState()
                     val betaAccessAllowed = remember(aclState, devUnlockedState) {
                         com.nothingtube.app.data.DevModeManager.isBetaAccessAllowed()
+                    }
+                    if (devUnlockedState) {
+                        ExpressiveSettingsTileRow(
+                            left = ExpressiveTileItem(Icons.Rounded.BugReport, "Консоль DEV", highlightDot = true, isLight = isLight) { onOpenDevConsole() },
+                            right = ExpressiveTileItem(Icons.Rounded.Speed, "Тест кодеков", isLight = isLight) { onOpenCodecs() }
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
                     }
                     if (betaAccessAllowed) {
                         InsetGroupCard(isLight) {
@@ -2736,7 +2764,8 @@ private fun ExpressiveProfileTopBar(
     onClickProfile: () -> Unit,
     onClickUpdate: () -> Unit,
     onClickCustomize: () -> Unit,
-    onToggleSearch: () -> Unit
+    onToggleSearch: () -> Unit,
+    onOpenDevConsole: () -> Unit
 ) {
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     val myCode by com.nothingtube.app.data.SocialFriendsManager.myFriendCode.collectAsState()
@@ -2787,7 +2816,10 @@ private fun ExpressiveProfileTopBar(
                         modifier = Modifier.weight(1f, fill = false)
                     )
                     if (!badgeSpec.isNullOrBlank()) {
-                        com.nothingtube.app.ui.components.PremiumCommentBadge(badgeSpec = badgeSpec)
+                        com.nothingtube.app.ui.components.PremiumCommentBadge(
+                            badgeSpec = badgeSpec,
+                            modifier = if (devUnlocked) Modifier.clickable { NothingHaptics.confirm(); onOpenDevConsole() } else Modifier
+                        )
                     }
                 }
                 Spacer(modifier = Modifier.height(3.dp))

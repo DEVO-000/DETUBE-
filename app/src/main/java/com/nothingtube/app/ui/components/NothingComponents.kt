@@ -723,47 +723,43 @@ fun GlassToastOverlay(modifier: Modifier = Modifier) {
     val isLight = NothingColors.isLightTheme
     LaunchedEffect(event?.id) {
         val cur = event ?: return@LaunchedEffect
-        kotlinx.coroutines.delay(2_400L)
+        kotlinx.coroutines.delay(2_200L)
         GlassToastManager.dismiss(cur.id)
     }
     androidx.compose.animation.AnimatedVisibility(
         visible = event != null,
-        enter = androidx.compose.animation.slideInVertically(spring(dampingRatio = 0.78f, stiffness = 420f)) { -it - 24 } +
-            androidx.compose.animation.fadeIn(tween(180)),
-        exit = androidx.compose.animation.slideOutVertically(tween(190)) { -it - 24 } +
-            androidx.compose.animation.fadeOut(tween(150)),
+        enter = androidx.compose.animation.slideInVertically(spring(dampingRatio = 0.82f, stiffness = 420f)) { it / 2 + 24 } +
+            androidx.compose.animation.fadeIn(tween(160)),
+        exit = androidx.compose.animation.slideOutVertically(tween(160)) { it / 2 + 24 } +
+            androidx.compose.animation.fadeOut(tween(130)),
         modifier = modifier
     ) {
         val ev = event ?: return@AnimatedVisibility
-        val dotCol = if (ev.isError) Color(0xFFFF453A) else Color(0xFF34C759)
-        val bg = if (isLight) Color(0xF5FFFFFF) else Color(0xE8161822)
-        val rim = Brush.verticalGradient(
-            if (isLight) listOf(Color(0xFFFFFFFF), Color(0xFFD5DAE6))
-            else listOf(Color(0x55FFFFFF), Color(0x16FFFFFF))
-        )
+        val dotCol = if (ev.isError) Color(0xFFFF453A) else Color(0xFF22C55E)
+        val bg = if (isLight) Color(0xFF191A1D) else Color(0xFFF2F2EE)
+        val fg = if (isLight) Color(0xFFFFFFFF) else Color(0xFF121316)
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier
-                .padding(horizontal = 20.dp)
-                .shadow(elevation = 14.dp, shape = CircleShape, clip = false)
+                .padding(horizontal = 24.dp)
+                .shadow(elevation = 10.dp, shape = CircleShape, clip = false)
                 .clip(CircleShape)
                 .background(bg)
-                .border(0.85.dp, rim, CircleShape)
                 .clickable { GlassToastManager.dismiss(ev.id) }
-                .padding(horizontal = 15.dp, vertical = 10.dp)
+                .padding(horizontal = 14.dp, vertical = 8.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(8.dp)
+                    .size(7.dp)
                     .clip(CircleShape)
                     .background(dotCol)
             )
             Text(
                 text = ev.message,
-                color = if (isLight) Color(0xFF111318) else Color.White,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 12.5.sp,
+                color = fg,
+                fontWeight = FontWeight.Bold,
+                fontSize = 12.sp,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )

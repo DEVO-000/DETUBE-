@@ -867,11 +867,13 @@ internal fun YouTubeCommentsSheet(
     val navBottomPx = WindowInsets.navigationBars.getBottom(density)
     val imeOpen = imeBottomPx > 0
     val bottomInsetDp = with(density) { maxOf(imeBottomPx, navBottomPx).toDp() }
-    val attachBelowVideo = !isFullscreen && belowVideoPortrait
+    val isLandscapeSheet = isFullscreen || config.screenWidthDp > config.screenHeightDp
+    val attachBelowVideo = !isLandscapeSheet && belowVideoPortrait
     val portraitTopPad = if (imeOpen) {
         val availH = config.screenHeightDp.dp - bottomInsetDp
         minOf(videoHeightDp, (availH - 220.dp).coerceAtLeast(12.dp))
     } else videoHeightDp
+    val sideDrawerWidth = (config.screenWidthDp * 0.48f).dp.coerceIn(310.dp, 430.dp)
     val sheetFill = when {
         isYtComments && isLight -> Color.White
         isYtComments -> Color(0xFF0F0F0F)
@@ -885,16 +887,28 @@ internal fun YouTubeCommentsSheet(
     val tileBorder = Color.Transparent
 
     Box(
-        contentAlignment = Alignment.BottomCenter,
+        contentAlignment = if (isLandscapeSheet) Alignment.CenterEnd else Alignment.BottomCenter,
         modifier = Modifier
             .fillMaxSize()
             .then(
-                if (attachBelowVideo) {
-                    Modifier
+                when {
+                    isLandscapeSheet -> Modifier
+                        .background(Color(0x52000000))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onDismiss
+                        )
+                        .displayCutoutPadding()
+                        .padding(
+                            top = 8.dp,
+                            end = 8.dp,
+                            bottom = bottomInsetDp + 8.dp
+                        )
+                    attachBelowVideo -> Modifier
                         .statusBarsPadding()
                         .padding(top = portraitTopPad, bottom = bottomInsetDp)
-                } else {
-                    Modifier
+                    else -> Modifier
                         .background(Color(0x99000000))
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
@@ -913,14 +927,16 @@ internal fun YouTubeCommentsSheet(
             )
     ) {
         Surface(
-            shape = if (attachBelowVideo) RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp) else RoundedCornerShape(26.dp),
+            shape = when {
+                isLandscapeSheet -> RoundedCornerShape(22.dp)
+                attachBelowVideo -> RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
+                else -> RoundedCornerShape(26.dp)
+            },
             color = sheetFill,
             border = if (isYtComments || !isLight) null else BorderStroke(0.7.dp, Color(0xFFE6E6E2)),
             modifier = Modifier
-                .fillMaxWidth()
-                .then(if (attachBelowVideo || imeOpen) Modifier.fillMaxHeight() else Modifier.fillMaxHeight(0.84f))
-                .widthIn(max = 580.dp)
-                .graphicsLayer { translationY = animatedOffsetPx }
+                .then(if (isLandscapeSheet) Modifier.width(sideDrawerWidth).fillMaxHeight() else Modifier.fillMaxWidth().widthIn(max = 580.dp).then(if (attachBelowVideo || imeOpen) Modifier.fillMaxHeight() else Modifier.fillMaxHeight(0.84f)))
+                .graphicsLayer { translationY = if (isLandscapeSheet) 0f else animatedOffsetPx }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -954,33 +970,35 @@ internal fun YouTubeCommentsSheet(
                             }
                         }
                 ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null
-                            ) {
-                                NothingHaptics.tick()
-                                onDismiss()
-                            }
-                            .padding(top = 10.dp, bottom = 6.dp)
-                    ) {
+                    if (!isLandscapeSheet) {
                         Box(
+                            contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .width(44.dp)
-                                .height(4.5.dp)
-                                .clip(CircleShape)
-                                .background(handleColor)
-                        )
+                                .fillMaxWidth()
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null
+                                ) {
+                                    NothingHaptics.tick()
+                                    onDismiss()
+                                }
+                                .padding(top = 10.dp, bottom = 6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(44.dp)
+                                    .height(4.5.dp)
+                                    .clip(CircleShape)
+                                    .background(handleColor)
+                            )
+                        }
                     }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                            .padding(horizontal = 14.dp, vertical = if (isLandscapeSheet) 6.dp else 8.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
@@ -1049,13 +1067,13 @@ internal fun YouTubeCommentsSheet(
                                         NothingHaptics.tick()
                                         sortMode = id
                                     }
-                                    .padding(vertical = 8.dp)
+                                    .padding(vertical = if (isLandscapeSheet) 5.5.dp else 8.dp)
                             ) {
                                 Text(
                                     text = lbl,
                                     color = if (sel) expActiveFg else NothingColors.TextSecondary,
                                     fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
-                                    fontSize = 12.5.sp,
+                                    fontSize = if (isLandscapeSheet) 11.5.sp else 12.5.sp,
                                     maxLines = 1
                                 )
                             }

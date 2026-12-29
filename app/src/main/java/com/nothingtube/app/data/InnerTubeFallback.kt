@@ -58,17 +58,26 @@ object InnerTubeFallback {
     private val validVideoIdRegex = Regex("^[a-zA-Z0-9_-]{11}$")
     private val videoIdVRegex = Regex("[?&]v=([a-zA-Z0-9_-]{11})")
     private val videoIdPathRegex = Regex("(?:youtu\\.be/|/shorts/|/live/|/embed/)([a-zA-Z0-9_-]{11})")
+    private const val BROKEN_PROFILE_TTL_MS = 300_000L
     private val verifiedMediaHosts = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private val brokenProfiles = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val embedConsecutiveFails = java.util.concurrent.atomic.AtomicInteger(0)
 
     private fun isProfileTemporarilyBroken(label: String): Boolean {
+        if (label == "TV_AUTH" && isTvAuthBroken()) return true
         val ts = brokenProfiles[label] ?: return false
-        return (System.currentTimeMillis() - ts) < 1_200_000L
+        return (System.currentTimeMillis() - ts) < BROKEN_PROFILE_TTL_MS
     }
 
     fun isBotCheckActive(): Boolean {
         val ts = botCheckDetectedAtMs
-        return ts > 0L && (System.currentTimeMillis() - ts) < 1_800_000L
+        return ts > 0L && (System.currentTimeMillis() - ts) < 600_000L
+    }
+
+    fun shouldPreferBackupNow(): Boolean {
+        if (isBotCheckActive()) return true
+        val hdLabels = if (YouTubeAuthManager.isLoggedIn()) listOf("ANDROID_VR", "IOS", "TV_AUTH") else listOf("ANDROID_VR", "IOS")
+        return hdLabels.all { isProfileTemporarilyBroken(it) }
     }
 
     fun clearVerifiedHosts() {
@@ -77,6 +86,7 @@ object InnerTubeFallback {
         lastDpiPresetVerifiedId = null
         botCheckDetectedAtMs = 0L
         tvAuthBrokenAtMs = 0L
+        embedConsecutiveFails.set(0)
         brokenProfiles.clear()
     }
 
@@ -598,9 +608,10 @@ object InnerTubeFallback {
         } else {
             rawProfiles
         }
-        val filteredProfiles = baseProfiles.filterNot { isProfileTemporarilyBroken(it.label) }.ifEmpty { baseProfiles }
+        val healthyProfiles = baseProfiles.filterNot { isProfileTemporarilyBroken(it.label) }
+        val filteredProfiles = if (healthyProfiles.isNotEmpty()) healthyProfiles else if (forDownload) baseProfiles else emptyList()
         if (filteredProfiles.isEmpty()) {
-            throw IllegalStateException("IP ограничен бот-проверкой YouTube")
+            throw IllegalStateException("Прямые профили временно на паузе — быстрый резерв")
         }
         val rawPref = (if (isVpn) lastWorkingProfileVpn else lastWorkingProfileDpi) ?: lastWorkingProfileLabel
         val preferred = if (rawPref == "TV_AUTH" && isTvAuthBroken()) null else rawPref
@@ -673,11 +684,17 @@ object InnerTubeFallback {
                         if (lastWorkingProfileVpn == profile.label) lastWorkingProfileVpn = null
                         if (lastWorkingProfileDpi == profile.label) lastWorkingProfileDpi = null
                     } else if (!profile.supportsWebAuth && isBotOrBlocked) {
+                        brokenProfiles[profile.label] = System.currentTimeMillis()
                         botCheckDetectedAtMs = System.currentTimeMillis()
                         botCheckSignal.complete(Unit)
                     }
                     if (rawErr.contains("HTTP 400", ignoreCase = true)) {
                         brokenProfiles[profile.label] = System.currentTimeMillis()
+                    }
+                    if (profile.label == "EMBED_AUTH" && (rawErr.contains("недоступно", ignoreCase = true) || rawErr.contains("unavailable", ignoreCase = true))) {
+                        if (embedConsecutiveFails.incrementAndGet() >= 2) {
+                            brokenProfiles["EMBED_AUTH"] = System.currentTimeMillis()
+                        }
                     }
                     if (profile.label == "TV_AUTH" && (
                             rawErr.contains("перезагрузить", ignoreCase = true) ||
@@ -685,7 +702,9 @@ object InnerTubeFallback {
                             rawErr.contains("LOGIN_REQUIRED", ignoreCase = true)
                         )
                     ) {
-                        tvAuthBrokenAtMs = System.currentTimeMillis()
+                        val nowTs = System.currentTimeMillis()
+                        tvAuthBrokenAtMs = nowTs
+                        brokenProfiles["TV_AUTH"] = nowTs
                         if (lastWorkingProfileLabel == "TV_AUTH") lastWorkingProfileLabel = null
                         if (lastWorkingProfileVpn == "TV_AUTH") lastWorkingProfileVpn = null
                         if (lastWorkingProfileDpi == "TV_AUTH") lastWorkingProfileDpi = null
@@ -708,6 +727,8 @@ object InnerTubeFallback {
                     val hasHd = candidate.qualities.any { it.height >= 480 }
                     if (hasHd) {
                         botCheckDetectedAtMs = 0L
+                        brokenProfiles.remove(label)
+                        if (label == "EMBED_AUTH") embedConsecutiveFails.set(0)
                         lastWorkingProfileLabel = label
                         if (isVpn) lastWorkingProfileVpn = label else lastWorkingProfileDpi = label
                         jobs.forEach { it.cancel() }

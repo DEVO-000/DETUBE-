@@ -126,6 +126,9 @@ object YouTubeRepository {
     @Volatile
     private var consecutiveDirectFailures: Int = 0
 
+    @Volatile
+    private var lastBackupWinAtMs: Long = 0L
+
     private val streamCache = LruCache<String, Pair<Long, StreamDetails>>(64)
     private val inFlightStreams = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<StreamDetails?>>()
     private val shortsQueries = listOf("#shorts", "#shorts приколы", "#shorts майнкрафт", "#shorts игры", "#shorts топ")
@@ -281,6 +284,7 @@ object YouTubeRepository {
         try { diskCachePrefs?.edit()?.clear()?.apply() } catch (_: Throwable) {}
         lastDirectFailureAt = 0L
         consecutiveDirectFailures = 0
+        lastBackupWinAtMs = 0L
         NetworkClient.log("Кэш потоков очищен")
     }
 
@@ -307,6 +311,7 @@ object YouTubeRepository {
     fun resetDirectFailureHint() {
         lastDirectFailureAt = 0L
         consecutiveDirectFailures = 0
+        lastBackupWinAtMs = 0L
         InnerTubeFallback.clearVerifiedHosts()
     }
 
@@ -700,10 +705,21 @@ object YouTubeRepository {
             var resolved: StreamDetails? = null
             try {
                 ensureInitialized()
-                val fast = withTimeoutOrNull(4_800L) {
-                    InnerTubeFallback.fetchStreamDetailsFast(videoUrl)
+                val preferBackup = InnerTubeFallback.shouldPreferBackupNow() ||
+                    (lastBackupWinAtMs > 0L && (System.currentTimeMillis() - lastBackupWinAtMs) < 300_000L)
+                val fast = if (preferBackup) {
+                    withTimeoutOrNull(4_800L) { raceBackupProviders(videoUrl) }
+                        ?: try { withTimeoutOrNull(3_400L) { InnerTubeFallback.fetchStreamDetailsFast(videoUrl) } } catch (_: Throwable) { null }
+                } else {
+                    val inn = try {
+                        withTimeoutOrNull(4_000L) { InnerTubeFallback.fetchStreamDetailsFast(videoUrl) }
+                    } catch (_: Throwable) {
+                        null
+                    }
+                    if (inn != null && inn.qualities.any { it.height >= 480 }) inn
+                    else withTimeoutOrNull(4_800L) { raceBackupProviders(videoUrl) } ?: inn
                 }
-                if (fast != null && fast.qualities.any { it.height >= 480 }) {
+                if (fast != null && (fast.qualities.any { it.height >= 360 } || !fast.hlsUrl.isNullOrBlank())) {
                     synchronized(streamCache) { streamCache.put(videoUrl, Pair(System.currentTimeMillis(), fast)) }
                     saveToDiskCache(videoUrl, fast)
                     resolved = fast
@@ -745,10 +761,14 @@ object YouTubeRepository {
         }
         ensureInitialized()
         val isVpnNow = NothingDpiProxy.isVpnActive.value
+        val preferBackupNow = !forceRefresh && (
+            InnerTubeFallback.shouldPreferBackupNow() ||
+                (lastBackupWinAtMs > 0L && (System.currentTimeMillis() - lastBackupWinAtMs) < 300_000L)
+        )
         val raceTimeoutMs = when {
             forceRefresh -> if (isVpnNow) 5_500L else 8_500L
-            isVpnNow -> 2_800L
-            else -> 6_400L
+            isVpnNow -> 3_600L
+            else -> 6_200L
         }
         var stage1Err: String? = null
         val innerFailedSignal = kotlinx.coroutines.CompletableDeferred<Unit>()
@@ -771,9 +791,9 @@ object YouTubeRepository {
                 val jBackup = launch(Dispatchers.IO) {
                     try {
                         val waitMs = when {
-                            InnerTubeFallback.isBotCheckActive() -> 0L
-                            isVpnNow -> 220L
-                            else -> 550L
+                            preferBackupNow -> 0L
+                            isVpnNow -> 120L
+                            else -> 320L
                         }
                         if (waitMs > 0L) withTimeoutOrNull(waitMs) { innerFailedSignal.await() }
                         val res = raceBackupProviders(videoUrl)
@@ -811,6 +831,11 @@ object YouTubeRepository {
         if (winner != null && (winner.second.qualities.isNotEmpty() || !winner.second.hlsUrl.isNullOrBlank())) {
             lastDirectFailureAt = 0L
             consecutiveDirectFailures = 0
+            if (winner.first.startsWith("Гонка")) {
+                lastBackupWinAtMs = System.currentTimeMillis()
+            } else if (winner.second.qualities.any { it.height >= 480 }) {
+                lastBackupWinAtMs = 0L
+            }
             lastStreamSource = winner.first
             lastStreamLoadMs = System.currentTimeMillis() - startedMs
             NetworkClient.log("Поток $vid OK: $lastStreamSource (${lastStreamLoadMs} мс)")

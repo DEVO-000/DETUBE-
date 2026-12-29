@@ -27,10 +27,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
@@ -88,11 +88,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.nothingtube.app.data.AppSettings
+import com.nothingtube.app.data.DevModeManager
 import com.nothingtube.app.data.NothingHaptics
 import com.nothingtube.app.data.SocialFriendsManager
 import com.nothingtube.app.data.UserLibraryManager
 import com.nothingtube.app.data.VideoCardItem
 import com.nothingtube.app.data.WatchHistoryManager
+import com.nothingtube.app.ui.components.GlassToastManager
+import com.nothingtube.app.ui.components.PremiumCommentBadge
 import com.nothingtube.app.ui.components.YouTubeAvatar
 import com.nothingtube.app.ui.components.bounceClickable
 import com.nothingtube.app.ui.theme.NothingColors
@@ -123,9 +126,26 @@ fun FriendsChatScreen(
     val peerReads by SocialFriendsManager.peerDmReadTs.collectAsState()
     val history by WatchHistoryManager.history.collectAsState()
     val watchLater by UserLibraryManager.watchLater.collectAsState()
+    val aclList by DevModeManager.userAcl.collectAsState()
     val liteMode by AppSettings.liteModeEnabled.collectAsState()
     val isLight = NothingColors.isLightTheme
     val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.US) }
+
+    fun resolveBadge(name: String, code: String): String? {
+        val custom = DevModeManager.resolveCustomBadgeForAuthor(name, "USR$code")
+            ?: DevModeManager.resolveCustomBadgeForAuthor(code)
+        if (!custom.isNullOrBlank()) return custom
+        val nName = name.trim().removePrefix("@").lowercase(Locale.US)
+        val nUsr = "usr${code.trim().lowercase(Locale.US)}"
+        val nCode = code.trim().lowercase(Locale.US)
+        val hit = aclList.firstOrNull { entry ->
+            !DevModeManager.isSystemStyleTarget(entry.rawTarget) &&
+                entry.rawTarget.trim().removePrefix("@").lowercase(Locale.US).let { t ->
+                    t == nUsr || t == nCode || (nName.isNotBlank() && t == nName)
+                }
+        }
+        return if (hit != null && hit.beta) "beta" else null
+    }
 
     var selectedFriendCode by remember { mutableStateOf<String?>(null) }
     var showAddPanel by remember { mutableStateOf(false) }
@@ -149,6 +169,7 @@ fun FriendsChatScreen(
     }
 
     LaunchedEffect(Unit) {
+        DevModeManager.syncUserAclAsync()
         SocialFriendsManager.refreshNow()
         SocialFriendsManager.refreshAllDmPreviews()
     }
@@ -174,15 +195,13 @@ fun FriendsChatScreen(
 
     val density = androidx.compose.ui.platform.LocalDensity.current
     val imeOpen = WindowInsets.ime.getBottom(density) > 0
-    val bottomPad = if (hasMiniPlayer) 238.dp else 108.dp
+    val bottomPad = if (hasMiniPlayer) 244.dp else 120.dp
     val chatBottomPad = if (imeOpen) 8.dp else bottomPad
-    val glassCardBg = if (isLight) Color(0xFFFFFFFF) else Color(0xFF191A1D)
-    val glassBorder = remember(isLight) {
-        Brush.verticalGradient(
-            if (isLight) listOf(Color(0xFFE6E6E2), Color(0xFFE6E6E2))
-            else listOf(Color(0xFF26272B), Color(0xFF26272B))
-        )
-    }
+    val cardBg = if (isLight) Color(0xFFFFFFFF) else Color(0xFF1C1D20)
+    val wellBg = if (isLight) Color(0xFFE9E9E6) else Color(0xFF2B2D31)
+    val expActiveBg = if (isLight) Color(0xFF141518) else Color(0xFFFFFFFF)
+    val expActiveFg = if (isLight) Color(0xFFFFFFFF) else Color(0xFF121316)
+    val cardBorder = if (isLight) BorderStroke(0.6.dp, Color(0xFFE6E6E2)) else null
 
     AnimatedContent(
         targetState = selectedFriendCode,
@@ -210,9 +229,12 @@ fun FriendsChatScreen(
             val msgs = dmMap[activeFriend.code].orEmpty()
             val peerReadTs = peerReads[activeFriend.code] ?: 0L
             val lastOutgoingIdx = remember(msgs, myCode) { msgs.indexOfLast { it.senderCode == myCode } }
+            val activeFriendBadge = remember(activeFriend.name, activeFriend.code, aclList) {
+                resolveBadge(activeFriend.name, activeFriend.code)
+            }
             val sendBtnBg by animateColorAsState(
-                targetValue = if (chatInput.isNotBlank()) NothingColors.Red else glassCardBg,
-                animationSpec = tween(180),
+                targetValue = if (chatInput.isNotBlank()) expActiveBg else wellBg,
+                animationSpec = tween(160),
                 label = "sendBg"
             )
             Column(
@@ -222,9 +244,9 @@ fun FriendsChatScreen(
                     .padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = chatBottomPad)
             ) {
                 Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = glassCardBg,
-                    border = BorderStroke(1.dp, glassBorder),
+                    shape = RoundedCornerShape(22.dp),
+                    color = cardBg,
+                    border = cardBorder,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -235,9 +257,9 @@ fun FriendsChatScreen(
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .size(34.dp)
+                                .size(36.dp)
                                 .clip(CircleShape)
-                                .background(Color(0x1CFFFFFF))
+                                .background(wellBg)
                                 .bounceClickable(scaleDown = 0.90f) {
                                     showVideoPicker = false
                                     selectedFriendCode = null
@@ -250,7 +272,7 @@ fun FriendsChatScreen(
                             avatarUrl = activeFriend.avatarUrl,
                             size = 38.dp,
                             fontSize = 15.sp,
-                            borderColor = if (activeFriend.isOnline) Color(0xFF30D158) else NothingColors.Border
+                            borderColor = if (activeFriend.isOnline) Color(0xFF34C759) else NothingColors.Border
                         )
                         Column(
                             modifier = Modifier
@@ -263,14 +285,23 @@ fun FriendsChatScreen(
                                 }
                                 .padding(vertical = 2.dp)
                         ) {
-                            Text(
-                                text = activeFriend.name,
-                                color = NothingColors.White,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = activeFriend.name,
+                                    color = NothingColors.White,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                if (!activeFriendBadge.isNullOrBlank()) {
+                                    PremiumCommentBadge(badgeSpec = activeFriendBadge)
+                                }
+                            }
                             Text(
                                 text = when {
                                     activeFriend.currentRoomCode.isNotBlank() -> "Смотрит в комнате ${activeFriend.currentRoomCode}"
@@ -288,7 +319,7 @@ fun FriendsChatScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
                                     .clip(CircleShape)
-                                    .background(if (activeFriend.currentRoomCode.isNotBlank()) Color(0xFF30D158) else NothingColors.Red)
+                                    .background(if (activeFriend.currentRoomCode.isNotBlank()) Color(0xFF34C759) else expActiveBg)
                                     .bounceClickable(enabled = !busy, scaleDown = 0.94f, haptic = false) {
                                         if (activeFriend.currentRoomCode.isNotBlank()) {
                                             busy = true
@@ -316,18 +347,19 @@ fun FriendsChatScreen(
                                             busy = true
                                             scope.launch {
                                                 val res = SocialFriendsManager.sendWatchInvite(activeFriend, currentVideo, 0f, true, 1f)
-                                                res.onSuccess { NothingHaptics.confirm() }
+                                                res.onSuccess { NothingHaptics.confirm(); GlassToastManager.show("Приглашение отправлено") }
                                                 busy = false
                                             }
                                         }
                                     }
                                     .padding(horizontal = 10.dp, vertical = 7.dp)
                             ) {
-                                Icon(Icons.Rounded.Groups, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
+                                val btnFg = if (activeFriend.currentRoomCode.isNotBlank()) Color.Black else expActiveFg
+                                Icon(Icons.Rounded.Groups, contentDescription = null, tint = btnFg, modifier = Modifier.size(14.dp))
                                 Spacer(modifier = Modifier.width(5.dp))
                                 Text(
                                     text = if (activeFriend.currentRoomCode.isNotBlank()) "ВОЙТИ" else "ВМЕСТЕ",
-                                    color = Color.White,
+                                    color = btnFg,
                                     fontFamily = FontFamily.Monospace,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 9.sp
@@ -340,9 +372,9 @@ fun FriendsChatScreen(
                 Spacer(modifier = Modifier.height(10.dp))
 
                 Surface(
-                    shape = RoundedCornerShape(22.dp),
-                    color = glassCardBg,
-                    border = BorderStroke(1.dp, glassBorder),
+                    shape = RoundedCornerShape(24.dp),
+                    color = cardBg,
+                    border = cardBorder,
                     modifier = Modifier.weight(1f).fillMaxWidth()
                 ) {
                     if (msgs.isEmpty()) {
@@ -396,13 +428,8 @@ fun FriendsChatScreen(
                                             .clip(bubbleShape)
                                             .background(
                                                 if (isMine) NothingColors.Red
-                                                else if (isLight) Color(0xFFE9E9EB)
-                                                else Color(0xFF262629)
-                                            )
-                                            .border(
-                                                0.6.dp,
-                                                if (isMine) Color(0x33FFFFFF) else if (isLight) Color(0x14000000) else Color(0x1EFFFFFF),
-                                                bubbleShape
+                                                else if (isLight) Color(0xFFE9E9E6)
+                                                else Color(0xFF2B2D31)
                                             )
                                             .padding(horizontal = 13.dp, vertical = 9.dp)
                                     ) {
@@ -420,9 +447,8 @@ fun FriendsChatScreen(
                                             Column(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .clip(RoundedCornerShape(14.dp))
                                                     .background(Color(0x45000000))
-                                                    .border(1.dp, Color(0x28FFFFFF), RoundedCornerShape(12.dp))
                                                     .bounceClickable(scaleDown = 0.96f, haptic = false) {
                                                         NothingHaptics.tap()
                                                         onOpenVideo(vCard, 0f)
@@ -449,7 +475,6 @@ fun FriendsChatScreen(
                                                             .size(34.dp)
                                                             .clip(CircleShape)
                                                             .background(Color(0xCC0A0A0F))
-                                                            .border(1.dp, Color.White, CircleShape)
                                                     ) {
                                                         Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
                                                     }
@@ -528,9 +553,9 @@ fun FriendsChatScreen(
                     Column {
                         Spacer(modifier = Modifier.height(8.dp))
                         Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = glassCardBg,
-                            border = BorderStroke(1.dp, NothingColors.Red.copy(alpha = 0.55f)),
+                            shape = RoundedCornerShape(20.dp),
+                            color = cardBg,
+                            border = cardBorder,
                             modifier = Modifier.fillMaxWidth().heightIn(max = 170.dp)
                         ) {
                             Column(modifier = Modifier.padding(10.dp)) {
@@ -539,18 +564,8 @@ fun FriendsChatScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Text(
-                                        text = "Отправить видео",
-                                        color = NothingColors.White,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 11.5.sp
-                                    )
-                                    Icon(
-                                        imageVector = Icons.Rounded.Close,
-                                        contentDescription = "Закрыть",
-                                        tint = NothingColors.TextSecondary,
-                                        modifier = Modifier.size(16.dp).clickable { showVideoPicker = false }
-                                    )
+                                    Text("Отправить видео", color = NothingColors.White, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                                    Icon(Icons.Rounded.Close, contentDescription = "Закрыть", tint = NothingColors.TextSecondary, modifier = Modifier.size(16.dp).clickable { showVideoPicker = false })
                                 }
                                 Spacer(modifier = Modifier.height(8.dp))
                                 if (pickPool.isEmpty()) {
@@ -561,9 +576,8 @@ fun FriendsChatScreen(
                                             Column(
                                                 modifier = Modifier
                                                     .width(142.dp)
-                                                    .clip(RoundedCornerShape(12.dp))
-                                                    .background(NothingColors.SurfaceElevated)
-                                                    .border(1.dp, NothingColors.Border, RoundedCornerShape(12.dp))
+                                                    .clip(RoundedCornerShape(14.dp))
+                                                    .background(wellBg)
                                                     .bounceClickable(scaleDown = 0.95f, haptic = false) {
                                                         NothingHaptics.confirm()
                                                         showVideoPicker = false
@@ -604,12 +618,11 @@ fun FriendsChatScreen(
                             modifier = Modifier
                                 .weight(1f)
                                 .clip(CircleShape)
-                                .background(glassCardBg)
-                                .border(1.dp, NothingColors.Border, CircleShape)
+                                .background(cardBg)
                                 .bounceClickable(scaleDown = 0.90f) {
                                     scope.launch { SocialFriendsManager.sendDirectMessage(activeFriend.code, em) }
                                 }
-                                .padding(vertical = 5.dp)
+                                .padding(vertical = 6.dp)
                         ) {
                             Text(em, fontSize = 14.sp)
                         }
@@ -626,14 +639,13 @@ fun FriendsChatScreen(
                         modifier = Modifier
                             .size(44.dp)
                             .clip(CircleShape)
-                            .background(if (showVideoPicker) NothingColors.Red else glassCardBg)
-                            .border(1.dp, if (showVideoPicker) NothingColors.Red else NothingColors.Border, CircleShape)
+                            .background(if (showVideoPicker) expActiveBg else cardBg)
                             .bounceClickable(scaleDown = 0.90f) { showVideoPicker = !showVideoPicker }
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.VideoLibrary,
                             contentDescription = "Отправить видео",
-                            tint = if (showVideoPicker) Color.White else NothingColors.White,
+                            tint = if (showVideoPicker) expActiveFg else NothingColors.White,
                             modifier = Modifier.size(19.dp)
                         )
                     }
@@ -644,13 +656,13 @@ fun FriendsChatScreen(
                         singleLine = true,
                         shape = CircleShape,
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = glassCardBg,
-                            unfocusedContainerColor = glassCardBg,
-                            focusedBorderColor = NothingColors.Red,
-                            unfocusedBorderColor = NothingColors.Border,
+                            focusedContainerColor = cardBg,
+                            unfocusedContainerColor = cardBg,
+                            focusedBorderColor = if (isLight) Color(0xFF141518) else Color(0x66FFFFFF),
+                            unfocusedBorderColor = Color.Transparent,
                             focusedTextColor = NothingColors.White,
                             unfocusedTextColor = NothingColors.White,
-                            cursorColor = NothingColors.Red
+                            cursorColor = NothingColors.White
                         ),
                         modifier = Modifier.weight(1f)
                     )
@@ -660,7 +672,6 @@ fun FriendsChatScreen(
                             .size(44.dp)
                             .clip(CircleShape)
                             .background(sendBtnBg)
-                            .border(1.dp, if (chatInput.isNotBlank()) NothingColors.Red else NothingColors.Border, CircleShape)
                             .bounceClickable(enabled = chatInput.isNotBlank(), scaleDown = 0.90f) {
                                 val textToSend = chatInput
                                 chatInput = ""
@@ -670,7 +681,7 @@ fun FriendsChatScreen(
                         Icon(
                             imageVector = Icons.Rounded.Send,
                             contentDescription = "Отправить",
-                            tint = if (chatInput.isNotBlank()) Color.White else NothingColors.TextSecondary,
+                            tint = if (chatInput.isNotBlank()) expActiveFg else NothingColors.TextSecondary,
                             modifier = Modifier.size(19.dp)
                         )
                     }
@@ -699,39 +710,38 @@ fun FriendsChatScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
                                     .clip(CircleShape)
-                                    .background(glassCardBg)
-                                    .border(1.dp, NothingColors.Border, CircleShape)
+                                    .background(cardBg)
                                     .bounceClickable(scaleDown = 0.94f, haptic = false) {
                                         clipboard.setText(AnnotatedString(myCode))
                                         NothingHaptics.confirm()
-                                        com.nothingtube.app.ui.components.GlassToastManager.show("Код $myCode скопирован")
+                                        GlassToastManager.show("Код $myCode скопирован")
                                     }
-                                    .padding(horizontal = 9.dp, vertical = 4.dp)
+                                    .padding(horizontal = 10.dp, vertical = 5.dp)
                             ) {
                                 Text(
                                     text = myCode,
                                     color = NothingColors.White,
                                     fontFamily = FontFamily.Monospace,
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 10.sp
+                                    fontSize = 10.5.sp
                                 )
                                 Spacer(modifier = Modifier.width(5.dp))
-                                Icon(Icons.Rounded.ContentCopy, contentDescription = "Копировать", tint = NothingColors.Red, modifier = Modifier.size(12.dp))
+                                Icon(Icons.Rounded.ContentCopy, contentDescription = "Копировать", tint = NothingColors.TextSecondary, modifier = Modifier.size(12.dp))
                             }
                         }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .background(if (isLight) Color(0xFF141518) else Color.White)
+                                .background(expActiveBg)
                                 .bounceClickable(scaleDown = 0.94f) { showAddPanel = !showAddPanel }
                                 .padding(horizontal = 13.dp, vertical = 8.dp)
                         ) {
-                            Icon(Icons.Rounded.PersonAdd, contentDescription = null, tint = if (isLight) Color.White else Color(0xFF121316), modifier = Modifier.size(15.dp))
+                            Icon(Icons.Rounded.PersonAdd, contentDescription = null, tint = expActiveFg, modifier = Modifier.size(15.dp))
                             Spacer(modifier = Modifier.width(5.dp))
                             Text(
                                 text = "Добавить",
-                                color = if (isLight) Color.White else Color(0xFF121316),
+                                color = expActiveFg,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 12.sp
                             )
@@ -746,18 +756,13 @@ fun FriendsChatScreen(
                         exit = shrinkVertically(tween(180)) + fadeOut(tween(140))
                     ) {
                         Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = glassCardBg,
-                            border = BorderStroke(1.dp, NothingColors.Red.copy(alpha = 0.55f)),
+                            shape = RoundedCornerShape(22.dp),
+                            color = cardBg,
+                            border = cardBorder,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(14.dp)) {
-                                Text(
-                                    text = "Добавить друга по коду",
-                                    color = NothingColors.White,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 13.sp
-                                )
+                                Text("Добавить друга по коду", color = NothingColors.White, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
                                 Text(
                                     text = "Попроси у друга его 6-значный код из вкладки «Чаты» или отправь ему свой ($myCode)",
                                     color = NothingColors.TextSecondary,
@@ -771,13 +776,13 @@ fun FriendsChatScreen(
                                         singleLine = true,
                                         shape = RoundedCornerShape(14.dp),
                                         colors = OutlinedTextFieldDefaults.colors(
-                                            focusedContainerColor = NothingColors.SurfaceElevated,
-                                            unfocusedContainerColor = NothingColors.SurfaceElevated,
-                                            focusedBorderColor = NothingColors.Red,
-                                            unfocusedBorderColor = NothingColors.Border,
+                                            focusedContainerColor = wellBg,
+                                            unfocusedContainerColor = wellBg,
+                                            focusedBorderColor = if (isLight) Color(0xFF141518) else Color(0x66FFFFFF),
+                                            unfocusedBorderColor = Color.Transparent,
                                             focusedTextColor = NothingColors.White,
                                             unfocusedTextColor = NothingColors.White,
-                                            cursorColor = NothingColors.Red
+                                            cursorColor = NothingColors.White
                                         ),
                                         modifier = Modifier.weight(1f)
                                     )
@@ -785,7 +790,7 @@ fun FriendsChatScreen(
                                         contentAlignment = Alignment.Center,
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(14.dp))
-                                            .background(NothingColors.Red)
+                                            .background(expActiveBg)
                                             .bounceClickable(enabled = !busy && codeInput.isNotBlank(), scaleDown = 0.94f, haptic = false) {
                                                 busy = true
                                                 scope.launch {
@@ -795,7 +800,8 @@ fun FriendsChatScreen(
                                                         codeInput = ""
                                                         showAddPanel = false
                                                         isErr = false
-                                                        statusNote = "Друг ${it.name} добавлен!"
+                                                        statusNote = null
+                                                        GlassToastManager.show("Друг ${it.name} добавлен")
                                                     }.onFailure {
                                                         isErr = true
                                                         statusNote = it.message ?: "Неверный код"
@@ -803,9 +809,9 @@ fun FriendsChatScreen(
                                                     busy = false
                                                 }
                                             }
-                                            .padding(horizontal = 14.dp, vertical = 14.dp)
+                                            .padding(horizontal = 16.dp, vertical = 14.dp)
                                     ) {
-                                        Text("OK", color = Color.White, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                        Text("OK", color = expActiveFg, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                                     }
                                 }
                             }
@@ -817,7 +823,7 @@ fun FriendsChatScreen(
                     item {
                         Text(
                             text = statusNote ?: "",
-                            color = if (isErr) NothingColors.Red else Color(0xFF30D158),
+                            color = if (isErr) Color(0xFFFF453A) else Color(0xFF34C759),
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Medium
                         )
@@ -827,9 +833,9 @@ fun FriendsChatScreen(
                 if (invites.isNotEmpty()) {
                     items(invites, key = { "cinv_${it.id}" }) { inv ->
                         Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = glassCardBg,
-                            border = BorderStroke(1.dp, Color(0xFF30D158).copy(alpha = 0.7f)),
+                            shape = RoundedCornerShape(22.dp),
+                            color = cardBg,
+                            border = BorderStroke(1.dp, Color(0xFF34C759).copy(alpha = 0.65f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
@@ -838,13 +844,13 @@ fun FriendsChatScreen(
                                 modifier = Modifier.padding(12.dp)
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text("${inv.fromName} зовёт смотреть вместе", color = Color(0xFF30D158), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                    Text("${inv.fromName} зовёт смотреть вместе", color = Color(0xFF34C759), fontWeight = FontWeight.Bold, fontSize = 12.sp)
                                     Text(inv.title, color = NothingColors.White, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                                 Box(
                                     modifier = Modifier
                                         .clip(CircleShape)
-                                        .background(Color(0xFF30D158))
+                                        .background(Color(0xFF34C759))
                                         .bounceClickable(scaleDown = 0.94f, haptic = false) {
                                             NothingHaptics.confirm()
                                             SocialFriendsManager.dismissInvite(inv.id)
@@ -862,9 +868,9 @@ fun FriendsChatScreen(
                 if (requests.isNotEmpty()) {
                     items(requests, key = { "creq_${it.fromCode}" }) { req ->
                         Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = glassCardBg,
-                            border = BorderStroke(1.dp, NothingColors.Red.copy(alpha = 0.6f)),
+                            shape = RoundedCornerShape(20.dp),
+                            color = cardBg,
+                            border = cardBorder,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
@@ -881,7 +887,7 @@ fun FriendsChatScreen(
                                     modifier = Modifier
                                         .size(32.dp)
                                         .clip(CircleShape)
-                                        .background(Color(0xFF30D158))
+                                        .background(Color(0xFF34C759))
                                         .bounceClickable(scaleDown = 0.90f, haptic = false) {
                                             NothingHaptics.confirm()
                                             SocialFriendsManager.acceptFriendRequest(req)
@@ -894,7 +900,7 @@ fun FriendsChatScreen(
                                     modifier = Modifier
                                         .size(32.dp)
                                         .clip(CircleShape)
-                                        .background(NothingColors.SurfaceElevated)
+                                        .background(wellBg)
                                         .bounceClickable(scaleDown = 0.90f) { SocialFriendsManager.declineFriendRequest(req.fromCode) }
                                 ) {
                                     Icon(Icons.Rounded.Close, contentDescription = "Отклонить", tint = NothingColors.TextSecondary, modifier = Modifier.size(16.dp))
@@ -924,8 +930,8 @@ fun FriendsChatScreen(
                                             size = 54.dp,
                                             fontSize = 18.sp,
                                             borderColor = when {
-                                                f.currentRoomCode.isNotBlank() -> Color(0xFF30D158)
-                                                f.isOnline -> NothingColors.Red
+                                                f.currentRoomCode.isNotBlank() -> Color(0xFF34C759)
+                                                f.isOnline -> Color.White
                                                 else -> NothingColors.Border
                                             }
                                         )
@@ -935,7 +941,7 @@ fun FriendsChatScreen(
                                                     .align(Alignment.BottomEnd)
                                                     .size(13.dp)
                                                     .clip(CircleShape)
-                                                    .background(Color(0xFF30D158))
+                                                    .background(Color(0xFF34C759))
                                                     .border(2.dp, NothingColors.Black, CircleShape)
                                             )
                                         }
@@ -961,8 +967,8 @@ fun FriendsChatScreen(
                     item {
                         Surface(
                             shape = RoundedCornerShape(24.dp),
-                            color = glassCardBg,
-                            border = BorderStroke(1.dp, glassBorder),
+                            color = cardBg,
+                            border = cardBorder,
                             modifier = Modifier.fillMaxWidth().padding(top = 12.dp)
                         ) {
                             Column(
@@ -974,10 +980,9 @@ fun FriendsChatScreen(
                                     modifier = Modifier
                                         .size(56.dp)
                                         .clip(CircleShape)
-                                        .background(NothingColors.Red.copy(alpha = 0.16f))
-                                        .border(1.dp, NothingColors.Red.copy(alpha = 0.55f), CircleShape)
+                                        .background(wellBg)
                                 ) {
-                                    Icon(Icons.Rounded.ChatBubbleOutline, contentDescription = null, tint = NothingColors.Red, modifier = Modifier.size(26.dp))
+                                    Icon(Icons.Rounded.ChatBubbleOutline, contentDescription = null, tint = NothingColors.White, modifier = Modifier.size(26.dp))
                                 }
                                 Spacer(modifier = Modifier.height(14.dp))
                                 Text(
@@ -1006,6 +1011,9 @@ fun FriendsChatScreen(
                         val hasUnread = lastMsg != null && lastMsg.senderCode != myCode && lastMsg.timestampMs > seenAt
                         val lastWasMine = lastMsg != null && lastMsg.senderCode == myCode
                         val lastReadByPeer = lastWasMine && peerReadAt > 0L && (lastMsg?.timestampMs ?: 0L) <= peerReadAt + 3_000L
+                        val friendBadge = remember(friend.name, friend.code, aclList) {
+                            resolveBadge(friend.name, friend.code)
+                        }
                         val previewText = when {
                             friend.currentRoomCode.isNotBlank() -> "Смотрит: ${friend.currentVideoTitle.ifBlank { "комната ${friend.currentRoomCode}" }}"
                             lastMsg == null -> "Нажми, чтобы написать сообщение"
@@ -1016,15 +1024,12 @@ fun FriendsChatScreen(
                         val timeStr = if (lastMsg != null && lastMsg.timestampMs > 0L) timeFmt.format(Date(lastMsg.timestampMs)) else ""
 
                         Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = glassCardBg,
-                            border = BorderStroke(
-                                1.dp,
-                                if (hasUnread) Brush.verticalGradient(listOf(NothingColors.Red.copy(alpha = 0.75f), NothingColors.Border)) else glassBorder
-                            ),
+                            shape = RoundedCornerShape(22.dp),
+                            color = cardBg,
+                            border = if (hasUnread) BorderStroke(1.dp, Color.White.copy(alpha = 0.55f)) else cardBorder,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(20.dp))
+                                .clip(RoundedCornerShape(22.dp))
                                 .bounceClickable(scaleDown = 0.975f, haptic = false) {
                                     NothingHaptics.tap()
                                     selectedFriendCode = friend.code
@@ -1041,7 +1046,7 @@ fun FriendsChatScreen(
                                         avatarUrl = friend.avatarUrl,
                                         size = 44.dp,
                                         fontSize = 16.sp,
-                                        borderColor = if (friend.isOnline) Color(0xFF30D158) else NothingColors.Border
+                                        borderColor = if (friend.isOnline) Color(0xFF34C759) else NothingColors.Border
                                     )
                                     if (friend.isOnline) {
                                         Box(
@@ -1049,7 +1054,7 @@ fun FriendsChatScreen(
                                                 .align(Alignment.BottomEnd)
                                                 .size(11.dp)
                                                 .clip(CircleShape)
-                                                .background(Color(0xFF30D158))
+                                                .background(Color(0xFF34C759))
                                                 .border(2.dp, NothingColors.Black, CircleShape)
                                         )
                                     }
@@ -1060,15 +1065,24 @@ fun FriendsChatScreen(
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
-                                        Text(
-                                            text = friend.name,
-                                            color = NothingColors.White,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 14.5.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f)
-                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            modifier = Modifier.weight(1f).padding(end = 6.dp)
+                                        ) {
+                                            Text(
+                                                text = friend.name,
+                                                color = NothingColors.White,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 14.5.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false)
+                                            )
+                                            if (!friendBadge.isNullOrBlank()) {
+                                                PremiumCommentBadge(badgeSpec = friendBadge)
+                                            }
+                                        }
                                         if (timeStr.isNotBlank()) {
                                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                                                 if (lastWasMine) {
@@ -1081,7 +1095,7 @@ fun FriendsChatScreen(
                                                 }
                                                 Text(
                                                     text = timeStr,
-                                                    color = if (hasUnread) NothingColors.Red else NothingColors.TextMuted,
+                                                    color = if (hasUnread) NothingColors.White else NothingColors.TextMuted,
                                                     fontFamily = FontFamily.Monospace,
                                                     fontSize = 10.sp
                                                 )
@@ -1105,7 +1119,7 @@ fun FriendsChatScreen(
                                                 modifier = Modifier
                                                     .size(8.dp)
                                                     .clip(CircleShape)
-                                                    .background(NothingColors.Red)
+                                                    .background(Color.White)
                                             )
                                         }
                                     }
@@ -1121,9 +1135,9 @@ fun FriendsChatScreen(
     if (targetToRename != null) {
         androidx.compose.ui.window.Dialog(onDismissRequest = { renameFriendTarget = null }) {
             Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = if (isLight) Color.White else Color(0xFF1C1C1E),
-                border = BorderStroke(0.75.dp, NothingColors.Border),
+                shape = RoundedCornerShape(24.dp),
+                color = if (isLight) Color.White else Color(0xFF1C1D20),
+                border = cardBorder,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth().padding(18.dp)) {
@@ -1135,13 +1149,13 @@ fun FriendsChatScreen(
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = NothingColors.SurfaceElevated,
-                            unfocusedContainerColor = NothingColors.SurfaceElevated,
-                            focusedBorderColor = NothingColors.Red,
-                            unfocusedBorderColor = NothingColors.Border,
+                            focusedContainerColor = wellBg,
+                            unfocusedContainerColor = wellBg,
+                            focusedBorderColor = if (isLight) Color(0xFF141518) else Color(0x66FFFFFF),
+                            unfocusedBorderColor = Color.Transparent,
                             focusedTextColor = NothingColors.White,
                             unfocusedTextColor = NothingColors.White,
-                            cursorColor = NothingColors.Red
+                            cursorColor = NothingColors.White
                         ),
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -1151,7 +1165,7 @@ fun FriendsChatScreen(
                             modifier = Modifier
                                 .weight(1f)
                                 .clip(CircleShape)
-                                .background(NothingColors.SurfaceElevated)
+                                .background(wellBg)
                                 .clickable { renameFriendTarget = null }
                                 .padding(vertical = 10.dp)
                         ) {
@@ -1162,16 +1176,16 @@ fun FriendsChatScreen(
                             modifier = Modifier
                                 .weight(1.3f)
                                 .clip(CircleShape)
-                                .background(NothingColors.Red)
+                                .background(expActiveBg)
                                 .clickable {
                                     SocialFriendsManager.renameFriend(targetToRename.code, renameDraft)
                                     NothingHaptics.confirm()
-                                    com.nothingtube.app.ui.components.GlassToastManager.show("Имя обновлено")
+                                    GlassToastManager.show("Имя обновлено")
                                     renameFriendTarget = null
                                 }
                                 .padding(vertical = 10.dp)
                         ) {
-                            Text("Сохранить", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Text("Сохранить", color = expActiveFg, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                         }
                     }
                 }

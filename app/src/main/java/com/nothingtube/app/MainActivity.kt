@@ -4157,9 +4157,9 @@ private fun NothingTubeApp() {
         }
         com.nothingtube.app.ui.components.GlassToastOverlay(
             modifier = Modifier
-                .align(Alignment.TopCenter)
-                .statusBarsPadding()
-                .padding(top = 10.dp)
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = 86.dp)
                 .zIndex(210f)
         )
 
