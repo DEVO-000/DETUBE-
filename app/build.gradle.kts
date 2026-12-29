@@ -11,8 +11,8 @@ android {
         applicationId = "com.nothingtube.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 221
-        versionName = "2.5.0-beta30"
+        versionCode = 223
+        versionName = "2.5.0-beta32"
         val devPinHashEnv = (System.getenv("DEV_PASS_HASH") ?: "").trim().replace("\"", "")
         buildConfigField("String", "DEV_PIN_HASH", "\"$devPinHashEnv\"")
 

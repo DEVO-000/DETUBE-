@@ -228,16 +228,31 @@ object YouTubeInteractionsApi {
     }
 
     private val DESKTOP_CHROME_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
+    private val MOBILE_CHROME_UA = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36"
 
     private data class LiveYtCfg(
+        val isMobile: Boolean,
+        val origin: String,
+        val ua: String,
+        val clientNameId: String,
         val apiKey: String,
         val clientVersion: String,
         val visitorData: String,
         val delegatedSessionId: String,
         val sessionIndex: String,
         val idToken: String,
-        val loggedIn: Boolean
+        val loggedIn: Boolean,
+        val rawContextJson: String,
+        val inlineCreateParams: String
     )
+
+    private fun unescapeJsonStr(raw: String): String {
+        if (!raw.contains('\\')) return raw
+        return raw.replace("\\u003d", "=")
+            .replace("\\u0026", "&")
+            .replace("\\/", "/")
+            .replace("\\\"", "\"")
+    }
 
     private fun extractYtcfgString(html: String, key: String): String {
         val needle = "\"$key\""
@@ -250,8 +265,55 @@ object YouTubeInteractionsApi {
                 while (i < html.length && html[i].isWhitespace()) i++
                 if (i < html.length && html[i] == '"') {
                     val start = i + 1
-                    val end = html.indexOf('"', start)
-                    if (end > start) return html.substring(start, end)
+                    var end = start
+                    while (end < html.length) {
+                        val c = html[end]
+                        if (c == '\\') { end += 2; continue }
+                        if (c == '"') break
+                        end++
+                    }
+                    if (end > start && end < html.length) return unescapeJsonStr(html.substring(start, end))
+                }
+            }
+            pos = html.indexOf(needle, pos + needle.length)
+        }
+        return ""
+    }
+
+    private fun extractJsonObjectAfterKey(html: String, key: String): String {
+        val needle = "\"$key\""
+        var pos = html.indexOf(needle)
+        while (pos >= 0) {
+            var i = pos + needle.length
+            while (i < html.length && html[i].isWhitespace()) i++
+            if (i < html.length && html[i] == ':') {
+                i++
+                while (i < html.length && html[i].isWhitespace()) i++
+                if (i < html.length && html[i] == '{') {
+                    val start = i
+                    var depth = 0
+                    var inStr = false
+                    var esc = false
+                    var j = start
+                    val maxEnd = (start + 24_000).coerceAtMost(html.length)
+                    while (j < maxEnd) {
+                        val ch = html[j]
+                        if (inStr) {
+                            if (esc) esc = false
+                            else if (ch == '\\') esc = true
+                            else if (ch == '"') inStr = false
+                        } else {
+                            when (ch) {
+                                '"' -> inStr = true
+                                '{' -> depth++
+                                '}' -> {
+                                    depth--
+                                    if (depth == 0) return html.substring(start, j + 1)
+                                }
+                            }
+                        }
+                        j++
+                    }
                 }
             }
             pos = html.indexOf(needle, pos + needle.length)
@@ -277,12 +339,16 @@ object YouTubeInteractionsApi {
         return null
     }
 
-    private fun fetchLiveWatchYtcfg(videoId: String, cookie: String): LiveYtCfg? {
+    private fun fetchLiveWatchYtcfg(videoId: String, cookie: String, isMobile: Boolean): LiveYtCfg? {
+        val origin = if (isMobile) "https://m.youtube.com" else "https://www.youtube.com"
+        val ua = if (isMobile) MOBILE_CHROME_UA else DESKTOP_CHROME_UA
+        val clientId = if (isMobile) "2" else "1"
         return try {
             val req = Request.Builder()
-                .url("https://www.youtube.com/watch?v=$videoId&hl=ru")
+                .url("$origin/watch?v=$videoId&hl=ru")
                 .get()
-                .header("User-Agent", DESKTOP_CHROME_UA)
+                .header("User-Agent", ua)
+                .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
                 .header("Accept-Language", "ru-RU,ru;q=0.9,en-US;q=0.8")
                 .header("Cookie", cookie)
                 .build()
@@ -298,14 +364,32 @@ object YouTubeInteractionsApi {
             val sessIdx = extractYtcfgString(html, "SESSION_INDEX").ifBlank { "0" }
             val idTok = extractYtcfgString(html, "ID_TOKEN")
             val logged = extractYtcfgBool(html, "LOGGED_IN") ?: true
+            val rawCtx = extractJsonObjectAfterKey(html, "INNERTUBE_CONTEXT")
+            val inlineParams = extractYtcfgString(html, "createCommentParams")
             if (vData.length >= 8) latestVisitorData = vData
-            LiveYtCfg(apiKey, cVer, vData, delId, sessIdx, idTok, logged)
+            LiveYtCfg(isMobile, origin, ua, clientId, apiKey, cVer, vData, delId, sessIdx, idTok, logged, rawCtx, inlineParams)
         } catch (_: Throwable) {
             null
         }
     }
 
-    private fun buildLiveDesktopContext(cfg: LiveYtCfg?, originalUrl: String): JSONObject {
+    private fun buildLiveCommentContext(cfg: LiveYtCfg?, watchUrl: String, isMobile: Boolean): JSONObject {
+        if (!cfg?.rawContextJson.isNullOrBlank()) { 
+            try {
+                val obj = JSONObject(cfg!!.rawContextJson)
+                val cl = obj.optJSONObject("client") ?: JSONObject().also { obj.put("client", it) }
+                cl.put("originalUrl", watchUrl)
+                if (cfg.visitorData.isNotBlank() && cl.optString("visitorData", "").isBlank()) { 
+                    cl.put("visitorData", cfg.visitorData)
+                }
+                if (cfg.delegatedSessionId.isNotBlank()) {
+                    val usr = obj.optJSONObject("user") ?: JSONObject().also { obj.put("user", it) }
+                    if (usr.optString("onBehalfOfUser", "").isBlank()) usr.put("onBehalfOfUser", cfg.delegatedSessionId)
+                }
+                return obj
+            } catch (_: Throwable) {
+            }
+        }
         val gl = AppSettings.contentRegion.value.ifBlank { "RU" }
         val cVer = cfg?.clientVersion?.ifBlank { WEB_CLIENT_VERSION } ?: WEB_CLIENT_VERSION
         val vData = cfg?.visitorData?.ifBlank { latestVisitorData } ?: latestVisitorData
@@ -315,51 +399,57 @@ object YouTubeInteractionsApi {
                 JSONObject().apply {
                     put("hl", "ru")
                     put("gl", gl)
-                    put("clientName", "WEB")
+                    put("clientName", if (isMobile) "MWEB" else "WEB")
                     put("clientVersion", cVer)
-                    put("userAgent", DESKTOP_CHROME_UA)
-                    put("platform", "DESKTOP")
-                    put("clientFormFactor", "UNKNOWN_FORM_FACTOR")
-                    put("browserName", "Chrome")
-                    put("browserVersion", "134.0.0.0")
-                    put("osName", "Windows")
-                    put("osVersion", "10.0")
-                    put("originalUrl", originalUrl)
+                    put("userAgent", if (isMobile) MOBILE_CHROME_UA else DESKTOP_CHROME_UA)
+                    put("platform", if (isMobile) "MOBILE" else "DESKTOP")
+                    put("originalUrl", watchUrl)
                     put("utcOffsetMinutes", 180)
                     if (vData.isNotBlank()) put("visitorData", vData)
                 }
             )
-            put("user", JSONObject().put("lockedSafetyMode", false))
+            val usr = JSONObject().put("lockedSafetyMode", false)
+            val pageId = cfg?.delegatedSessionId?.ifBlank { null } ?: YouTubeAuthManager.getActivePageId()
+            if (!pageId.isNullOrBlank()) usr.put("onBehalfOfUser", pageId)
+            put("user", usr)
             put("request", JSONObject().put("useSsl", true).put("internalExperimentFlags", JSONArray()))
         }
     }
 
     private fun buildLiveCommentPostRequest(
-        url: String,
+        path: String,
         payload: JSONObject,
         watchUrl: String,
         cookie: String,
-        cfg: LiveYtCfg?
+        cfg: LiveYtCfg?,
+        isMobile: Boolean
     ): Request? {
-        val hash = buildFullSapisidAuthHeader(cookie) ?: return null
-        val finalUrl = if (!cfg?.apiKey.isNullOrBlank() && !url.contains("key=")) {
-            val sep = if (url.contains("?")) "&" else "?"
-            "$url${sep}key=${cfg!!.apiKey}"
-        } else url
+        val origin = cfg?.origin ?: if (isMobile) "https://m.youtube.com" else "https://www.youtube.com"
+        val ua = cfg?.ua ?: if (isMobile) MOBILE_CHROME_UA else DESKTOP_CHROME_UA
+        val clientId = cfg?.clientNameId ?: if (isMobile) "2" else "1"
+        val hash = buildFullSapisidAuthHeader(cookie, origin) ?: return null
+        val baseUrl = "$origin$path"
+        val finalUrl = if (!cfg?.apiKey.isNullOrBlank() && !baseUrl.contains("key=")) {
+            val sep = if (baseUrl.contains("?")) "&" else "?"
+            "$baseUrl${sep}key=${cfg!!.apiKey}"
+        } else baseUrl
         val rb = Request.Builder()
             .url(finalUrl)
             .post(payload.toString().toRequestBody(JSON_MEDIA))
-            .header("User-Agent", DESKTOP_CHROME_UA)
+            .header("User-Agent", ua)
             .header("Accept", "*/*")
             .header("Accept-Language", "ru-RU,ru;q=0.9,en-US;q=0.8")
             .header("Content-Type", "application/json")
-            .header("Origin", "https://www.youtube.com")
-            .header("X-Origin", "https://www.youtube.com")
+            .header("Origin", origin)
+            .header("X-Origin", origin)
             .header("Referer", watchUrl)
+            .header("Sec-Fetch-Site", "same-origin")
+            .header("Sec-Fetch-Mode", "cors")
+            .header("Sec-Fetch-Dest", "empty")
             .header("Cookie", cookie)
             .header("Authorization", hash)
             .header("X-Goog-AuthUser", cfg?.sessionIndex?.ifBlank { "0" } ?: "0")
-            .header("X-YouTube-Client-Name", "1")
+            .header("X-YouTube-Client-Name", clientId)
             .header("X-YouTube-Client-Version", cfg?.clientVersion?.ifBlank { WEB_CLIENT_VERSION } ?: WEB_CLIENT_VERSION)
             .header("X-YouTube-Bootstrap-Logged-In", "true")
         val vData = cfg?.visitorData?.ifBlank { latestVisitorData }.orEmpty()
@@ -370,36 +460,42 @@ object YouTubeInteractionsApi {
         return rb.build()
     }
 
-    private fun fetchFreshCreateCommentParams(videoId: String, watchUrl: String, cookie: String, cfg: LiveYtCfg?): String? {
+    private fun fetchFreshCreateCommentParams(videoId: String, watchUrl: String, cookie: String, cfg: LiveYtCfg?, isMobile: Boolean): String? {
+        if (!cfg?.inlineCreateParams.isNullOrBlank()) return cfg!!.inlineCreateParams
         return try {
             val nextPayload = JSONObject().apply {
-                put("context", buildLiveDesktopContext(cfg, watchUrl))
+                put("context", buildLiveCommentContext(cfg, watchUrl, isMobile))
                 put("videoId", videoId)
             }
             val nextReq = buildLiveCommentPostRequest(
-                "https://www.youtube.com/youtubei/v1/next?prettyPrint=false",
+                "/youtubei/v1/next?prettyPrint=false",
                 nextPayload,
                 watchUrl,
                 cookie,
-                cfg
+                cfg,
+                isMobile
             ) ?: return null
-            val nextRoot = NetworkClient.okHttpClient.newCall(nextReq).execute().use { resp ->
+            val nextBody = NetworkClient.okHttpClient.newCall(nextReq).execute().use { resp ->
                 val body = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful || !body.startsWith("{")) return null
-                JSONObject(body)
+                body
             }
+            val directParams = extractYtcfgString(nextBody, "createCommentParams")
+            if (directParams.isNotBlank()) return directParams
+            val nextRoot = JSONObject(nextBody)
             captureVisitorData(nextRoot)
             val cont = extractCommentsContinuationToken(nextRoot) ?: return null
             val contPayload = JSONObject().apply {
-                put("context", buildLiveDesktopContext(cfg, watchUrl))
+                put("context", buildLiveCommentContext(cfg, watchUrl, isMobile))
                 put("continuation", cont)
             }
             val contReq = buildLiveCommentPostRequest(
-                "https://www.youtube.com/youtubei/v1/next?prettyPrint=false",
+                "/youtubei/v1/next?prettyPrint=false",
                 contPayload,
                 watchUrl,
                 cookie,
-                cfg
+                cfg,
+                isMobile
             ) ?: return null
             NetworkClient.okHttpClient.newCall(contReq).execute().use { resp ->
                 val body = resp.body?.string().orEmpty()
@@ -421,16 +517,17 @@ object YouTubeInteractionsApi {
                 if (k.isNotEmpty() && v.isNotEmpty()) map[k] = v
             }
         }
-        val p3 = map["__Secure-3PAPISID"] ?: map["SAPISID"]
+        val pBase = map["SAPISID"] ?: map["__Secure-3PAPISID"]
         val p1 = map["__Secure-1PAPISID"]
-        if (p3.isNullOrBlank() && p1.isNullOrBlank()) return YouTubeAuthManager.buildSapisidHash(origin)
+        val p3 = map["__Secure-3PAPISID"] ?: map["SAPISID"]
+        if (pBase.isNullOrBlank() && p1.isNullOrBlank() && p3.isNullOrBlank()) return YouTubeAuthManager.buildSapisidHash(origin)
         val ts = System.currentTimeMillis() / 1000L
         fun sha1Hex(input: String): String {
             val md = java.security.MessageDigest.getInstance("SHA-1")
             return md.digest(input.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
         }
         val parts = ArrayList<String>(3)
-        if (!p3.isNullOrBlank()) parts.add("SAPISIDHASH ${ts}_${sha1Hex("$ts $p3 $origin")}")
+        if (!pBase.isNullOrBlank()) parts.add("SAPISIDHASH ${ts}_${sha1Hex("$ts $pBase $origin")}")
         if (!p1.isNullOrBlank()) parts.add("SAPISID1PHASH ${ts}_${sha1Hex("$ts $p1 $origin")}")
         if (!p3.isNullOrBlank()) parts.add("SAPISID3PHASH ${ts}_${sha1Hex("$ts $p3 $origin")}")
         return if (parts.isNotEmpty()) parts.joinToString(" ") else YouTubeAuthManager.buildSapisidHash(origin)
@@ -624,67 +721,68 @@ object YouTubeInteractionsApi {
             ?: return@withContext Result.failure(IllegalArgumentException("Не удалось определить ID видео"))
         try {
             val isReply = replyTo != null
-            val watchUrl = "https://www.youtube.com/watch?v=$videoId"
             val cookie = YouTubeAuthManager.getCookieString()?.takeIf { it.isNotBlank() }
                 ?: return@withContext Result.failure(IllegalStateException("Сессия Google не найдена — войдите заново"))
-            val liveCfg = fetchLiveWatchYtcfg(videoId, cookie)
-            if (liveCfg != null && !liveCfg.loggedIn) {
-                return@withContext Result.failure(IllegalStateException("Сессия YouTube истекла — перевойдите в аккаунт Google"))
-            }
-            if (!liveCfg?.delegatedSessionId.isNullOrBlank()) {
-                YouTubeAuthManager.updateActiveAccountProfile("", "", null, liveCfg!!.delegatedSessionId)
-            }
-            val maxAttempts = if (isReply) 1 else 2
             var lastFailMsg = "YouTube не подтвердил публикацию"
             var confirmedRaw: String? = null
             var confirmedCid: String? = null
-            for (attempt in 1..maxAttempts) {
-                val endpoint: String
+            val modes = listOf(false, true)
+            for (isMobile in modes) {
+                val origin = if (isMobile) "https://m.youtube.com" else "https://www.youtube.com"
+                val watchUrl = "$origin/watch?v=$videoId"
+                val liveCfg = fetchLiveWatchYtcfg(videoId, cookie, isMobile)
+                if (liveCfg != null && !liveCfg.loggedIn) {
+                    lastFailMsg = "Сессия YouTube истекла — перевойдите в аккаунт Google"
+                    continue
+                }
+                if (!liveCfg?.delegatedSessionId.isNullOrBlank()) {
+                    YouTubeAuthManager.updateActiveAccountProfile("", "", null, liveCfg!!.delegatedSessionId)
+                }
+                val path: String
                 val payload = JSONObject().apply {
                     put("commentText", cleanText)
                 }
                 if (isReply) {
                     val rp = replyTo!!.replyParams?.takeIf { it.isNotBlank() }
                         ?: return@withContext Result.failure(IllegalStateException("Не удалось получить токен ответа — обновите комментарии"))
-                    endpoint = "https://www.youtube.com/youtubei/v1/comment/create_comment_reply?prettyPrint=false"
+                    path = "/youtubei/v1/comment/create_comment_reply?prettyPrint=false"
                     payload.put("createCommentReplyParams", rp)
                 } else {
-                    var params = fetchFreshCreateCommentParams(videoId, watchUrl, cookie, liveCfg)
-                    if (params.isNullOrBlank()) {
+                    var params = fetchFreshCreateCommentParams(videoId, watchUrl, cookie, liveCfg, isMobile)
+                    if (params.isNullOrBlank() && !isMobile) {
                         params = createCommentParamsCache[videoId]
                         if (params.isNullOrBlank()) {
                             commentsContCache.remove(videoId)
                             loadCommentsViaInnerTube(videoId)
                             params = createCommentParamsCache[videoId]
                         }
-                    } else {
+                    } else if (!params.isNullOrBlank()) {
                         createCommentParamsCache[videoId] = params
                     }
                     if (params.isNullOrBlank()) {
-                        return@withContext Result.failure(IllegalStateException("YouTube не выдал токен комментариев — возможно, у Google-аккаунта не создан канал YouTube"))
+                        lastFailMsg = "YouTube не выдал токен комментариев — убедись, что у Google-аккаунта создан канал YouTube"
+                        continue
                     }
-                    endpoint = "https://www.youtube.com/youtubei/v1/comment/create_comment?prettyPrint=false"
+                    path = "/youtubei/v1/comment/create_comment?prettyPrint=false"
                     payload.put("createCommentParams", params)
                 }
-                payload.put("context", buildLiveDesktopContext(liveCfg, watchUrl))
+                payload.put("context", buildLiveCommentContext(liveCfg, watchUrl, isMobile))
                 val req = buildLiveCommentPostRequest(
-                    url = endpoint,
+                    path = path,
                     payload = payload,
                     watchUrl = watchUrl,
                     cookie = cookie,
-                    cfg = liveCfg
-                ) ?: return@withContext Result.failure(IllegalStateException("Сессия Google не найдена — войдите заново"))
+                    cfg = liveCfg,
+                    isMobile = isMobile
+                ) ?: continue
 
                 NetworkClient.okHttpClient.newCall(req).execute().use { resp ->
                     val raw = resp.body?.string().orEmpty()
-                    NetworkClient.log("Публикация комментария (try=$attempt, reply=$isReply): HTTP ${resp.code} len=${raw.length}")
+                    val modeTag = if (isMobile) "MWEB" else "WEB"
+                    NetworkClient.log("Комментарий ($modeTag, reply=$isReply): HTTP ${resp.code} len=${raw.length}")
                     if (!resp.isSuccessful) {
-                        if (resp.code == 401 || resp.code == 403) {
-                            createCommentParamsCache.remove(videoId)
-                            commentsContCache.remove(videoId)
-                            return@withContext Result.failure(IllegalStateException("Сессия Google истекла (HTTP ${resp.code}) — войдите в аккаунт заново"))
-                        }
-                        return@withContext Result.failure(IllegalStateException("YouTube отклонил отправку (HTTP ${resp.code})"))
+                        lastFailMsg = "YouTube отклонил отправку ($modeTag HTTP ${resp.code})"
+                        return@use
                     }
                     if (raw.contains("createChannelDialog", true) || raw.contains("channelCreationForm", true)) {
                         return@withContext Result.failure(IllegalStateException("У этого Google-аккаунта ещё не создан канал YouTube"))
@@ -693,8 +791,9 @@ object YouTubeInteractionsApi {
                     captureVisitorData(respObj)
                     val ytErr = extractPopupOrErrorText(respObj)
                     if (!ytErr.isNullOrBlank()) {
-                        NetworkClient.log("YT comment ERR: $ytErr")
-                        return@withContext Result.failure(IllegalStateException(ytErr))
+                        NetworkClient.log("YT comment ERR ($modeTag): $ytErr")
+                        lastFailMsg = ytErr
+                        return@use
                     }
                     val realCid = Regex("\"commentId\"\\s*:\\s*\"([^\"]+)\"").find(raw)?.groupValues?.get(1)
                         ?.takeIf { it.isNotBlank() }
@@ -711,9 +810,9 @@ object YouTubeInteractionsApi {
                         confirmedCid = realCid
                     } else {
                         val actDebug = summarizeActionsDebug(respObj)
-                        NetworkClient.log("YT comment не подтверждён (try=$attempt, $actDebug): ${raw.take(360)}")
+                        NetworkClient.log("YT comment отказ ($modeTag, $actDebug): ${raw.take(520)}")
                         createCommentParamsCache.remove(videoId)
-                        lastFailMsg = if (actDebug.isNotBlank()) "YouTube ответил: $actDebug" else "YouTube не подтвердил публикацию — проверь канал и вход в Google"
+                        lastFailMsg = if (actDebug.isNotBlank()) "YouTube ($modeTag): $actDebug" else "YouTube не подтвердил публикацию"
                     }
                 }
                 if (confirmedRaw != null) break

@@ -526,65 +526,104 @@ internal fun VideoLikeDislikePill(
     } else 1f
 
     val isYtPill = com.nothingtube.app.data.UiStyleManager.uiPreset.collectAsState().value == "youtube"
-    val pillFill = if (isYtPill) (if (NothingColors.isLightTheme) Color(0xFFF2F2F2) else Color(0xFF272727)) else if (NothingColors.isLightTheme) Color(0xFFF1F1F6) else Color(0xCC1E1E24)
-    val pillBorder = if (isYtPill) Color.Transparent else if (NothingColors.isLightTheme) Color(0xFFE0E0EA) else Color(0x18FFFFFF)
+    val isLight = NothingColors.isLightTheme
+    val pillFill = when {
+        isYtPill && isLight -> Color(0xFFF2F2F2)
+        isYtPill -> Color(0xFF272727)
+        isLight -> Color(0xFFE9E9E6)
+        else -> Color(0xFF1C1D20)
+    }
+    val activeFill = if (isLight) Color(0xFF141518) else Color(0xFFFFFFFF)
+    val activeFg = if (isLight) Color(0xFFFFFFFF) else Color(0xFF121316)
+    val idleFg = if (isLight) Color(0xFF141518) else Color(0xFFF2F3F5)
+    val idleSub = if (isLight) Color(0xFF5D6068) else Color(0xFF9B9EA6)
     Column(
         modifier = Modifier
             .width(androidx.compose.foundation.layout.IntrinsicSize.Max)
             .clip(CircleShape)
             .background(pillFill)
-            .border(
-                0.75.dp,
-                if (!isYtPill && videoReaction != 0) NothingColors.Red.copy(alpha = 0.7f) else pillBorder,
-                CircleShape
-            )
+            .padding(3.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            val likeSel = videoReaction == 1
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
-                    .clickable(onClick = onLike)
-                    .padding(start = 12.dp, end = 10.dp, top = 8.dp, bottom = if (hasRatio) 6.dp else 8.dp)
+                    .clip(CircleShape)
+                    .background(if (likeSel && !isYtPill) activeFill else Color.Transparent)
+                    .clickable {
+                        NothingHaptics.tick()
+                        onLike()
+                    }
+                    .padding(horizontal = 11.dp, vertical = 6.5.dp)
             ) {
                 Icon(
                     imageVector = Icons.Rounded.ThumbUp,
                     contentDescription = "Лайк",
-                    tint = if (videoReaction == 1) NothingColors.Red else NothingColors.White,
+                    tint = when {
+                        likeSel && isYtPill -> NothingColors.Red
+                        likeSel -> activeFg
+                        else -> idleFg
+                    },
                     modifier = Modifier.size(15.dp)
                 )
-                Spacer(modifier = Modifier.width(6.dp))
+                Spacer(modifier = Modifier.width(5.dp))
                 Text(
                     text = likeLabel,
-                    color = if (videoReaction == 1) NothingColors.Red else NothingColors.White,
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 12.sp
+                    color = when {
+                        likeSel && isYtPill -> NothingColors.Red
+                        likeSel -> activeFg
+                        else -> idleFg
+                    },
+                    fontWeight = if (likeSel) FontWeight.Bold else FontWeight.SemiBold,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
-            Box(
-                modifier = Modifier
-                    .width(1.dp)
-                    .height(16.dp)
-                    .background(NothingColors.Border)
-            )
+            if (videoReaction == 0) {
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .height(15.dp)
+                        .background(if (isLight) Color(0xFFD4D4D0) else Color(0xFF2E3035))
+                )
+            }
+            val disSel = videoReaction == -1
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
-                    .clickable(onClick = onDislike)
-                    .padding(start = 10.dp, end = 12.dp, top = 8.dp, bottom = if (hasRatio) 6.dp else 8.dp)
+                    .clip(CircleShape)
+                    .background(if (disSel && !isYtPill) activeFill else Color.Transparent)
+                    .clickable {
+                        NothingHaptics.tick()
+                        onDislike()
+                    }
+                    .padding(horizontal = 10.dp, vertical = 6.5.dp)
             ) {
                 Icon(
                     imageVector = Icons.Rounded.ThumbDown,
                     contentDescription = "Дизлайк",
-                    tint = if (videoReaction == -1) NothingColors.Red else NothingColors.White,
+                    tint = when {
+                        disSel && isYtPill -> NothingColors.Red
+                        disSel -> activeFg
+                        else -> idleSub
+                    },
                     modifier = Modifier.size(15.dp)
                 )
                 if (dislikeLabel.isNotBlank()) {
                     Spacer(modifier = Modifier.width(5.dp))
                     Text(
                         text = dislikeLabel,
-                        color = if (videoReaction == -1) NothingColors.Red else NothingColors.TextSecondary,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 12.sp
+                        color = when {
+                            disSel && isYtPill -> NothingColors.Red
+                            disSel -> activeFg
+                            else -> idleSub
+                        },
+                        fontWeight = if (disSel) FontWeight.Bold else FontWeight.Medium,
+                        fontSize = 11.5.sp,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
@@ -593,15 +632,17 @@ internal fun VideoLikeDislikePill(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(2.5.dp)
-                    .background(NothingColors.Border)
+                    .padding(horizontal = 10.dp, vertical = 1.dp)
+                    .height(2.dp)
+                    .clip(CircleShape)
+                    .background(if (isLight) Color(0xFFD5D5D0) else Color(0xFF2E3035))
             ) {
                 if (likeFrac > 0.005f) {
                     Box(
                         modifier = Modifier
                             .weight(likeFrac.coerceIn(0.01f, 1f))
-                            .height(2.5.dp)
-                            .background(Color(0xFF30D158))
+                            .height(2.dp)
+                            .background(Color(0xFF34C759))
                     )
                 }
                 val disFrac = 1f - likeFrac
@@ -609,8 +650,8 @@ internal fun VideoLikeDislikePill(
                     Box(
                         modifier = Modifier
                             .weight(disFrac.coerceIn(0.01f, 1f))
-                            .height(2.5.dp)
-                            .background(NothingColors.Red)
+                            .height(2.dp)
+                            .background(Color(0xFFFF453A).copy(alpha = 0.75f))
                     )
                 }
             }
@@ -1159,6 +1200,9 @@ fun NothingPlayerScreen(
     var relatedInfiniteStep by remember(initialVideo.url) { mutableStateOf(0) }
 
     var effectiveStartSec by remember(initialVideo.url) { mutableStateOf(initialStartSec) }
+    var savedResumePosMs by remember(initialVideo.url) { mutableStateOf((initialStartSec * 1000f).toLong().coerceAtLeast(0L)) }
+    var appInForeground by remember { mutableStateOf(true) }
+    var pendingTransportReload by remember(initialVideo.url) { mutableStateOf(false) }
     var seekHoldUntilMs by remember(initialVideo.url) { mutableStateOf(0L) }
     var exoIsPlaying by remember(initialVideo.url) { mutableStateOf(false) }
     var exoPositionSec by remember(initialVideo.url) { mutableStateOf(initialStartSec) }
@@ -1384,9 +1428,9 @@ fun NothingPlayerScreen(
         }
         if (usingWeb && webHadReady) {
             webController.protectRotation()
-        } else if (usingExo && exoPlayer.playWhenReady && !exoPlayer.isPlaying) {
+        } else if (appInForeground && usingExo && exoPlayer.playWhenReady && !exoPlayer.isPlaying) {
             delay(200L)
-            exoPlayer.play()
+            if (appInForeground) exoPlayer.play()
         }
     }
 
@@ -1715,11 +1759,11 @@ fun NothingPlayerScreen(
                 offlineLocalFile
             }
             if (file != null && file.exists()) {
-                val resumeMs = if (lastPlayedUrl == initialVideo.url && exoPlayer.currentPosition > 500L) {
-                    exoPlayer.currentPosition
-                } else {
+                val resumeMs = maxOf(
+                    if (lastPlayedUrl == initialVideo.url) exoPlayer.currentPosition.coerceAtLeast(0L) else 0L,
+                    savedResumePosMs,
                     (effectiveStartSec * 1000f).toLong().coerceAtLeast(0L)
-                }
+                )
                 lastPlayedUrl = initialVideo.url
                 useWebFallback = false
                 exoReady = false
@@ -1729,7 +1773,8 @@ fun NothingPlayerScreen(
                 if (resumeMs > 500L) exoPlayer.seekTo(resumeMs)
                 exoPlayer.setPlaybackSpeed(playbackRate)
                 exoPlayer.volume = if (exoMuted) 0f else 1f
-                exoPlayer.playWhenReady = true
+                val allowPlayNow = appInForeground || inPip || isRoadMode || appCfg.backgroundPlaybackEnabled
+                exoPlayer.playWhenReady = allowPlayNow
                 if (hasOfflineCopy) {
                     NetworkClient.log("Офлайн-режим: открыт локальный файл ${file.name}")
                 }
@@ -1941,8 +1986,13 @@ fun NothingPlayerScreen(
         }
         val currentDetails = directDetails ?: return@LaunchedEffect
         val sameVideo = lastPlayedUrl == initialVideo.url
-        val resumeMs = if (sameVideo) exoPlayer.currentPosition.coerceAtLeast(0L) else (effectiveStartSec * 1000f).toLong().coerceAtLeast(0L)
-        val keepPlaying = if (sameVideo) exoPlayer.playWhenReady else true
+        val resumeMs = if (sameVideo) {
+            maxOf(exoPlayer.currentPosition.coerceAtLeast(0L), savedResumePosMs)
+        } else {
+            maxOf((effectiveStartSec * 1000f).toLong().coerceAtLeast(0L), savedResumePosMs)
+        }
+        val allowAutoPlay = appInForeground || inPip || isRoadMode || appCfg.backgroundPlaybackEnabled
+        val keepPlaying = if (sameVideo) (exoPlayer.playWhenReady && allowAutoPlay) else allowAutoPlay
         if (!sameVideo) {
             exoReady = false
             exoFirstFrame = false
@@ -2042,7 +2092,7 @@ fun NothingPlayerScreen(
             }
         }
         playerViewRef?.let { pv -> if (pv.player !== exoPlayer) pv.player = exoPlayer }
-        val resumePlayNow = if (sameVideo) (keepPlaying || exoPlayer.isPlaying) else true
+        val resumePlayNow = if (sameVideo) (keepPlaying || (exoPlayer.isPlaying && allowAutoPlay)) else allowAutoPlay
         if (sameVideo) {
             awaitingSwapFrame = true
             seamlessSwitchInProgress = true
@@ -2347,10 +2397,10 @@ fun NothingPlayerScreen(
     val dpiHealStatusNow by com.nothingtube.app.data.NativeByeDpiEngine.healStatusText.collectAsState()
     var loadTimedOut by remember(initialVideo.url, streamReloadNonce) { mutableStateOf(false) }
     var wasDpiHealing by remember(initialVideo.url) { mutableStateOf(false) }
-    LaunchedEffect(dpiHealingNow, showLoadingPoster, loadTimedOut) {
+    LaunchedEffect(dpiHealingNow, showLoadingPoster, loadTimedOut, appInForeground) {
         if (dpiHealingNow) {
             wasDpiHealing = true
-        } else if (wasDpiHealing) {
+        } else if (wasDpiHealing && appInForeground) {
             wasDpiHealing = false
             if (showLoadingPoster || loadTimedOut) {
                 delay(350L)
@@ -2394,15 +2444,23 @@ fun NothingPlayerScreen(
     val effectiveDpiNow by com.nothingtube.app.data.NothingDpiProxy.effectiveMode.collectAsState()
     val transportSig = "$vpnActiveNow|$effectiveDpiNow"
     var prevTransportSig by remember(initialVideo.url) { mutableStateOf(transportSig) }
-    LaunchedEffect(transportSig, initialVideo.url, playFromLocal) {
-        if (playFromLocal || transportSig == prevTransportSig) {
-            prevTransportSig = transportSig
+    LaunchedEffect(transportSig, initialVideo.url, playFromLocal, appInForeground, pendingTransportReload) {
+        if (playFromLocal) return@LaunchedEffect
+        val sigChanged = transportSig != prevTransportSig
+        if (!sigChanged && !pendingTransportReload) return@LaunchedEffect
+        if (sigChanged) prevTransportSig = transportSig
+        if (!everRenderedFrame && !directLoading && !usingWeb) {
+            pendingTransportReload = false
             return@LaunchedEffect
         }
-        prevTransportSig = transportSig
-        if (!everRenderedFrame && !directLoading && !usingWeb) return@LaunchedEffect
-        val resumeAt = curSec.coerceAtLeast(effectiveStartSec)
+        if (!appInForeground && !inPip && !isRoadMode && !appCfg.backgroundPlaybackEnabled) {
+            pendingTransportReload = true
+            return@LaunchedEffect
+        }
+        pendingTransportReload = false
+        val resumeAt = maxOf(curSec, effectiveStartSec, savedResumePosMs / 1000f)
         effectiveStartSec = resumeAt
+        savedResumePosMs = (resumeAt * 1000f).toLong().coerceAtLeast(savedResumePosMs)
         val captured = if (usingExo) {
             captureSwapFreezeFrameSync(playerViewRef) ?: captureSwapFreezeFrame(playerViewRef)
         } else {
@@ -2526,6 +2584,10 @@ fun NothingPlayerScreen(
                     com.nothingtube.app.data.UsageStatsManager.addWatchSeconds(kotlin.math.round(delta).toLong())
                 }
                 lastTickSec = cur
+                if (cur >= 1f) {
+                    savedResumePosMs = (cur * 1000f).toLong()
+                    effectiveStartSec = cur
+                }
                 if (cur >= 2f) {
                     if (isLocalFile) {
                         val lp = Uri.parse(initialVideo.url).path ?: initialVideo.url.removePrefix("file://")
@@ -2881,6 +2943,7 @@ fun NothingPlayerScreen(
         var pendingStopRunnable: Runnable? = null
         var screenOffFlag = false
         var videoTrackSuspended = false
+        var lastStopElapsedMs = 0L
 
         fun cancelPendingStop() {
             pendingStopRunnable?.let { lifecycleHandler.removeCallbacks(it) }
@@ -2997,12 +3060,19 @@ fun NothingPlayerScreen(
                 if (intent?.action != Intent.ACTION_SCREEN_OFF || curRoadMode) return
                 screenOffFlag = true
                 cancelPendingStop()
-                val shouldBePlaying = curPlayingState || wasPlayingBeforeStop || (curUsingExo && exoPlayer.playWhenReady)
-                if (curScreenOffPlay && shouldBePlaying) {
+                val nowEl = android.os.SystemClock.elapsedRealtime()
+                val wasJustOnScreen = appInForeground || (lastStopElapsedMs > 0L && (nowEl - lastStopElapsedMs) < 1_500L)
+                val activelyPlayingNow = (curUsingExo && exoPlayer.isPlaying) || (curUsingWeb && curPlayingState)
+                if (!wasJustOnScreen && !activelyPlayingNow) {
+                    // Приложение давно висит в недавних на паузе — ни в коем случае не включаем звук
+                    return
+                }
+                val shouldKeepAudio = activelyPlayingNow || (wasJustOnScreen && wasPlayingBeforeStop)
+                if (curScreenOffPlay && shouldKeepAudio) {
                     wasPlayingBeforeStop = true
                     enterBackgroundAudioMode()
                     lifecycleHandler.postDelayed({
-                        if (screenOffFlag && curScreenOffPlay && !curRoadMode) {
+                        if (screenOffFlag && curScreenOffPlay && !curRoadMode && (wasJustOnScreen || curBgPlay)) {
                             if (curUsingExo && !exoPlayer.isPlaying && exoPlayer.playWhenReady) {
                                 exoPlayer.play()
                             } else if (curUsingWeb) {
@@ -3011,7 +3081,7 @@ fun NothingPlayerScreen(
                         }
                     }, 320L)
                 } else if (!curScreenOffPlay) {
-                    if (shouldBePlaying) wasPlayingBeforeStop = true
+                    if (shouldKeepAudio) wasPlayingBeforeStop = true
                     pauseForStop()
                 }
             }
@@ -3029,29 +3099,40 @@ fun NothingPlayerScreen(
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_PAUSE -> {
+                    val posMs = if (curUsingExo) maxOf(exoPlayer.currentPosition.coerceAtLeast(0L), (latestCurSec * 1000f).toLong()) else (latestCurSec * 1000f).toLong()
+                    if (posMs >= 1_000L) {
+                        savedResumePosMs = posMs
+                        effectiveStartSec = posMs / 1000f
+                    }
                     val inSysPip = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && activity?.isInPictureInPictureMode == true) || curInPip
                     val willEnterPip = curPipEnabled && !curRoadMode && !curIsMinimized && MainActivity.isVideoPlayingForPip
                     if (!curRoadMode && !inSysPip && !willEnterPip) {
                         val playingNow = curPlayingState || (curUsingExo && exoPlayer.playWhenReady)
-                        if (playingNow && (curBgPlay || curScreenOffPlay)) {
+                        if (playingNow && curBgPlay) {
                             wasPlayingBeforeStop = true
                             startBgAudioService()
                         }
                     }
                 }
                 Lifecycle.Event.ON_STOP -> {
-                    if (latestCurSec >= 1f) {
+                    appInForeground = false
+                    lastStopElapsedMs = android.os.SystemClock.elapsedRealtime()
+                    val exactPosMs = if (curUsingExo) maxOf(exoPlayer.currentPosition.coerceAtLeast(0L), savedResumePosMs, (latestCurSec * 1000f).toLong()) else maxOf(savedResumePosMs, (latestCurSec * 1000f).toLong())
+                    val exactSec = exactPosMs / 1000f
+                    if (exactSec >= 1f) {
+                        savedResumePosMs = exactPosMs
+                        effectiveStartSec = exactSec
                         if (curIsLocalFileState) {
                             val lp = Uri.parse(curVideoUrlState).path ?: curVideoUrlState.removePrefix("file://")
-                            VideoDownloadManager.saveOfflineProgress(context, lp, latestCurSec, latestDurSec)
+                            VideoDownloadManager.saveOfflineProgress(context, lp, exactSec, latestDurSec)
                         } else {
-                            WatchHistoryManager.saveProgress(latestHistoryVideo, latestCurSec, latestDurSec)
-                            curOfflineFileState?.let { VideoDownloadManager.saveOfflineProgress(context, it.absolutePath, latestCurSec, latestDurSec) }
+                            WatchHistoryManager.saveProgress(latestHistoryVideo, exactSec, latestDurSec)
+                            curOfflineFileState?.let { VideoDownloadManager.saveOfflineProgress(context, it.absolutePath, exactSec, latestDurSec) }
                         }
                     }
-                    com.nothingtube.app.data.AppSessionCache.saveActiveVideo(context, latestHistoryVideo, latestCurSec, curIsMinimized)
+                    com.nothingtube.app.data.AppSessionCache.saveActiveVideo(context, latestHistoryVideo, exactSec, curIsMinimized)
                     if (!curRoadMode) {
-                        val playingBefore = curPlayingState || wasPlayingBeforeStop || (curUsingExo && exoPlayer.playWhenReady)
+                        val playingBefore = curPlayingState || (curUsingExo && exoPlayer.playWhenReady)
                         wasPlayingBeforeStop = playingBefore
                         val offOrLocked = isScreenOffOrLocked()
                         when {
@@ -3072,7 +3153,7 @@ fun NothingPlayerScreen(
                                     }
                                 }
                                 pendingStopRunnable = checkRun
-                                lifecycleHandler.postDelayed(checkRun, 450L)
+                                lifecycleHandler.postDelayed(checkRun, 350L)
                             }
                             else -> {
                                 pauseForStop()
@@ -3081,6 +3162,7 @@ fun NothingPlayerScreen(
                     }
                 }
                 Lifecycle.Event.ON_RESUME -> {
+                    appInForeground = true
                     screenOffFlag = false
                     cancelPendingStop()
                     if (curIsFullscreen && !curInPip) {
@@ -3095,27 +3177,37 @@ fun NothingPlayerScreen(
                     }
                     val restoreRate = if (curSpeedBoost) curHoldSpeedRate else curPlaybackRate
                     if (curUsingExo) {
-                        if (playerViewRef?.player !== exoPlayer) {
-                            playerViewRef?.player = exoPlayer
-                        }
+                        val restorePosMs = maxOf(exoPlayer.currentPosition.coerceAtLeast(0L), savedResumePosMs)
                         if (exoPlayer.playbackState == androidx.media3.common.Player.STATE_IDLE) {
                             exoPlayer.prepare()
                         }
+                        if (restorePosMs > 1_000L && exoPlayer.currentPosition < 1_000L) {
+                            exoPlayer.seekTo(restorePosMs)
+                        }
                         exoPlayer.setPlaybackSpeed(restoreRate)
+                        // Перепривязка SurfaceView после выхода из фона, чтобы не было чёрного экрана
+                        playerViewRef?.let { pv ->
+                            pv.player = null
+                            pv.player = exoPlayer
+                            pv.requestLayout()
+                        }
                         if (exoPlayer.isPlaying || (bgAny && exoPlayer.playWhenReady)) {
                             exoReady = true
                             exoFirstFrame = true
                         } else if (shouldResume) {
+                            exoPlayer.playWhenReady = true
                             exoPlayer.play()
-                        } else if (wasTrackSuspended) {
-                            val pMs = exoPlayer.currentPosition.coerceAtLeast(0L)
-                            if (pMs > 0L) exoPlayer.seekTo(pMs)
+                        } else if (restorePosMs > 0L) {
+                            exoPlayer.seekTo(restorePosMs)
                         }
                         lifecycleHandler.postDelayed({
-                            if (curUsingExo) {
-                                try { exoPlayer.setPlaybackSpeed(if (curSpeedBoost) curHoldSpeedRate else curPlaybackRate) } catch (_: Throwable) {}
+                            if (curUsingExo && appInForeground) {
+                                try {
+                                    playerViewRef?.let { pv -> if (pv.player !== exoPlayer) pv.player = exoPlayer }
+                                    exoPlayer.setPlaybackSpeed(if (curSpeedBoost) curHoldSpeedRate else curPlaybackRate)
+                                } catch (_: Throwable) {}
                             }
-                        }, 260L)
+                        }, 220L)
                     } else if (curUsingWeb) {
                         if (bgAny && shouldResume) {
                             webController.refit()
@@ -3124,7 +3216,7 @@ fun NothingPlayerScreen(
                         }
                         webController.setPlaybackRate(restoreRate)
                         lifecycleHandler.postDelayed({
-                            if (curUsingWeb) {
+                            if (curUsingWeb && appInForeground) {
                                 webController.setPlaybackRate(if (curSpeedBoost) curHoldSpeedRate else curPlaybackRate)
                             }
                         }, 340L)
@@ -3846,7 +3938,7 @@ fun NothingPlayerScreen(
                 } else if (usingWeb) {
                     NothingVideoSurface(
                         videoId = videoId!!,
-                        initialStartSec = if (exoPositionSec > 1f) exoPositionSec else effectiveStartSec,
+                        initialStartSec = maxOf(exoPositionSec, webState.currentSec, effectiveStartSec, savedResumePosMs / 1000f),
                         zoomScale = zoomScale,
                         autoSkipAds = appCfg.autoSkipAds,
                         subtitleSizeSp = appCfg.subtitleSizeSp,
@@ -5386,11 +5478,10 @@ fun NothingPlayerScreen(
                         channelUrl = resolvedChannelUrl
                     )
                     showDownloadDialog = false
-                    downloadBanner = if (wantRuDub) {
-                        "Загрузка ${opt.label} (RU озвучка) запущена — смотри вкладку ФАЙЛЫ"
-                    } else {
-                        "Загрузка ${opt.label} запущена — смотри вкладку ФАЙЛЫ"
-                    }
+                    downloadBanner = null
+                    com.nothingtube.app.ui.components.GlassToastManager.show(
+                        if (wantRuDub) "Загрузка ${opt.label} (RU) запущена" else "Загрузка ${opt.label} запущена"
+                    )
                 }
             )
         }
@@ -5831,10 +5922,10 @@ fun NothingPlayerScreen(
                 onCaptureScreenshot = {
                     scope.launch {
                         val msg = com.nothingtube.app.data.FrameCaptureHelper.captureToGallery(context, playerViewRef, resolvedTitle)
-                        downloadBanner = msg
+                        com.nothingtube.app.ui.components.GlassToastManager.show(msg)
                     }
                 },
-                onExportBanner = { downloadBanner = it },
+                onExportBanner = { com.nothingtube.app.ui.components.GlassToastManager.show(it) },
                 onOpenDownload = {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && activity != null) {
                         val granted = ContextCompat.checkSelfPermission(
@@ -6302,13 +6393,13 @@ private fun DownloadQualityOverlay(
             .padding(20.dp)
     ) {
         Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = NothingColors.Surface,
-            border = BorderStroke(1.dp, NothingColors.Border),
+            shape = RoundedCornerShape(26.dp),
+            color = if (NothingColors.isLightTheme) Color.White else Color(0xFF1C1D20),
+            border = if (NothingColors.isLightTheme) BorderStroke(0.6.dp, Color(0xFFE6E6E2)) else null,
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 400.dp)
-                .heightIn(max = 420.dp)
+                .heightIn(max = 440.dp)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -6326,12 +6417,10 @@ private fun DownloadQualityOverlay(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "СКАЧАТЬ ВИДЕО",
+                        text = "Скачать видео",
                         color = NothingColors.White,
-                        fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp,
-                        letterSpacing = 1.6.sp
+                        fontSize = 17.sp
                     )
                     Icon(
                         imageVector = Icons.Rounded.Close,
@@ -6393,16 +6482,9 @@ private fun DownloadQualityOverlay(
                                 fontSize = 10.sp
                             )
                         }
-                        Switch(
+                        com.nothingtube.app.ui.components.IosSwitch(
                             checked = wantRuDub,
-                            onCheckedChange = { wantRuDub = it },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color.White,
-                                checkedTrackColor = Color(0xFF30D158),
-                                uncheckedThumbColor = NothingColors.TextSecondary,
-                                uncheckedTrackColor = NothingColors.Surface,
-                                uncheckedBorderColor = NothingColors.Border
-                            )
+                            onCheckedChange = { wantRuDub = it }
                         )
                     }
                     Spacer(modifier = Modifier.height(10.dp))
@@ -6709,6 +6791,10 @@ private fun NothingPlayerHud(
                     val startPos = down.position
                     var mode = 0
                     var curLevel = 0.5f
+                    var gestureAnchorY = startPos.y
+                    var gestureStartLevel = 0.5f
+                    var lastDragDir = 0
+                    var peakY = startPos.y
                     var totalDown = 0f
                     var totalUp = 0f
                     var zoomAccum = 1f
@@ -6798,13 +6884,21 @@ private fun NothingPlayerHud(
                                                 startPos.x > boxWidth * (1f - rightFrac) -> if (leftIsBr) 2 else 1
                                                 else -> 7
                                             }
+                                            gestureAnchorY = change.position.y
+                                            peakY = change.position.y
+                                            lastDragDir = 0
                                             if (mode == 1) {
                                                 val attr = hudActivity?.window?.attributes?.screenBrightness ?: -1f
-                                                curLevel = if (attr in 0f..1f) attr else 0.5f
+                                                val sysBr = try {
+                                                    android.provider.Settings.System.getInt(hudContext.contentResolver, android.provider.Settings.System.SCREEN_BRIGHTNESS, 128) / 255f
+                                                } catch (_: Throwable) { 0.5f }
+                                                curLevel = if (attr in 0f..1f) attr else sysBr.coerceIn(0.05f, 1f)
+                                                gestureStartLevel = curLevel
                                             } else if (mode == 2) {
                                                 val maxV = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
                                                 val curV = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
                                                 curLevel = curV.toFloat() / maxV.toFloat()
+                                                gestureStartLevel = curLevel
                                             }
                                         } else {
                                             mode = 7
@@ -6842,21 +6936,35 @@ private fun NothingPlayerHud(
                             when (mode) {
                                 1 -> {
                                     change.consume()
-                                    val delta = -deltaY / (boxHeight.coerceAtLeast(220) * 0.85f)
-                                    curLevel = (curLevel + delta).coerceIn(0.04f, 1f)
-                                    hudActivity?.window?.let { win ->
-                                        win.attributes = win.attributes.apply { screenBrightness = curLevel }
+                                    if (change.pressed) {
+                                        val stepDir = when { deltaY < -1.5f -> -1; deltaY > 1.5f -> 1; else -> 0 }
+                                        val ignoreLiftDrift = lastDragDir != 0 && stepDir != 0 && stepDir != lastDragDir && kotlin.math.abs(change.position.y - peakY) < 16f
+                                        if (!ignoreLiftDrift) {
+                                            if (stepDir != 0) {
+                                                lastDragDir = stepDir
+                                                peakY = change.position.y
+                                            }
+                                            val span = boxHeight.coerceAtLeast(220) * 0.85f
+                                            curLevel = (gestureStartLevel + (gestureAnchorY - change.position.y) / span).coerceIn(0.04f, 1f)
+                                            hudActivity?.window?.let { win ->
+                                                val lp = win.attributes
+                                                lp.screenBrightness = curLevel
+                                                win.attributes = lp
+                                            }
+                                            currentOnGestureOverlay("ЯРКОСТЬ ${(curLevel * 100).toInt()}%", curLevel, true)
+                                        }
                                     }
-                                    currentOnGestureOverlay("ЯРКОСТЬ ${(curLevel * 100).toInt()}%", curLevel, true)
                                 }
                                 2 -> {
                                     change.consume()
-                                    val delta = -deltaY / (boxHeight.coerceAtLeast(220) * 0.85f)
-                                    curLevel = (curLevel + delta).coerceIn(0f, 1f)
-                                    val maxV = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-                                    val targetV = kotlin.math.round(curLevel * maxV).toInt().coerceIn(0, maxV)
-                                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetV, 0)
-                                    currentOnGestureOverlay("ГРОМКОСТЬ ${(curLevel * 100).toInt()}%", curLevel, false)
+                                    if (change.pressed) {
+                                        val span = boxHeight.coerceAtLeast(220) * 0.85f
+                                        curLevel = (gestureStartLevel + (gestureAnchorY - change.position.y) / span).coerceIn(0f, 1f)
+                                        val maxV = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                                        val targetV = kotlin.math.round(curLevel * maxV).toInt().coerceIn(0, maxV)
+                                        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetV, 0)
+                                        currentOnGestureOverlay("ГРОМКОСТЬ ${(curLevel * 100).toInt()}%", curLevel, false)
+                                    }
                                 }
                                 3 -> {
                                     if (currentScrubDragging) {
@@ -7723,51 +7831,46 @@ internal fun ActionChip(
     val isLight = NothingColors.isLightTheme
     val isYtChip = com.nothingtube.app.data.UiStyleManager.uiPreset.collectAsState().value == "youtube"
     val chipBg = when {
-        isYtChip && accent -> if (isLight) Color(0xFF0F0F0F) else Color.White
+        accent && isLight -> Color(0xFF141518)
+        accent -> Color(0xFFFFFFFF)
         isYtChip -> if (isLight) Color(0xFFF2F2F2) else Color(0xFF272727)
-        accent -> NothingColors.Red
-        isLight -> Color(0xFFF1F1F6)
-        else -> Color(0xCC1E1E24)
+        isLight -> Color(0xFFE9E9E6)
+        else -> Color(0xFF1C1D20)
     }
-    val chipBorder = when {
-        isYtChip -> Color.Transparent
-        accent -> NothingColors.Red
-        isLight -> Color(0xFFE0E0EA)
-        else -> Color(0x18FFFFFF)
+    val chipFg = when {
+        accent && isLight -> Color(0xFFFFFFFF)
+        accent -> Color(0xFF121316)
+        isLight -> Color(0xFF141518)
+        else -> Color(0xFFF2F3F5)
     }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
-            .pressScale(chipInteraction, 0.95f)
+            .pressScale(chipInteraction, 0.94f)
             .clip(CircleShape)
             .background(chipBg)
-            .border(0.75.dp, chipBorder, CircleShape)
             .clickable(
                 interactionSource = chipInteraction,
                 indication = androidx.compose.foundation.LocalIndication.current,
-                onClick = onClick
+                onClick = {
+                    NothingHaptics.tick()
+                    onClick()
+                }
             )
-            .padding(horizontal = 13.dp, vertical = 8.dp)
+            .padding(horizontal = 14.dp, vertical = 9.dp)
     ) {
-        val redLuma = NothingColors.Red.red * 0.299f + NothingColors.Red.green * 0.587f + NothingColors.Red.blue * 0.114f
-        val chipFg = when {
-            isYtChip && accent -> if (isLight) Color.White else Color(0xFF0F0F0F)
-            accent && redLuma > 0.62f -> Color(0xFF111318)
-            accent -> Color.White
-            else -> NothingColors.White
-        }
         Icon(
             imageVector = icon,
             contentDescription = label.ifBlank { "Действие" },
             tint = chipFg,
-            modifier = Modifier.size(16.dp)
+            modifier = Modifier.size(16.5.dp)
         )
         if (label.isNotBlank()) {
             Spacer(modifier = Modifier.width(6.dp))
             Text(
                 text = label,
                 color = chipFg,
-                fontWeight = FontWeight.Medium,
+                fontWeight = if (accent) FontWeight.Bold else FontWeight.SemiBold,
                 fontSize = 12.5.sp,
                 maxLines = 1,
                 softWrap = false

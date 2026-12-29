@@ -961,7 +961,7 @@ private fun NothingTubeApp() {
         onDispose { ActiveVideoWebHolder.releaseAll() }
     }
     LaunchedEffect(selectedTab) {
-        if (selectedTab == "shorts" && isPlayerMinimized) {
+        if ((selectedTab == "shorts" || selectedTab == "system") && isPlayerMinimized) {
             activeVideo = null
             isPlayerMinimized = false
         }
@@ -1148,6 +1148,7 @@ private fun NothingTubeApp() {
         activePreviewUrl = matched?.url
     }
     val searchListState = rememberLazyListState()
+    val downloadsListState = rememberLazyListState()
     val keyboardController = LocalSoftwareKeyboardController.current
 
     LaunchedEffect(isSearchOpen) {
@@ -1977,7 +1978,7 @@ private fun NothingTubeApp() {
                         activeChannelSourceVideo = null
                         activeShortsItems = emptyList()
                         selectedTab = tab
-                        if (miniPlayerEnabled && !isTvDeviceOnLaunch && tab != "shorts") {
+                        if (miniPlayerEnabled && !isTvDeviceOnLaunch && tab != "shorts" && tab != "system") {
                             isPlayerMinimized = true
                         } else {
                             activeVideo = null
@@ -3392,7 +3393,8 @@ private fun NothingTubeApp() {
 
                     "downloads" -> {
                         LazyColumn(
-                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = if (activeVideo != null && isPlayerMinimized) 232.dp else 112.dp),
+                            state = downloadsListState,
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = if (activeVideo != null && isPlayerMinimized) 244.dp else 120.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                             modifier = Modifier
                                 .fillMaxSize()
@@ -4155,11 +4157,12 @@ private fun NothingTubeApp() {
                     .staggeredEntrance(startupAnimationEnabled && !liteModeEnabled, 3, 48f, 560, 0, startWhen = splashContentRevealed)
             )
         }
+        val toastBottomPad = if (activeVideo != null && isPlayerMinimized && selectedTab != "system") 172.dp else 86.dp
         com.nothingtube.app.ui.components.GlassToastOverlay(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(bottom = 86.dp)
+                .padding(bottom = toastBottomPad)
                 .zIndex(210f)
         )
 
@@ -4647,8 +4650,8 @@ private fun ModulePlaceholder(code: String, title: String, desc: String, actionL
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 28.dp)
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp, vertical = 14.dp)
     ) {
         Surface(
             shape = RoundedCornerShape(22.dp),

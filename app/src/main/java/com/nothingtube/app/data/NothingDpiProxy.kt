@@ -878,24 +878,24 @@ object NothingDpiProxy {
                 recordObservedMediaNode(host)
                 val isMediaHost = host.contains("googlevideo.com", ignoreCase = true) || host.contains("ytimg.com", ignoreCase = true)
                 val isTarget = isSniTargetHost(host)
-                val upstream = connectUpstream(host, port, isMediaHost) ?: run {
+                val upstreamConn = connectUpstream(host, port, isMediaHost) ?: run {
                     if (isTarget) onProxyConnectionFailure(host)
                     cOut.write("HTTP/1.1 502 Bad Gateway\r\n\r\n".toByteArray())
                     cOut.flush()
                     return
                 }
-                upstream.use { remote ->
+                upstreamConn.socket.use { remote ->
                     remote.tcpNoDelay = true
                     val sockBuf = if (isMediaHost) 262_144 else 131_072
                     remote.receiveBufferSize = sockBuf
                     remote.sendBufferSize = sockBuf
-                    remote.soTimeout = 35_000
+                    remote.soTimeout = 45_000
                     cOut.write("HTTP/1.1 200 Connection Established\r\n\r\n".toByteArray())
                     cOut.flush()
 
                     val rOut = remote.getOutputStream()
                     val rIn = remote.getInputStream()
-                    val useKotlinTlsSplit = isTarget && activeMode == "native_byedpi" && NativeByeDpiEngine.getRunningPort() <= 0
+                    val useKotlinTlsSplit = isTarget && activeMode == "native_byedpi" && (upstreamConn.needsKotlinTlsSplit || NativeByeDpiEngine.getRunningPort() <= 0)
                     if (useKotlinTlsSplit) {
                         forwardFirstTlsPacketWithSplitV2(cIn, rOut, multi = true, isMediaHost = isMediaHost)
                     }
@@ -907,18 +907,17 @@ object NothingDpiProxy {
                     val pipeBufSize = if (isVideoHost) 65_536 else 32_768
                     val firstByteTimeout = when {
                         !isTarget -> 0
-                        isImageHost -> 6_000
-                        isVideoHost -> 8_500
-                        else -> 7_500
+                        isImageHost -> 7_500
+                        isVideoHost -> 10_000
+                        else -> 8_500
                     }
                     val ongoingTimeout = when {
-                        isImageHost -> 40_000
-                        isVideoHost -> 14_000
-                        else -> 32_000
+                        isImageHost -> 45_000
+                        isVideoHost -> 45_000
+                        else -> 38_000
                     }
-                    val stallFlag = if (isVideoHost) java.util.concurrent.atomic.AtomicBoolean(false) else null
                     val tDown = pool.submit<Long> {
-                        val down = pipeStreams(rIn, cOut, pipeBufSize, remote, firstByteTimeout, ongoingTimeout, stallFlag)
+                        val down = pipeStreams(rIn, cOut, pipeBufSize, remote, firstByteTimeout, ongoingTimeout, null)
                         try { client.shutdownOutput() } catch (_: Throwable) {}
                         down
                     }
@@ -927,9 +926,7 @@ object NothingDpiProxy {
                     val bytesDown = try { tDown.get() } catch (_: Throwable) { 0L }
 
                     if (isTarget) {
-                        if (isVideoHost && stallFlag?.get() == true && bytesDown in 8_192L..65_536L) {
-                            reportVideo16kStall(host)
-                        } else if (bytesDown > 0L) {
+                        if (bytesDown > 0L) {
                             onProxyConnectionSuccess()
                         } else if (bytesUp > 40L && !isVideoHost) {
                             onProxyConnectionFailure(host, immediate = false)
@@ -941,8 +938,8 @@ object NothingDpiProxy {
                 val host = uri?.host ?: extractHostHeader(headerStr) ?: return
                 val port = if (uri != null && uri.port > 0) uri.port else 80
                 if ((port != 80 && port != 443) || isBlockedTargetHost(host)) return
-                val upstream = connectUpstream(host, port, false) ?: return
-                upstream.use { remote ->
+                val upstreamConn = connectUpstream(host, port, false) ?: return
+                upstreamConn.socket.use { remote ->
                     remote.tcpNoDelay = true
                     remote.receiveBufferSize = 262_144
                     remote.sendBufferSize = 262_144
@@ -984,32 +981,40 @@ object NothingDpiProxy {
         return false
     }
 
+    private data class UpstreamConn(
+        val socket: Socket,
+        val needsKotlinTlsSplit: Boolean = false
+    )
+
     private val dohHttpClient: okhttp3.OkHttpClient by lazy {
         okhttp3.OkHttpClient.Builder()
             .proxy(Proxy.NO_PROXY)
             .connectionPool(okhttp3.ConnectionPool(8, 3, java.util.concurrent.TimeUnit.MINUTES))
-            .connectTimeout(1_600L, java.util.concurrent.TimeUnit.MILLISECONDS)
-            .readTimeout(1_800L, java.util.concurrent.TimeUnit.MILLISECONDS)
-            .callTimeout(2_200L, java.util.concurrent.TimeUnit.MILLISECONDS)
+            .connectTimeout(1_000L, java.util.concurrent.TimeUnit.MILLISECONDS)
+            .readTimeout(1_100L, java.util.concurrent.TimeUnit.MILLISECONDS)
+            .callTimeout(1_400L, java.util.concurrent.TimeUnit.MILLISECONDS)
             .retryOnConnectionFailure(false)
             .build()
     }
     @Volatile private var preferredDohIdx: Int = 0
+    private val deadDohUntilMs = LongArray(4)
 
     private fun resolveViaDoh(host: String): InetAddress? {
         if (!strictHostRegex.matches(host)) return null
+        val now = System.currentTimeMillis()
         val wantV6 = CustomProxyEngine.ipStrategy.value == "ipv6"
         val qTypes = if (wantV6) listOf("AAAA" to 28, "A" to 1) else listOf("A" to 1)
         val templates = listOf(
-            "https://1.1.1.1/dns-query?name=%s&type=%s",
-            "https://8.8.8.8/resolve?name=%s&type=%s",
+            "https://94.140.14.14/resolve?name=%s&type=%s",
             "https://9.9.9.9:5053/dns-query?name=%s&type=%s",
-            "https://94.140.14.14/resolve?name=%s&type=%s"
+            "https://1.1.1.1/dns-query?name=%s&type=%s",
+            "https://8.8.8.8/resolve?name=%s&type=%s"
         )
         val startIdx = preferredDohIdx.coerceIn(0, templates.lastIndex)
         val orderedIdx = (0 until templates.size).map { (startIdx + it) % templates.size }
         for ((qType, ansCode) in qTypes) {
             for (idx in orderedIdx) {
+                if (now < deadDohUntilMs[idx]) continue
                 val ep = String.format(Locale.US, templates[idx], host, qType)
                 try {
                     val req = Request.Builder()
@@ -1018,7 +1023,10 @@ object NothingDpiProxy {
                         .get()
                         .build()
                     dohHttpClient.newCall(req).execute().use { resp ->
-                        if (!resp.isSuccessful) return@use
+                        if (!resp.isSuccessful) {
+                            deadDohUntilMs[idx] = System.currentTimeMillis() + 180_000L
+                            return@use
+                        }
                         val raw = resp.body?.string().orEmpty()
                         if (!raw.startsWith("{")) return@use
                         val answers = org.json.JSONObject(raw).optJSONArray("Answer") ?: return@use
@@ -1037,6 +1045,7 @@ object NothingDpiProxy {
                         }
                     }
                 } catch (_: Throwable) {
+                    deadDohUntilMs[idx] = System.currentTimeMillis() + 240_000L
                 }
             }
         }
@@ -1049,7 +1058,7 @@ object NothingDpiProxy {
         if (cached != null && now - cached.second < DNS_TTL_MS) {
             return cached.first
         }
-        val preferDoh = isSniTargetHost(host) || (lastFailedMediaNode != null && host.equals(lastFailedMediaNode, ignoreCase = true))
+        val useDohFirst = preferDohForTargets && isSniTargetHost(host)
         fun pickSystemAddr(): InetAddress? = try {
             val addrs = InetAddress.getAllByName(host)
             val chosen = if (CustomProxyEngine.ipStrategy.value == "ipv6") {
@@ -1061,7 +1070,7 @@ object NothingDpiProxy {
         } catch (_: Throwable) {
             null
         }
-        val resolved = if (preferDoh) {
+        val resolved = if (useDohFirst) {
             resolveViaDoh(host) ?: pickSystemAddr()
         } else {
             pickSystemAddr() ?: resolveViaDoh(host)
@@ -1073,7 +1082,7 @@ object NothingDpiProxy {
         return cached?.first
     }
 
-    private fun connectUpstream(host: String, port: Int, isMediaHost: Boolean): Socket? {
+    private fun connectUpstream(host: String, port: Int, isMediaHost: Boolean): UpstreamConn? {
         if (isBlockedTargetHost(host)) return null
         val sockBuf = if (isMediaHost) 524_288 else 262_144
         val isTunnelMode = activeMode == "custom_proxy" || activeMode == "custom_vpn"
@@ -1088,20 +1097,22 @@ object NothingDpiProxy {
             val mediaAddr = resolveHostFast(host)
             if (byePort > 0 && mediaAddr != null && !isBogusIpv4(mediaAddr)) {
                 try {
-                    return NativeByeDpiEngine.openSocks5Tunnel(byePort, host, port, mediaAddr, 4_500).apply {
+                    val s = NativeByeDpiEngine.openSocks5Tunnel(byePort, host, port, mediaAddr, 4_500).apply {
                         receiveBufferSize = sockBuf
                         sendBufferSize = sockBuf
                     }
+                    return UpstreamConn(s, false)
                 } catch (_: Throwable) {
                     hybridFallbackHosts.add(lowHost)
                 }
             }
         }
         if (activeMode == "custom_proxy" && (CustomProxyEngine.routeAllTraffic.value || isSniTargetHost(host))) {
-            return CustomProxyEngine.openSavedProxyTunnel(host, port, 9_000)?.apply {
+            val s = CustomProxyEngine.openSavedProxyTunnel(host, port, 9_000)?.apply {
                 receiveBufferSize = sockBuf
                 sendBufferSize = sockBuf
             }
+            return s?.let { UpstreamConn(it, false) }
         }
         if (activeMode == "custom_vpn" && (CustomProxyEngine.routeAllTraffic.value || isSniTargetHost(host))) {
             var sbPort = NativeVpnEngine.getRunningPort()
@@ -1113,10 +1124,11 @@ object NothingDpiProxy {
                 }
             }
             if (sbPort > 0) {
-                return NativeVpnEngine.openTunnel(host, port, 9_000)?.apply {
+                val s = NativeVpnEngine.openTunnel(host, port, 9_000)?.apply {
                     receiveBufferSize = sockBuf
                     sendBufferSize = sockBuf
                 }
+                return s?.let { UpstreamConn(it, false) }
             }
             return null
         }
@@ -1132,52 +1144,51 @@ object NothingDpiProxy {
             }
             if (socksPort > 0) {
                 try {
-                    return NativeByeDpiEngine.openSocks5Tunnel(socksPort, host, port, addr, 8_000).apply {
+                    val s = NativeByeDpiEngine.openSocks5Tunnel(socksPort, host, port, addr, 6_500).apply {
                         receiveBufferSize = sockBuf
                         sendBufferSize = sockBuf
                     }
+                    return UpstreamConn(s, false)
                 } catch (_: Throwable) {
-                    val freshDoh = resolveViaDoh(host)
-                    if (freshDoh != null && freshDoh != addr && NativeByeDpiEngine.getRunningPort() > 0) {
-                        dnsCache.put(host, freshDoh to System.currentTimeMillis())
-                        try {
-                            return NativeByeDpiEngine.openSocks5Tunnel(socksPort, host, port, freshDoh, 5_500).apply {
-                                receiveBufferSize = sockBuf
-                                sendBufferSize = sockBuf
-                            }
-                        } catch (_: Throwable) {
-                        }
-                    }
                     if (NativeByeDpiEngine.getRunningPort() <= 0) {
                         val ctx = appContext
                         if (ctx != null) {
                             val restarted = NativeByeDpiEngine.hotSwap(ctx, AppSettings.getPresetForNetwork(_networkType.value))
                             if (restarted > 0) {
-                                return try {
-                                    NativeByeDpiEngine.openSocks5Tunnel(restarted, host, port, addr, 6_000).apply {
+                                try {
+                                    val s = NativeByeDpiEngine.openSocks5Tunnel(restarted, host, port, addr, 5_500).apply {
                                         receiveBufferSize = sockBuf
                                         sendBufferSize = sockBuf
                                     }
+                                    return UpstreamConn(s, false)
                                 } catch (_: Throwable) {
-                                    dnsCache.remove(host)
-                                    null
                                 }
                             }
                         }
                     }
-                    dnsCache.remove(host)
-                    null
                 }
+            }
+            return try {
+                val s = Socket().apply {
+                    tcpNoDelay = true
+                    receiveBufferSize = sockBuf
+                    sendBufferSize = sockBuf
+                    connect(InetSocketAddress(addr, port), 5_500)
+                }
+                UpstreamConn(s, needsKotlinTlsSplit = true)
+            } catch (_: Throwable) {
+                dnsCache.remove(host)
+                null
             }
         }
         return try {
-            val resolved = addr ?: return null
-            Socket().apply {
+            val s = Socket().apply {
                 tcpNoDelay = true
                 receiveBufferSize = sockBuf
                 sendBufferSize = sockBuf
-                connect(InetSocketAddress(resolved, port), 5_500)
+                connect(InetSocketAddress(addr, port), 5_500)
             }
+            UpstreamConn(s, false)
         } catch (_: Throwable) {
             dnsCache.remove(host)
             null

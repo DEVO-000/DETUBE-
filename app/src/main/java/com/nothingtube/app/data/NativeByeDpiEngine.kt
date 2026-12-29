@@ -844,10 +844,10 @@ object NativeByeDpiEngine {
             proxyPort = port,
             host = "i.ytimg.com",
             resolvedIpv4 = imgIp,
-            timeoutMs = 5_000,
+            timeoutMs = 5_200,
             attempts = 2,
             path = "/vi/dQw4w9WgXcQ/sddefault.jpg",
-            minPayloadBytes = 20_480
+            minPayloadBytes = 17_408
         )
         if (!img.ok) return false
         val gv = probeHttpsThroughSocks5(port, "manifest.googlevideo.com", gvIp, 4_400, 2)
@@ -995,8 +995,8 @@ object NativeByeDpiEngine {
                                         resolvedIpv4 = imgIp,
                                         timeoutMs = 5_200,
                                         attempts = tries,
-                                        path = "/vi/dQw4w9WgXcQ/maxresdefault.jpg",
-                                        minPayloadBytes = 32_768
+                                        path = "/vi/dQw4w9WgXcQ/sddefault.jpg",
+                                        minPayloadBytes = 17_408
                                     )
                                 } else {
                                     null

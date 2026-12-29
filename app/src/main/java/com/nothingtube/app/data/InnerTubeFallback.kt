@@ -250,7 +250,7 @@ object InnerTubeFallback {
             if (!isHls && !isGv) {
                 b.header("Range", "bytes=0-${targetBytes - 1}")
             }
-            val rawResult = withTimeoutOrNull(3_600L) {
+            val rawResult = withTimeoutOrNull(3_800L) {
                 NetworkClient.executeCancellable(NetworkClient.streamingHttpClient, b.build()).use { resp ->
                     if (resp.code != 200 && resp.code != 206) return@use "Stream HTTP ${resp.code}"
                     if (!isHls) {
@@ -609,7 +609,7 @@ object InnerTubeFallback {
             rawProfiles
         }
         val healthyProfiles = baseProfiles.filterNot { isProfileTemporarilyBroken(it.label) }
-        val filteredProfiles = if (healthyProfiles.isNotEmpty()) healthyProfiles else if (forDownload) baseProfiles else emptyList()
+        val filteredProfiles = if (healthyProfiles.isNotEmpty()) healthyProfiles else if (forDownload || !isVpn) baseProfiles else emptyList()
         if (filteredProfiles.isEmpty()) {
             throw IllegalStateException("Прямые профили временно на паузе — быстрый резерв")
         }
@@ -626,9 +626,9 @@ object InnerTubeFallback {
         val errors = Collections.synchronizedList(ArrayList<String>())
 
         val profileTimeoutMs = when {
-            forDownload -> if (isVpn) 6_000L else 10_000L
-            isVpn -> 2_800L
-            else -> 5_800L
+            forDownload -> if (isVpn) 6_000L else 12_000L
+            isVpn -> 3_000L
+            else -> 9_500L
         }
         val botCheckSignal = kotlinx.coroutines.CompletableDeferred<Unit>()
         val jobs = activeProfiles.mapIndexed { idx, profile ->
