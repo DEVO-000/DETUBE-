@@ -178,7 +178,7 @@ object NetworkClient {
     }
 
     fun log(message: String) {
-        val safe = SecureStorage.redactSensitive(message)
+        val safe = SecureStorage.redactSensitive(message).take(500)
         val ts = Instant.now().atZone(ZoneId.systemDefault()).format(timeFormatter)
         synchronized(logBuffer) {
             logBuffer.addFirst("[$ts] $safe")

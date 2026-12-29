@@ -331,7 +331,7 @@ fun ProfileScreen(
 
             OutlinedTextField(
                 value = historySearch,
-                onValueChange = { historySearch = it },
+                onValueChange = { historySearch = it.replace('\r', ' ').replace('\n', ' ').take(120) },
                 placeholder = { Text("Поиск по истории...", color = NothingColors.TextMuted, fontSize = 13.sp) },
                 singleLine = true,
                 leadingIcon = {

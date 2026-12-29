@@ -298,7 +298,7 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
                             }
                             androidx.compose.material3.OutlinedTextField(
                                 value = proxyInput,
-                                onValueChange = { proxyInput = it; customStatus = null },
+                                onValueChange = { proxyInput = it.replace('\r', ' ').replace('\n', ' ').take(512); customStatus = null },
                                 placeholder = { Text("socks5://user:pass@host:port или host:port", color = NothingColors.TextMuted, fontSize = 11.sp) },
                                 singleLine = true,
                                 visualTransformation = if (showProxySecret) androidx.compose.ui.text.input.VisualTransformation.None else androidx.compose.ui.text.input.PasswordVisualTransformation(),
@@ -319,7 +319,7 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
                                 Box(
                                     contentAlignment = Alignment.Center,
                                     modifier = Modifier.weight(1f).background(NothingColors.Surface, CircleShape).border(1.dp, NothingColors.Border, CircleShape).tvClickable(shape = CircleShape) {
-                                        proxyInput = clipboard.getText()?.text?.trim().orEmpty()
+                                        proxyInput = clipboard.getText()?.text?.trim()?.replace('\r', ' ')?.replace('\n', ' ')?.take(512).orEmpty()
                                     }.padding(vertical = 8.dp)
                                 ) { Text("Вставить", color = NothingColors.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
                                 Box(
@@ -375,9 +375,10 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
                             }
                             androidx.compose.material3.OutlinedTextField(
                                 value = vpnKeyInput,
-                                onValueChange = { vpnKeyInput = it; customStatus = null },
+                                onValueChange = { vpnKeyInput = it.take(16_384); customStatus = null },
                                 placeholder = { Text("Ключ (vless/vmess/hy2/ss/trojan) или https:// подписка", color = NothingColors.TextMuted, fontSize = 10.5.sp) },
-                                singleLine = true,
+                                singleLine = false,
+                                maxLines = 3,
                                 visualTransformation = if (showVpnSecret) androidx.compose.ui.text.input.VisualTransformation.None else androidx.compose.ui.text.input.PasswordVisualTransformation(),
                                 trailingIcon = {
                                     Text(
@@ -396,7 +397,7 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
                                 Box(
                                     contentAlignment = Alignment.Center,
                                     modifier = Modifier.weight(1f).background(NothingColors.Surface, CircleShape).border(1.dp, NothingColors.Border, CircleShape).tvClickable(shape = CircleShape, enabled = !customTesting) {
-                                        vpnKeyInput = clipboard.getText()?.text?.trim().orEmpty()
+                                        vpnKeyInput = clipboard.getText()?.text?.trim()?.take(16_384).orEmpty()
                                     }.padding(vertical = 8.dp)
                                 ) { Text("Вставить", color = NothingColors.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
                                 Box(
@@ -1374,7 +1375,7 @@ fun DevConsoleDialog(
                     androidx.compose.material3.OutlinedTextField(
                         value = passInput,
                         onValueChange = {
-                            passInput = it
+                            passInput = it.replace('\r', ' ').replace('\n', ' ').take(128)
                             authError = null
                         },
                         placeholder = {
@@ -1889,7 +1890,7 @@ fun DevConsoleDialog(
                                     )
                                     androidx.compose.material3.OutlinedTextField(
                                         value = tgTokenInput,
-                                        onValueChange = { tgTokenInput = it },
+                                        onValueChange = { tgTokenInput = it.replace('\r', ' ').replace('\n', ' ').take(512) },
                                         placeholder = { Text("Webhook https://... или Bot Token", color = NothingColors.TextMuted, fontSize = 11.sp) },
                                         singleLine = true,
                                         visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
@@ -1907,7 +1908,7 @@ fun DevConsoleDialog(
                                     )
                                     androidx.compose.material3.OutlinedTextField(
                                         value = tgChatIdInput,
-                                        onValueChange = { tgChatIdInput = it },
+                                        onValueChange = { tgChatIdInput = it.replace('\r', ' ').replace('\n', ' ').take(64) },
                                         placeholder = { Text("Chat ID (например, 123456789 или -100...)", color = NothingColors.TextMuted, fontSize = 11.sp) },
                                         singleLine = true,
                                         shape = RoundedCornerShape(11.dp),
@@ -2067,7 +2068,7 @@ fun DevConsoleDialog(
                                                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                                             androidx.compose.material3.OutlinedTextField(
                                                                 value = replyDraft,
-                                                                onValueChange = { replyDraft = it },
+                                                                onValueChange = { replyDraft = it.replace('\r', ' ').replace('\n', ' ').take(500) },
                                                                 placeholder = { Text("Ответ от имени бота...", color = NothingColors.TextMuted, fontSize = 10.5.sp) },
                                                                 singleLine = true,
                                                                 shape = RoundedCornerShape(9.dp),
@@ -2146,7 +2147,7 @@ fun DevConsoleDialog(
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     androidx.compose.material3.OutlinedTextField(
                                         value = newPassInput,
-                                        onValueChange = { newPassInput = it },
+                                        onValueChange = { newPassInput = it.replace('\r', ' ').replace('\n', ' ').take(128) },
                                         placeholder = { Text("От 10 симв. (буквы + цифры)", color = NothingColors.TextMuted, fontSize = 11.5.sp) },
                                         singleLine = true,
                                         visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
@@ -3032,7 +3033,7 @@ private fun DevAclTab(
             }
             androidx.compose.material3.OutlinedTextField(
                 value = aclTarget,
-                onValueChange = { aclTarget = it },
+                onValueChange = { aclTarget = it.replace('\r', ' ').replace('\n', ' ').take(80) },
                 singleLine = true,
                 placeholder = { Text("@ник, имя или USRxxxxxx", color = NothingColors.TextMuted, fontSize = 12.sp) },
                 shape = RoundedCornerShape(12.dp),
@@ -3120,7 +3121,7 @@ private fun DevAclTab(
             if (userEntries.size > 3) {
                 androidx.compose.material3.OutlinedTextField(
                     value = aclSearch,
-                    onValueChange = { aclSearch = it },
+                    onValueChange = { aclSearch = it.replace('\r', ' ').replace('\n', ' ').take(80) },
                     singleLine = true,
                     placeholder = { Text("Поиск по списку...", color = NothingColors.TextMuted, fontSize = 11.5.sp) },
                     shape = RoundedCornerShape(12.dp),
@@ -3260,6 +3261,11 @@ private fun DevInvitesSubTab(
             Text("Разрешить бета-обновления", color = NothingColors.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
             IosSwitch(checked = invBeta, onCheckedChange = { invBeta = it }, checkedTrackColor = Color(0xFF7C3AED))
         }
+        Text(
+            text = "Лимит активаций (сколько человек смогут открыть ссылку):",
+            color = NothingColors.TextSecondary,
+            fontSize = 11.sp
+        )
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
             listOf(1 to "1 раз", 5 to "5 раз", 20 to "20 раз", 0 to "∞").forEach { (lim, lbl) ->
                 val sel = invMaxUses == lim
@@ -3536,7 +3542,7 @@ private fun DevLogsTab(
     } else {
         androidx.compose.material3.OutlinedTextField(
             value = logSearch,
-            onValueChange = onLogSearchChange,
+            onValueChange = { onLogSearchChange(it.replace('\r', ' ').replace('\n', ' ').take(80)) },
             singleLine = true,
             placeholder = { Text("Поиск по логам...", color = NothingColors.TextMuted, fontSize = 11.5.sp) },
             shape = RoundedCornerShape(12.dp),
@@ -3923,7 +3929,7 @@ private fun DevStreamTesterCard(
         )
         androidx.compose.material3.OutlinedTextField(
             value = input,
-            onValueChange = { input = it },
+            onValueChange = { input = it.replace('\r', ' ').replace('\n', ' ').take(300) },
             placeholder = { Text("Вставь URL YouTube или 11-симв. ID", color = NothingColors.TextMuted, fontSize = 11.sp) },
             singleLine = true,
             shape = RoundedCornerShape(11.dp),

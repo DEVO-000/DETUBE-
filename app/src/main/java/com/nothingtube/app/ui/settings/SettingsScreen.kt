@@ -557,7 +557,7 @@ fun SettingsScreen(
                     searchActive = !searchActive
                     if (!searchActive) searchQuery = ""
                 },
-                onSearchChange = { searchQuery = it },
+                onSearchChange = { searchQuery = it.replace('\r', ' ').replace('\n', ' ').take(120) },
                 sectionAccent = sectionAccent,
                 monoIconTint = monoIconTint,
                 primaryFg = primaryFg,

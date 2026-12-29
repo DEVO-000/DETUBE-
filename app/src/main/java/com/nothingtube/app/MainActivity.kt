@@ -2356,7 +2356,7 @@ private fun NothingTubeApp() {
                     OutlinedTextField(
                         value = searchInput,
                         onValueChange = {
-                            searchInput = it
+                            searchInput = it.replace('\r', ' ').replace('\n', ' ').take(300)
                             showSearchSuggestions = true
                         },
                         placeholder = {
