@@ -1050,6 +1050,27 @@ private fun NothingTubeApp() {
         initialFirstVisibleItemIndex = AppSessionCache.feedScrollIndex,
         initialFirstVisibleItemScrollOffset = AppSessionCache.feedScrollOffset
     )
+    var isFeedNavMinimized by remember { mutableStateOf(false) }
+    LaunchedEffect(selectedTab) {
+        if (selectedTab != "feed") isFeedNavMinimized = false
+    }
+    LaunchedEffect(feedListState) {
+        var prevIdx = 0
+        var prevOff = 0
+        androidx.compose.runtime.snapshotFlow {
+            feedListState.firstVisibleItemIndex to feedListState.firstVisibleItemScrollOffset
+        }.collect { (idx, off) ->
+            if (idx == 0 && off < 90) {
+                isFeedNavMinimized = false
+            } else if (idx > prevIdx || (idx == prevIdx && off > prevOff + 45)) {
+                isFeedNavMinimized = true
+            } else if (idx < prevIdx || (idx == prevIdx && off < prevOff - 32)) {
+                isFeedNavMinimized = false
+            }
+            prevIdx = idx
+            prevOff = off
+        }
+    }
     androidx.compose.runtime.DisposableEffect(feedListState) {
         onDispose {
             AppSessionCache.feedScrollIndex = feedListState.firstVisibleItemIndex
@@ -4101,18 +4122,18 @@ private fun NothingTubeApp() {
         if (!isSearchOpen && !showSideRail && !isTvUi && navBarPosition == "bottom" && !(isYoutubePreset && selectedTab == "system")) {
             val isEdgeBar = effectiveNavStyle == "dock" || effectiveNavStyle == "youtube"
             if (!isEdgeBar && selectedTab != "shorts") {
-                val scrimBase = if (NothingColors.isLightTheme) Color(0xFFF4F5F8) else Color(0xFF000000)
+                val scrimBase = if (NothingColors.isLightTheme) Color(0xFFF2F2F7) else Color(0xFF05060A)
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .height(132.dp)
+                        .height(118.dp)
                         .background(
                             androidx.compose.ui.graphics.Brush.verticalGradient(
                                 0f to Color.Transparent,
-                                0.34f to scrimBase.copy(alpha = 0.78f),
-                                0.70f to scrimBase.copy(alpha = 0.96f),
-                                1f to scrimBase
+                                0.42f to scrimBase.copy(alpha = 0.45f),
+                                0.78f to scrimBase.copy(alpha = 0.84f),
+                                1f to scrimBase.copy(alpha = 0.95f)
                             )
                         )
                 )
@@ -4125,12 +4146,20 @@ private fun NothingTubeApp() {
                 isTopBar = false,
                 onSelectTab = { selectedTab = it },
                 chatsBadgeCount = chatsBadgeCount,
+                minimized = isFeedNavMinimized && selectedTab == "feed" && activeVideo == null,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .then(if (isEdgeBar) Modifier else Modifier.navigationBarsPadding().padding(bottom = 14.dp))
                     .staggeredEntrance(startupAnimationEnabled && !liteModeEnabled, 3, 48f, 560, 0, startWhen = splashContentRevealed)
             )
         }
+        com.nothingtube.app.ui.components.GlassToastOverlay(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 10.dp)
+                .zIndex(210f)
+        )
 
     }
 }

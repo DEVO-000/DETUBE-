@@ -175,8 +175,29 @@ object YouTubeInteractionsApi {
                             return
                         }
                     }
+                    node.optJSONObject("modalWithTitleAndButtonRenderer")?.let { m ->
+                        val title = extractJsonText(m.optJSONObject("title"))
+                        val content = extractJsonText(m.optJSONObject("content"))
+                        val combined = listOf(title, content).filter { it.isNotBlank() }.joinToString(": ")
+                        if (combined.isNotBlank()) { foundMsg = combined; return }
+                    }
+                    node.optJSONObject("channelCreationDialogRenderer")?.let {
+                        foundMsg = "Сначала создай YouTube-канал для этого Google-аккаунта на youtube.com"
+                        return
+                    }
+                    node.optJSONObject("notificationTextRenderer")?.let { nt ->
+                        val txt = extractJsonText(nt.optJSONObject("successResponseText"))
+                        if (txt.isNotBlank() && !txt.contains("добавлен", true) && !txt.contains("added", true) && !txt.contains("posted", true)) {
+                            foundMsg = txt
+                            return
+                        }
+                    }
+                    node.optJSONObject("alertRenderer")?.let { al ->
+                        val txt = extractJsonText(al.optJSONObject("text"))
+                        if (txt.isNotBlank()) { foundMsg = txt; return }
+                    }
                     node.optJSONObject("errorMessage")?.let { em ->
-                        val txt = extractJsonText(em.optJSONObject("runs")?.let { em } ?: em.optJSONObject("simpleText"))
+                        val txt = extractJsonText(em)
                         if (txt.isNotBlank()) { foundMsg = txt; return }
                     }
                     val ks = node.keys()
@@ -403,11 +424,19 @@ object YouTubeInteractionsApi {
                 }
                 val realCid = Regex("\"commentId\"\\s*:\\s*\"([^\"]+)\"").find(raw)?.groupValues?.get(1)
                     ?.takeIf { it.isNotBlank() }
-                val hasSuccessStatus = raw.contains("STATUS_SUCCEEDED", true) || raw.contains("createCommentAction", true) || raw.contains("createCommentReplyAction", true)
+                val hasSuccessStatus = raw.contains("STATUS_SUCCEEDED", true) ||
+                    raw.contains("createCommentAction", true) ||
+                    raw.contains("createCommentReplyAction", true) ||
+                    raw.contains("commentEntityPayload", true) ||
+                    raw.contains("commentThreadRenderer", true)
                 if (realCid == null && !hasSuccessStatus) {
-                    NetworkClient.log("YT comment не подтверждён: ${raw.take(260)}")
+                    val keysHint = try {
+                        respObj?.keys()?.asSequence()?.toList()?.take(5)?.joinToString(", ").orEmpty()
+                    } catch (_: Throwable) { "" }
+                    NetworkClient.log("YT comment не подтверждён ($keysHint): ${raw.take(300)}")
                     createCommentParamsCache.remove(videoId)
-                    return@withContext Result.failure(IllegalStateException("YouTube не подтвердил публикацию (проверь вход в аккаунт и канал YouTube)"))
+                    val detail = if (keysHint.isNotBlank()) " [$keysHint]" else ""
+                    return@withContext Result.failure(IllegalStateException("YouTube не подтвердил публикацию$detail — убедись, что у Google-аккаунта создан канал YouTube и текст не короче 2 слов"))
                 }
                 val finalCid = realCid ?: "nt_${System.currentTimeMillis()}"
                 val postedReplyParams = Regex("\"createCommentReplyParams\"\\s*:\\s*\"([^\"]+)\"").find(raw)?.groupValues?.get(1)

@@ -136,6 +136,8 @@ fun FriendsChatScreen(
 
     var chatInput by remember { mutableStateOf("") }
     var showVideoPicker by remember { mutableStateOf(false) }
+    var renameFriendTarget by remember { mutableStateOf<com.nothingtube.app.data.FriendEntry?>(null) }
+    var renameDraft by remember { mutableStateOf("") }
     val chatListState = rememberLazyListState()
 
     val activeMessages = remember(dmMap, selectedFriendCode) {
@@ -174,7 +176,7 @@ fun FriendsChatScreen(
     val imeOpen = WindowInsets.ime.getBottom(density) > 0
     val bottomPad = if (hasMiniPlayer) 238.dp else 108.dp
     val chatBottomPad = if (imeOpen) 8.dp else bottomPad
-    val glassCardBg = if (isLight) NothingColors.Surface else Color(0xE8111118)
+    val glassCardBg = if (isLight) Color(0xF2FFFFFF) else Color(0xCC14161F)
     val glassBorder = remember(isLight) {
         Brush.verticalGradient(
             if (isLight) listOf(Color(0xFFD5D5E2), Color(0xFFE6E6EF))
@@ -250,7 +252,17 @@ fun FriendsChatScreen(
                             fontSize = 15.sp,
                             borderColor = if (activeFriend.isOnline) Color(0xFF30D158) else NothingColors.Border
                         )
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    NothingHaptics.tick()
+                                    renameDraft = SocialFriendsManager.getFriendAlias(activeFriend.code).ifBlank { activeFriend.name }
+                                    renameFriendTarget = activeFriend
+                                }
+                                .padding(vertical = 2.dp)
+                        ) {
                             Text(
                                 text = activeFriend.name,
                                 color = NothingColors.White,
@@ -262,10 +274,10 @@ fun FriendsChatScreen(
                             Text(
                                 text = when {
                                     activeFriend.currentRoomCode.isNotBlank() -> "Смотрит в комнате ${activeFriend.currentRoomCode}"
-                                    activeFriend.isOnline -> "В сети"
-                                    else -> "Код: ${activeFriend.code}"
+                                    activeFriend.isOnline -> "В сети · нажми для имени"
+                                    else -> "Код: ${activeFriend.code} · переименовать"
                                 },
-                                color = if (activeFriend.isOnline) Color(0xFF30D158) else NothingColors.TextMuted,
+                                color = if (activeFriend.isOnline) Color(0xFF34C759) else NothingColors.TextMuted,
                                 fontSize = 10.5.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -692,8 +704,7 @@ fun FriendsChatScreen(
                                     .bounceClickable(scaleDown = 0.94f, haptic = false) {
                                         clipboard.setText(AnnotatedString(myCode))
                                         NothingHaptics.confirm()
-                                        isErr = false
-                                        statusNote = "Твой код $myCode скопирован — отправь другу"
+                                        com.nothingtube.app.ui.components.GlassToastManager.show("Код $myCode скопирован")
                                     }
                                     .padding(horizontal = 9.dp, vertical = 4.dp)
                             ) {
@@ -930,10 +941,12 @@ fun FriendsChatScreen(
                                         }
                                     }
                                     Spacer(modifier = Modifier.height(5.dp))
+                                    val shortChipName = if (f.name.startsWith("Зритель ")) f.name.removePrefix("Зритель ").trim().ifBlank { f.code } else f.name
                                     Text(
-                                        text = f.name,
+                                        text = shortChipName,
                                         color = NothingColors.White,
                                         fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.Medium,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         textAlign = TextAlign.Center
@@ -1098,6 +1111,67 @@ fun FriendsChatScreen(
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    val targetToRename = renameFriendTarget
+    if (targetToRename != null) {
+        androidx.compose.ui.window.Dialog(onDismissRequest = { renameFriendTarget = null }) {
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = if (isLight) Color.White else Color(0xFF1C1C1E),
+                border = BorderStroke(0.75.dp, NothingColors.Border),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth().padding(18.dp)) {
+                    Text("Имя контакта (${targetToRename.code})", color = NothingColors.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    OutlinedTextField(
+                        value = renameDraft,
+                        onValueChange = { renameDraft = it.replace('\r', ' ').replace('\n', ' ').take(24) },
+                        placeholder = { Text("Например: Влад", color = NothingColors.TextMuted, fontSize = 13.sp) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = NothingColors.SurfaceElevated,
+                            unfocusedContainerColor = NothingColors.SurfaceElevated,
+                            focusedBorderColor = NothingColors.Red,
+                            unfocusedBorderColor = NothingColors.Border,
+                            focusedTextColor = NothingColors.White,
+                            unfocusedTextColor = NothingColors.White,
+                            cursorColor = NothingColors.Red
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(CircleShape)
+                                .background(NothingColors.SurfaceElevated)
+                                .clickable { renameFriendTarget = null }
+                                .padding(vertical = 10.dp)
+                        ) {
+                            Text("Отмена", color = NothingColors.TextSecondary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                        }
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .weight(1.3f)
+                                .clip(CircleShape)
+                                .background(NothingColors.Red)
+                                .clickable {
+                                    SocialFriendsManager.renameFriend(targetToRename.code, renameDraft)
+                                    NothingHaptics.confirm()
+                                    com.nothingtube.app.ui.components.GlassToastManager.show("Имя обновлено")
+                                    renameFriendTarget = null
+                                }
+                                .padding(vertical = 10.dp)
+                        ) {
+                            Text("Сохранить", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                         }
                     }
                 }

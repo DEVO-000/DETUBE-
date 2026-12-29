@@ -113,7 +113,8 @@ fun CustomMainNavBar(
     isTopBar: Boolean = false,
     onSelectTab: (String) -> Unit,
     modifier: Modifier = Modifier,
-    chatsBadgeCount: Int = 0
+    chatsBadgeCount: Int = 0,
+    minimized: Boolean = false
 ) {
     val items = remember(tabOrder, hiddenTabs, style) {
         val base = buildOrderedNavItems(tabOrder, hiddenTabs)
@@ -424,7 +425,8 @@ fun CustomMainNavBar(
                 activeTab = activeTab,
                 onSelectTab = onSelectTab,
                 modifier = modifier,
-                chatsBadgeCount = chatsBadgeCount
+                chatsBadgeCount = chatsBadgeCount,
+                minimized = minimized && !isTopBar
             )
         }
     }
@@ -436,7 +438,8 @@ fun LiquidGlassFloatingNavBar(
     activeTab: String,
     onSelectTab: (String) -> Unit,
     modifier: Modifier = Modifier,
-    chatsBadgeCount: Int = 0
+    chatsBadgeCount: Int = 0,
+    minimized: Boolean = false
 ) {
     val density = LocalDensity.current
     val currentOnSelect by rememberUpdatedState(onSelectTab)
@@ -516,13 +519,24 @@ fun LiquidGlassFloatingNavBar(
         else -> accentColor.copy(alpha = 0.65f)
     }
     val barWidthDp = (count * 58).coerceIn(210, 326).dp
+    val minProgress by animateFloatAsState(
+        targetValue = if (minimized && !isHoldingDrag) 1f else 0f,
+        animationSpec = if (liteMode) tween(0) else spring(dampingRatio = 0.80f, stiffness = 360f),
+        label = "glassBarMinimize"
+    )
 
     Surface(
         shape = CircleShape,
         color = barBg,
-        border = BorderStroke(0.85.dp, barBorderBrush),
-        shadowElevation = 20.dp,
-        modifier = modifier
+        border = BorderStroke(0.9.dp, barBorderBrush),
+        shadowElevation = if (minimized) 12.dp else 22.dp,
+        modifier = modifier.graphicsLayer {
+            val sc = 1f - 0.11f * minProgress
+            scaleX = sc
+            scaleY = sc
+            translationY = minProgress * 12.dp.toPx()
+            alpha = 1f - 0.22f * minProgress
+        }
     ) {
         Box(
             modifier = Modifier
@@ -617,6 +631,32 @@ fun LiquidGlassFloatingNavBar(
                     }
                 }
         ) {
+            if (!liteMode) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val sheenH = size.height * 0.36f
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(Color.White.copy(alpha = if (isLight) 0.45f else 0.14f), Color.Transparent),
+                            startY = 0f,
+                            endY = sheenH
+                        ),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2f, size.height / 2f),
+                        size = androidx.compose.ui.geometry.Size(size.width, sheenH)
+                    )
+                    if (isHoldingDrag && barWidthPx > 1f) {
+                        val specCenter = Offset(dragX.coerceIn(0f, size.width), size.height * 0.5f)
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(Color.White.copy(alpha = 0.26f), accentColor.copy(alpha = 0.18f), Color.Transparent),
+                                center = specCenter,
+                                radius = size.height * 1.15f
+                            ),
+                            radius = size.height * 1.15f,
+                            center = specCenter
+                        )
+                    }
+                }
+            }
             if (pillWidthPx > 0f) {
                 val pillWidthDp = with(density) { pillWidthPx.toDp() }
                 val stretch = dropletStretch.value
@@ -631,7 +671,16 @@ fun LiquidGlassFloatingNavBar(
                         }
                         .clip(CircleShape)
                         .background(Brush.verticalGradient(listOf(glassFillTop, glassFillBottom)))
-                        .border(0.9.dp, if (isHoldingDrag) accentColor else glassRim, CircleShape)
+                        .border(
+                            0.95.dp,
+                            Brush.verticalGradient(
+                                listOf(
+                                    if (isHoldingDrag) Color.White.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.52f),
+                                    if (isHoldingDrag) accentColor else glassRim
+                                )
+                            ),
+                            CircleShape
+                        )
                 )
             }
 

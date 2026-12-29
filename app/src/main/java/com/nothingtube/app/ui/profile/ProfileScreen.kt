@@ -461,13 +461,16 @@ fun ProfileScreen(
         verticalArrangement = Arrangement.spacedBy(20.dp),
         modifier = Modifier.fillMaxSize()
     ) {
-        // 1. Аккуратная карточка профиля в стиле YouTube + Nothing OS
+        // 1. Аккуратная карточка профиля в стиле YouTube + Liquid Glass
         item {
-            val accentGlow = if (isLoggedIn) Color(0xFF30D158) else NothingColors.Red
+            val isLightProf = NothingColors.isLightTheme
+            val profCardFill = if (isLightProf) Color(0xF2FFFFFF) else Color(0xCC14161F)
+            val profCardRim = if (isLightProf) BorderStroke(0.75.dp, NothingColors.BorderSubtle) else BorderStroke(0.8.dp, Brush.verticalGradient(listOf(Color(0x38FFFFFF), Color(0x10FFFFFF))))
+            val accentGlow = if (isLoggedIn) Color(0xFF34C759) else NothingColors.Red
             Surface(
                 shape = RoundedCornerShape(24.dp),
-                color = NothingColors.Surface,
-                border = BorderStroke(1.dp, NothingColors.Border),
+                color = profCardFill,
+                border = profCardRim,
                 modifier = Modifier
                     .fillMaxWidth()
                     .staggeredEntrance(profileAnim, 0, 26f, 400)
@@ -490,19 +493,28 @@ fun ProfileScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.fillMaxWidth()
                     ) {
+                        val profClipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+                        val aclList by com.nothingtube.app.data.DevModeManager.userAcl.collectAsState()
+                        val devUnlockedNow by com.nothingtube.app.data.DevModeManager.isUnlocked.collectAsState()
                         val profileName = activeAccount?.name?.takeIf { it.isNotBlank() } ?: if (isLoggedIn) "Мой профиль" else "Гость"
+                        val cleanHandle = activeAccount?.handle?.trim()?.takeIf {
+                            it.isNotBlank() && !it.contains("@gmail.", true) && !it.contains("@mail.", true) && !it.contains("@yandex.", true) && !it.contains("@icloud.", true)
+                        }
                         val profileSub = if (isLoggedIn) {
-                            val handlePart = activeAccount?.handle?.takeIf { it.isNotBlank() }
-                            val idPart = myFriendCode.takeIf { it.length == 6 }?.let { "ID: $it" }
                             when {
                                 cloudProfileSyncing || subsSyncing || cloudLoading -> "Синхронизация…"
-                                !handlePart.isNullOrBlank() && !idPart.isNullOrBlank() -> "$handlePart • $idPart"
-                                cloudProfileStatus.isNotBlank() && !idPart.isNullOrBlank() -> "$cloudProfileStatus • $idPart"
-                                !idPart.isNullOrBlank() -> "Единый профиль • $idPart"
+                                !cleanHandle.isNullOrBlank() -> cleanHandle
+                                cloudProfileStatus.isNotBlank() -> cloudProfileStatus
                                 else -> "Google подключён"
                             }
                         } else {
-                            "Локальный режим • ID: ${myFriendCode.ifBlank { "—" }}"
+                            "Локальный режим"
+                        }
+                        val profileBadge = remember(activeAccount, myFriendCode, aclList, devUnlockedNow) {
+                            activeAccount?.handle?.let { com.nothingtube.app.data.DevModeManager.resolveCustomBadgeForAuthor(it) }
+                                ?: activeAccount?.name?.let { com.nothingtube.app.data.DevModeManager.resolveCustomBadgeForAuthor(it) }
+                                ?: myFriendCode.takeIf { it.length == 6 }?.let { com.nothingtube.app.data.DevModeManager.resolveCustomBadgeForAuthor("USR$it") }
+                                ?: if (devUnlockedNow) "dev" else null
                         }
                         Box(modifier = Modifier.size(56.dp)) {
                             YouTubeAvatar(
@@ -524,25 +536,58 @@ fun ProfileScreen(
                             )
                         }
 
-                        Spacer(modifier = Modifier.width(14.dp))
+                        Spacer(modifier = Modifier.width(13.dp))
 
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = profileName,
-                                color = NothingColors.White,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 19.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Spacer(modifier = Modifier.height(3.dp))
-                            Text(
-                                text = profileSub,
-                                color = NothingColors.TextSecondary,
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = profileName,
+                                    color = NothingColors.White,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 18.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                if (!profileBadge.isNullOrBlank()) {
+                                    com.nothingtube.app.ui.components.PremiumCommentBadge(badgeSpec = profileBadge)
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = profileSub,
+                                    color = NothingColors.TextSecondary,
+                                    fontSize = 11.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                if (myFriendCode.length == 6) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(NothingColors.SurfaceElevated)
+                                            .border(0.6.dp, NothingColors.Border, CircleShape)
+                                            .clickable {
+                                                profClipboard.setText(androidx.compose.ui.text.AnnotatedString(myFriendCode))
+                                                com.nothingtube.app.data.NothingHaptics.confirm()
+                                                com.nothingtube.app.ui.components.GlassToastManager.show("Твой ID $myFriendCode скопирован")
+                                            }
+                                            .padding(horizontal = 7.dp, vertical = 2.dp)
+                                    ) {
+                                        Text(
+                                            text = "ID $myFriendCode",
+                                            color = NothingColors.White,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 9.5.sp,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                            }
                         }
 
                         if (isLoggedIn) {
@@ -636,56 +681,66 @@ fun ProfileScreen(
             }
         }
 
-        // 1.5. Продолжить с другого устройства (Handoff)
+        // 1.5. Продолжить с другого устройства (компактный Handoff)
         item {
+            var handoffExpanded by remember { mutableStateOf(false) }
+            val isLightHo = NothingColors.isLightTheme
             Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = NothingColors.Surface,
-                border = BorderStroke(1.dp, NothingColors.Border),
-                modifier = Modifier.fillMaxWidth().staggeredEntrance(profileAnim, 1, 26f, 410)
+                shape = RoundedCornerShape(20.dp),
+                color = if (isLightHo) Color(0xF2FFFFFF) else Color(0xCC14161F),
+                border = if (isLightHo) BorderStroke(0.75.dp, NothingColors.BorderSubtle) else BorderStroke(0.75.dp, Brush.verticalGradient(listOf(Color(0x33FFFFFF), Color(0x0EFFFFFF)))),
+                modifier = Modifier.fillMaxWidth().staggeredEntrance(profileAnim, 1, 26f, 410).animateContentSize()
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(15.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
                     val handoffShareOn by com.nothingtube.app.data.SocialFriendsManager.handoffSharingEnabled.collectAsState()
                     val myHandoffCode by com.nothingtube.app.data.SocialFriendsManager.myFriendCode.collectAsState()
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().clickable { handoffExpanded = !handoffExpanded }
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.weight(1f).padding(end = 10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(9.dp),
+                            modifier = Modifier.weight(1f).padding(end = 8.dp)
                         ) {
                             Icon(Icons.Rounded.Devices, contentDescription = null, tint = NothingColors.Red, modifier = Modifier.size(18.dp))
                             Text(
-                                text = "Продолжить с другого устройства",
+                                text = "Другое устройство",
                                 color = NothingColors.White,
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 14.sp,
-                                lineHeight = 18.sp,
-                                maxLines = 2,
+                                maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(if (handoffShareOn) Color(0x2830D158) else NothingColors.SurfaceElevated)
-                                .border(1.dp, if (handoffShareOn) Color(0xFF30D158) else NothingColors.Border, CircleShape)
-                                .clickable { com.nothingtube.app.data.SocialFriendsManager.setHandoffSharingEnabled(!handoffShareOn) }
-                                .padding(horizontal = 10.dp, vertical = 5.dp)
-                        ) {
-                            Text(
-                                text = if (handoffShareOn) "Код: $myHandoffCode" else "Выкл",
-                                color = if (handoffShareOn) Color(0xFF30D158) else NothingColors.TextSecondary,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 11.sp,
-                                maxLines = 1,
-                                softWrap = false
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(if (handoffShareOn) Color(0x2834C759) else NothingColors.SurfaceElevated)
+                                    .border(1.dp, if (handoffShareOn) Color(0xFF34C759) else NothingColors.Border, CircleShape)
+                                    .clickable { com.nothingtube.app.data.SocialFriendsManager.setHandoffSharingEnabled(!handoffShareOn) }
+                                    .padding(horizontal = 9.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = if (handoffShareOn) "Код: $myHandoffCode" else "Выкл",
+                                    color = if (handoffShareOn) Color(0xFF34C759) else NothingColors.TextSecondary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 10.5.sp,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Rounded.ChevronRight,
+                                contentDescription = null,
+                                tint = NothingColors.TextSecondary,
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
+                    if (handoffExpanded || remoteHandoff != null) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
                             value = handoffInput,
@@ -750,11 +805,12 @@ fun ProfileScreen(
                             }
                             Box(
                                 contentAlignment = Alignment.Center,
-                                modifier = Modifier.size(34.dp).clip(CircleShape).background(Color(0xFF30D158))
+                                modifier = Modifier.size(34.dp).clip(CircleShape).background(Color(0xFF34C759))
                             ) {
                                 Icon(Icons.Rounded.PlayArrow, contentDescription = "Продолжить", tint = Color.Black, modifier = Modifier.size(20.dp))
                             }
                         }
+                    }
                     }
                 }
             }
@@ -1166,10 +1222,11 @@ private fun ProfileUsageStatsCard(modifier: Modifier = Modifier) {
         ((stats.sponsorSavedSec * 100L) / totalMediaSec).toInt().coerceIn(1, 99)
     } else 0
 
+    val isLightSt = NothingColors.isLightTheme
     Surface(
         shape = RoundedCornerShape(22.dp),
-        color = NothingColors.Surface,
-        border = BorderStroke(1.dp, NothingColors.Border),
+        color = if (isLightSt) Color(0xF2FFFFFF) else Color(0xCC14161F),
+        border = if (isLightSt) BorderStroke(0.75.dp, NothingColors.BorderSubtle) else BorderStroke(0.75.dp, Brush.verticalGradient(listOf(Color(0x33FFFFFF), Color(0x0EFFFFFF)))),
         modifier = modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.fillMaxWidth().padding(15.dp)) {

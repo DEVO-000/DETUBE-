@@ -1301,8 +1301,9 @@ internal fun YouTubeCommentsSheet(
                                         replyTarget = null
                                         replyParentId = null
                                         postStatusError = false
-                                        postStatusText = "Опубликовано на YouTube"
+                                        postStatusText = null
                                         NothingHaptics.confirm()
+                                        com.nothingtube.app.ui.components.GlassToastManager.show("Комментарий опубликован")
                                         if (targetRep != null && targetParent != null) {
                                             val prevReps = expandedReplies[targetParent].orEmpty()
                                             expandedReplies = expandedReplies + (targetParent to (prevReps + posted))
@@ -1351,8 +1352,9 @@ internal fun YouTubeCommentsSheet(
                         if (!postStatusText.isNullOrBlank()) {
                             Text(
                                 text = postStatusText.orEmpty(),
-                                color = if (postStatusError) NothingColors.Red else YtGreen,
-                                fontSize = 11.sp,
+                                color = if (postStatusError) Color(0xFFFF453A) else YtGreen,
+                                fontSize = 11.5.sp,
+                                lineHeight = 15.sp,
                                 modifier = Modifier.padding(bottom = 5.dp)
                             )
                         }

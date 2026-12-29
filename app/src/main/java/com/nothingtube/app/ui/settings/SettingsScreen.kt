@@ -1836,9 +1836,27 @@ private fun MainSettingsHub(
                 }
             }
         } else {
-            Column(modifier = Modifier.fillMaxWidth().padding(start = 18.dp, end = 16.dp, top = 12.dp, bottom = 6.dp)) {
+            val isMainScrolled by remember {
+                derivedStateOf { mainListState.firstVisibleItemIndex > 0 || mainListState.firstVisibleItemScrollOffset > 52 }
+            }
+            val titleFontSp by androidx.compose.animation.core.animateFloatAsState(
+                targetValue = if (isMainScrolled) 20f else if (adaptive.isSmallPhone) 25f else 29f,
+                animationSpec = tween(200),
+                label = "settingsLargeTitle"
+            )
+            val hdrTopPad by androidx.compose.animation.core.animateDpAsState(
+                targetValue = if (isMainScrolled) 6.dp else 12.dp,
+                animationSpec = tween(200),
+                label = "settingsHdrPad"
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(if (isMainScrolled) (if (isLight) Color(0xD9FFFFFF) else Color(0xB80A0C12)) else Color.Transparent)
+                    .padding(start = 18.dp, end = 16.dp, top = hdrTopPad, bottom = 6.dp)
+            ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                    Text("Настройки", color = primaryFg, fontWeight = FontWeight.ExtraBold, fontSize = if (adaptive.isSmallPhone) 25.sp else 30.sp, letterSpacing = (-0.8).sp, maxLines = 1, softWrap = false, modifier = Modifier.weight(1f))
+                    Text("Настройки", color = primaryFg, fontWeight = FontWeight.ExtraBold, fontSize = titleFontSp.sp, letterSpacing = (-0.6).sp, maxLines = 1, softWrap = false, modifier = Modifier.weight(1f))
                     val hasUpd = updaterState.availableRelease != null
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
@@ -2482,14 +2500,11 @@ private fun SettingsPremiumHeroCard(
     val devUnlocked by com.nothingtube.app.data.DevModeManager.isUnlocked.collectAsState()
     val artTheme by UiStyleManager.parallaxArtTheme.collectAsState()
     val displayName = activeAccount?.name?.takeIf { it.isNotBlank() } ?: if (isLoggedIn) "Аккаунт Google" else "Гость"
-    val subLine = buildString {
-        val handle = activeAccount?.handle?.takeIf { it.isNotBlank() }
-        if (!handle.isNullOrBlank()) append(handle)
-        if (myCode.length == 6) {
-            if (isNotEmpty()) append(" · ")
-            append("ID $myCode")
-        }
-    }.ifBlank { if (isLoggedIn) "Единый профиль синхронизирован" else "Нажми, чтобы войти в Google" }
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    val cleanHandle = activeAccount?.handle?.trim()?.takeIf {
+        it.isNotBlank() && !it.contains("@gmail.", true) && !it.contains("@mail.", true) && !it.contains("@yandex.", true) && !it.contains("@icloud.", true)
+    }
+    val subLine = cleanHandle ?: if (isLoggedIn) "Единый профиль Google" else "Нажми, чтобы войти в Google"
     val heroBadge = remember(activeAccount, myCode, aclEntries, devUnlocked) {
         activeAccount?.handle?.let { com.nothingtube.app.data.DevModeManager.resolveCustomBadgeForAuthor(it) }
             ?: activeAccount?.name?.let { com.nothingtube.app.data.DevModeManager.resolveCustomBadgeForAuthor(it) }
@@ -2554,14 +2569,40 @@ private fun SettingsPremiumHeroCard(
                         )
                         com.nothingtube.app.ui.components.PremiumCommentBadge(badgeSpec = heroBadge)
                     }
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = subLine,
-                        color = if (isLight) Color(0xFF474C59) else Color(0xB8FFFFFF),
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = subLine,
+                            color = if (isLight) Color(0xFF474C59) else Color(0xB8FFFFFF),
+                            fontSize = 11.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (myCode.length == 6) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(if (isLight) Color(0xCCFFFFFF) else Color(0x30FFFFFF))
+                                    .border(0.6.dp, Color(0x45FFFFFF), CircleShape)
+                                    .clickable {
+                                        clipboard.setText(androidx.compose.ui.text.AnnotatedString(myCode))
+                                        NothingHaptics.confirm()
+                                        com.nothingtube.app.ui.components.GlassToastManager.show("ID $myCode скопирован")
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = "ID $myCode",
+                                    color = if (isLight) Color(0xFF111318) else Color.White,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 10.sp,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
                 }
                 Icon(
                     imageVector = Icons.Rounded.ChevronRight,

@@ -143,6 +143,7 @@ object SocialFriendsManager {
     private const val KEY_HANDOFF_SHARING = "handoff_sharing_enabled"
     private const val KEY_DM_CACHE_JSON = "dm_cache_json"
     private const val KEY_MY_AVATAR = "my_avatar_url"
+    private const val KEY_FRIEND_ALIASES = "friend_aliases_json"
     private const val CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
     private val strictFriendCodeRegex = Regex("^[A-Z0-9]{6}$")
@@ -156,6 +157,7 @@ object SocialFriendsManager {
     private val dismissedInviteIds = Collections.synchronizedSet(HashSet<String>())
     private val lastDmRoomRaw = ConcurrentHashMap<String, String>()
     private val lastPushedReadMsgTs = ConcurrentHashMap<String, Long>()
+    private val friendAliases = ConcurrentHashMap<String, String>()
 
     @Volatile private var prefs: SharedPreferences? = null
     @Volatile private var isForeground: Boolean = false
@@ -363,6 +365,19 @@ object SocialFriendsManager {
             val savedLinked = sp.getString(KEY_LINKED_DEVICE_CODE, "") ?: ""
             _linkedDeviceCode.value = savedLinked
             _handoffSharingEnabled.value = sp.getBoolean(KEY_HANDOFF_SHARING, savedLinked.length == 6)
+            val rawAliases = sp.getString(KEY_FRIEND_ALIASES, null)
+            if (!rawAliases.isNullOrBlank() && rawAliases.startsWith("{")) {
+                try {
+                    val ao = JSONObject(rawAliases)
+                    val ks = ao.keys()
+                    while (ks.hasNext()) {
+                        val k = ks.next().uppercase(Locale.US)
+                        val v = ao.optString(k, "").trim()
+                        if (k.length == 6 && v.isNotBlank()) friendAliases[k] = v
+                    }
+                } catch (_: Throwable) {
+                }
+            }
             _friends.value = decodeFriends(sp.getString(KEY_FRIENDS_JSON, null))
             val rawRead = sp.getString(KEY_DM_READ_TS, null)
             if (!rawRead.isNullOrBlank()) {
@@ -667,7 +682,32 @@ object SocialFriendsManager {
         }
     }
 
+    fun renameFriend(code: String, customName: String) {
+        val cleanCode = code.trim().uppercase(Locale.US)
+        if (cleanCode.length != 6) return
+        val cleanName = customName.trim().take(24)
+        if (cleanName.isBlank()) {
+            friendAliases.remove(cleanCode)
+        } else {
+            friendAliases[cleanCode] = cleanName
+        }
+        try {
+            val obj = JSONObject()
+            for ((k, v) in friendAliases) obj.put(k, v)
+            prefs?.edit()?.putString(KEY_FRIEND_ALIASES, obj.toString())?.apply()
+        } catch (_: Throwable) {
+        }
+        val updated = _friends.value.map { f ->
+            if (f.code == cleanCode) f.copy(name = cleanName.ifBlank { "Друг $cleanCode" }) else f
+        }
+        _friends.value = updated
+        persistFriends(updated)
+    }
+
+    fun getFriendAlias(code: String): String = friendAliases[code.trim().uppercase(Locale.US)].orEmpty()
+
     fun removeFriend(code: String) {
+        friendAliases.remove(code.trim().uppercase(Locale.US))
         val updated = _friends.value.filterNot { it.code == code }
         _friends.value = updated
         persistFriends(updated)
@@ -858,7 +898,8 @@ object SocialFriendsManager {
             async(Dispatchers.IO) {
                 try {
                     val prof = fetchUserProfile(f.code) ?: return@async f.copy(isOnline = false, currentRoomCode = "")
-                    val name = prof.optString("name", "").trim().ifBlank { f.name }
+                    val alias = friendAliases[f.code]
+                    val name = alias?.takeIf { it.isNotBlank() } ?: prof.optString("name", "").trim().ifBlank { f.name }
                     val avatar = prof.optString("avatarUrl", "").trim().takeIf { it.startsWith("http") } ?: f.avatarUrl
                     val lastSeen = prof.optLong("lastSeenMs", 0L)
                     val online = lastSeen > 0L && kotlin.math.abs(nowServer - lastSeen) < 95_000L
@@ -1087,10 +1128,12 @@ object SocialFriendsManager {
                 val o = arr.optJSONObject(i) ?: continue
                 val code = o.optString("code", "").trim().uppercase(Locale.US)
                 if (code.length != 6) continue
+                val localAlias = friendAliases[code]
+                val resolvedName = localAlias?.takeIf { it.isNotBlank() } ?: o.optString("name", "Друг $code").ifBlank { "Друг $code" }
                 out.add(
                     FriendEntry(
                         code = code,
-                        name = o.optString("name", "Друг $code").ifBlank { "Друг $code" },
+                        name = resolvedName,
                         addedAtMs = o.optLong("addedAtMs", 0L),
                         avatarUrl = o.optString("avatarUrl", "").trim().takeIf { it.startsWith("http") }
                     )

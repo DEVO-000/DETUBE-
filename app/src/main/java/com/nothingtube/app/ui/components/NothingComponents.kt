@@ -43,6 +43,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -695,6 +696,81 @@ fun NothingBottomBar(
                     }
                 }
             }
+        }
+    }
+}
+
+data class GlassToastEvent(
+    val id: Long,
+    val message: String,
+    val isError: Boolean = false
+)
+
+object GlassToastManager {
+    private val _current = kotlinx.coroutines.flow.MutableStateFlow<GlassToastEvent?>(null)
+    val current: kotlinx.coroutines.flow.StateFlow<GlassToastEvent?> = _current
+
+    fun show(message: String, isError: Boolean = false) {
+        val clean = message.trim()
+        if (clean.isBlank()) return
+        _current.value = GlassToastEvent(System.currentTimeMillis(), clean, isError)
+    }
+
+    fun dismiss(id: Long) {
+        if (_current.value?.id == id) _current.value = null
+    }
+}
+
+@Composable
+fun GlassToastOverlay(modifier: Modifier = Modifier) {
+    val event by GlassToastManager.current.collectAsState()
+    val isLight = NothingColors.isLightTheme
+    LaunchedEffect(event?.id) {
+        val cur = event ?: return@LaunchedEffect
+        kotlinx.coroutines.delay(2_400L)
+        GlassToastManager.dismiss(cur.id)
+    }
+    androidx.compose.animation.AnimatedVisibility(
+        visible = event != null,
+        enter = androidx.compose.animation.slideInVertically(spring(dampingRatio = 0.78f, stiffness = 420f)) { -it - 24 } +
+            androidx.compose.animation.fadeIn(tween(180)),
+        exit = androidx.compose.animation.slideOutVertically(tween(190)) { -it - 24 } +
+            androidx.compose.animation.fadeOut(tween(150)),
+        modifier = modifier
+    ) {
+        val ev = event ?: return@AnimatedVisibility
+        val dotCol = if (ev.isError) Color(0xFFFF453A) else Color(0xFF34C759)
+        val bg = if (isLight) Color(0xF5FFFFFF) else Color(0xE8161822)
+        val rim = Brush.verticalGradient(
+            if (isLight) listOf(Color(0xFFFFFFFF), Color(0xFFD5DAE6))
+            else listOf(Color(0x55FFFFFF), Color(0x16FFFFFF))
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .padding(horizontal = 20.dp)
+                .shadow(elevation = 14.dp, shape = CircleShape, clip = false)
+                .clip(CircleShape)
+                .background(bg)
+                .border(0.85.dp, rim, CircleShape)
+                .clickable { GlassToastManager.dismiss(ev.id) }
+                .padding(horizontal = 15.dp, vertical = 10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(dotCol)
+            )
+            Text(
+                text = ev.message,
+                color = if (isLight) Color(0xFF111318) else Color.White,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 12.5.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
