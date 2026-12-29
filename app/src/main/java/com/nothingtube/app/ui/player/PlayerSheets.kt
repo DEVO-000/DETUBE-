@@ -42,6 +42,7 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -219,8 +220,8 @@ internal fun YouTubePlayerSettingsSheet(
     val sheetFill = when {
         isYtMode && isLight -> Color.White
         isYtMode -> Color(0xFF212121)
-        isLight -> Color(0xFAFFFFFF)
-        else -> Color(0xEE0D0D13)
+        isLight -> Color(0xFFFFFFFF)
+        else -> Color(0xFF1C1D20)
     }
     val sheetBorder = Brush.verticalGradient(
         listOf(accent.copy(alpha = 0.55f), if (isLight) NothingColors.Border else Color(0x18FFFFFF))
@@ -689,28 +690,40 @@ private fun YtMenuRow(
     showArrow: Boolean,
     onClick: () -> Unit
 ) {
+    val isYtRow = com.nothingtube.app.data.UiStyleManager.uiPreset.collectAsState().value == "youtube"
+    val isLight = NothingColors.isLightTheme
+    val iconWell = if (isLight) Color(0xFFE9E9E6) else Color(0xFF2B2D31)
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(16.dp))
             .bounceClickable(scaleDown = 0.98f, onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 12.dp)
+            .padding(horizontal = 6.dp, vertical = 9.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-            Icon(imageVector = icon, contentDescription = title, tint = NothingColors.White, modifier = Modifier.size(21.dp))
-            Spacer(modifier = Modifier.width(15.dp))
+            if (isYtRow) {
+                Icon(imageVector = icon, contentDescription = title, tint = NothingColors.White, modifier = Modifier.size(21.dp))
+            } else {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.size(34.dp).clip(CircleShape).background(iconWell)
+                ) {
+                    Icon(imageVector = icon, contentDescription = title, tint = NothingColors.White, modifier = Modifier.size(18.dp))
+                }
+            }
+            Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(text = title, color = NothingColors.White, fontSize = 14.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(text = title, color = NothingColors.White, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (!subtitle.isNullOrBlank()) {
-                    Text(text = subtitle, color = NothingColors.TextSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(text = subtitle, color = NothingColors.TextSecondary, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (value.isNotBlank()) {
-                Text(text = value, color = NothingColors.TextSecondary, fontSize = 13.sp, maxLines = 1)
+                Text(text = value, color = NothingColors.TextSecondary, fontSize = 12.5.sp, maxLines = 1)
             }
             if (showArrow) {
                 Spacer(modifier = Modifier.width(4.dp))
@@ -726,9 +739,12 @@ private fun YtOptionRow(
     selected: Boolean,
     onClick: () -> Unit
 ) {
+    val isLight = NothingColors.isLightTheme
+    val selBg = if (isLight) Color(0xFF141518) else Color(0xFFFFFFFF)
+    val selFg = if (isLight) Color.White else Color(0xFF121316)
     val rowBg by animateColorAsState(
-        targetValue = if (selected) NothingColors.Red.copy(alpha = 0.16f) else Color.Transparent,
-        animationSpec = tween(180),
+        targetValue = if (selected) selBg else Color.Transparent,
+        animationSpec = tween(160),
         label = "optRowBg"
     )
     Row(
@@ -736,19 +752,19 @@ private fun YtOptionRow(
         horizontalArrangement = Arrangement.SpaceBetween,
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(rowBg)
             .bounceClickable(scaleDown = 0.98f, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 12.dp)
+            .padding(horizontal = 14.dp, vertical = 12.dp)
     ) {
         Text(
             text = label,
-            color = if (selected) NothingColors.White else NothingColors.TextSecondary,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (selected) selFg else NothingColors.TextSecondary,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
             fontSize = 14.sp
         )
         if (selected) {
-            Icon(imageVector = Icons.Rounded.Check, contentDescription = null, tint = NothingColors.Red, modifier = Modifier.size(18.dp))
+            Icon(imageVector = Icons.Rounded.Check, contentDescription = null, tint = selFg, modifier = Modifier.size(18.dp))
         }
     }
 }
@@ -847,16 +863,25 @@ internal fun YouTubeCommentsSheet(
     }
 
     val isYtComments = com.nothingtube.app.data.UiStyleManager.uiPreset.collectAsState().value == "youtube"
-    val imeOpen = WindowInsets.ime.getBottom(density) > 0
+    val imeBottomPx = WindowInsets.ime.getBottom(density)
+    val navBottomPx = WindowInsets.navigationBars.getBottom(density)
+    val imeOpen = imeBottomPx > 0
+    val bottomInsetDp = with(density) { maxOf(imeBottomPx, navBottomPx).toDp() }
     val attachBelowVideo = !isFullscreen && belowVideoPortrait
+    val portraitTopPad = if (imeOpen) {
+        val availH = config.screenHeightDp.dp - bottomInsetDp
+        minOf(videoHeightDp, (availH - 220.dp).coerceAtLeast(12.dp))
+    } else videoHeightDp
     val sheetFill = when {
         isYtComments && isLight -> Color.White
         isYtComments -> Color(0xFF0F0F0F)
-        isLight -> Color.White
-        else -> Color(0xFF121216)
+        isLight -> Color(0xFFF3F3F0)
+        else -> Color(0xFF111214)
     }
-    val sheetBorder = Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent))
-    val tileFill = if (isYtComments) Color.Transparent else if (isLight) Color(0xFFF1F1F7) else Color(0xFF191C24)
+    val tileFill = if (isYtComments) Color.Transparent else if (isLight) Color.White else Color(0xFF1C1D20)
+    val controlWell = if (isLight) Color(0xFFE9E9E6) else Color(0xFF2B2D31)
+    val expActiveBg = if (isLight) Color(0xFF141518) else Color.White
+    val expActiveFg = if (isLight) Color.White else Color(0xFF121316)
     val tileBorder = Color.Transparent
 
     Box(
@@ -867,8 +892,7 @@ internal fun YouTubeCommentsSheet(
                 if (attachBelowVideo) {
                     Modifier
                         .statusBarsPadding()
-                        .padding(top = if (imeOpen) 12.dp else videoHeightDp)
-                        .then(if (imeOpen) Modifier.imePadding() else Modifier.navigationBarsPadding())
+                        .padding(top = portraitTopPad, bottom = bottomInsetDp)
                 } else {
                     Modifier
                         .background(Color(0x99000000))
@@ -879,19 +903,23 @@ internal fun YouTubeCommentsSheet(
                         )
                         .statusBarsPadding()
                         .displayCutoutPadding()
-                        .then(if (imeOpen) Modifier.imePadding() else Modifier.navigationBarsPadding())
-                        .padding(top = if (imeOpen) 12.dp else 44.dp, start = 10.dp, end = 10.dp, bottom = if (imeOpen) 6.dp else 18.dp)
+                        .padding(
+                            top = if (imeOpen) 12.dp else 44.dp,
+                            start = 10.dp,
+                            end = 10.dp,
+                            bottom = if (imeOpen) (bottomInsetDp + 6.dp) else (bottomInsetDp + 18.dp)
+                        )
                 }
             )
     ) {
         Surface(
-            shape = if (attachBelowVideo) RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp) else RoundedCornerShape(24.dp),
+            shape = if (attachBelowVideo) RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp) else RoundedCornerShape(26.dp),
             color = sheetFill,
-            border = if (isYtComments || !isLight) null else BorderStroke(0.7.dp, NothingColors.BorderSubtle),
+            border = if (isYtComments || !isLight) null else BorderStroke(0.7.dp, Color(0xFFE6E6E2)),
             modifier = Modifier
                 .fillMaxWidth()
-                .then(if (attachBelowVideo) Modifier.fillMaxHeight() else Modifier.fillMaxHeight(0.84f))
-                .widthIn(max = 560.dp)
+                .then(if (attachBelowVideo || imeOpen) Modifier.fillMaxHeight() else Modifier.fillMaxHeight(0.84f))
+                .widthIn(max = 580.dp)
                 .graphicsLayer { translationY = animatedOffsetPx }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
@@ -999,13 +1027,39 @@ internal fun YouTubeCommentsSheet(
                     }
                 }
 
-                if (!isDisabled && comments.isNotEmpty()) {
-                    Box(modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp)) {
-                        SmoothSegmentedControl(
-                            options = listOf("top" to "Интересные", "newest" to "Новые", "popular" to "Популярные"),
-                            selectedId = sortMode,
-                            onSelect = { sortMode = it }
-                        )
+                if (!isDisabled && comments.isNotEmpty() && !imeOpen) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 14.dp, end = 14.dp, bottom = 8.dp)
+                            .clip(CircleShape)
+                            .background(if (isLight) Color(0xFFE9E9E6) else Color(0xFF1C1D20))
+                            .padding(4.dp)
+                    ) {
+                        listOf("top" to "Интересные", "newest" to "Новые", "popular" to "Популярные").forEach { (id, lbl) ->
+                            val sel = sortMode == id
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(CircleShape)
+                                    .background(if (sel) expActiveBg else Color.Transparent)
+                                    .clickable {
+                                        NothingHaptics.tick()
+                                        sortMode = id
+                                    }
+                                    .padding(vertical = 8.dp)
+                            ) {
+                                Text(
+                                    text = lbl,
+                                    color = if (sel) expActiveFg else NothingColors.TextSecondary,
+                                    fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                    fontSize = 12.5.sp,
+                                    maxLines = 1
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -1082,9 +1136,9 @@ internal fun YouTubeCommentsSheet(
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(16.dp))
+                                        .clip(RoundedCornerShape(20.dp))
                                         .background(tileFill)
-                                        .padding(horizontal = 13.dp, vertical = 11.dp)
+                                        .padding(horizontal = 14.dp, vertical = 12.dp)
                                 ) {
                                     YtCommentItemView(
                                         item = item,
@@ -1112,7 +1166,7 @@ internal fun YouTubeCommentsSheet(
                                             modifier = Modifier
                                                 .padding(start = 42.dp)
                                                 .clip(CircleShape)
-                                                .background(accent.copy(alpha = 0.14f))
+                                                .background(controlWell)
                                                 .bounceClickable(scaleDown = 0.94f) {
                                                     if (isOpen) {
                                                         openReplyIds = openReplyIds - item.id
@@ -1143,12 +1197,12 @@ internal fun YouTubeCommentsSheet(
                                             } else {
                                                 "Ответы"
                                             }
-                                            Text(text = txt, color = accent, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                                            Text(text = txt, color = NothingColors.White, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                                             Spacer(modifier = Modifier.width(3.dp))
                                             Icon(
                                                 imageVector = if (isOpen) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
                                                 contentDescription = null,
-                                                tint = accent,
+                                                tint = NothingColors.White,
                                                 modifier = Modifier.size(16.dp)
                                             )
                                         }
@@ -1323,8 +1377,7 @@ internal fun YouTubeCommentsSheet(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(if (isLight) Color(0xFFF6F7FB) else Color(0xFF14161E))
-                            .border(0.6.dp, if (isLight) Color(0xFFE4E6EE) else Color(0x18FFFFFF))
+                            .background(if (isLight) Color.White else Color(0xFF1C1D20))
                             .padding(horizontal = 12.dp, vertical = 8.dp)
                     ) {
                         if (replyTarget != null) {
@@ -1391,31 +1444,31 @@ internal fun YouTubeCommentsSheet(
                                 enabled = !postingComment,
                                 shape = RoundedCornerShape(22.dp),
                                 colors = OutlinedTextFieldDefaults.colors(
-                                    focusedContainerColor = if (isLight) Color.White else Color(0xFF1D202B),
-                                    unfocusedContainerColor = if (isLight) Color.White else Color(0xFF1D202B),
-                                    focusedBorderColor = accent,
+                                    focusedContainerColor = controlWell,
+                                    unfocusedContainerColor = controlWell,
+                                    focusedBorderColor = if (isLight) Color(0xFF141518) else Color(0x66FFFFFF),
                                     unfocusedBorderColor = Color.Transparent,
                                     focusedTextColor = NothingColors.White,
                                     unfocusedTextColor = NothingColors.White,
-                                    cursorColor = accent
+                                    cursorColor = NothingColors.White
                                 ),
                                 modifier = Modifier.weight(1f)
                             )
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
-                                    .size(38.dp)
+                                    .size(40.dp)
                                     .clip(CircleShape)
-                                    .background(if (draftComment.isNotBlank() && canPostNow && !postingComment) accent else NothingColors.SurfaceElevated)
+                                    .background(if (draftComment.isNotBlank() && canPostNow && !postingComment) expActiveBg else controlWell)
                                     .clickable(enabled = draftComment.isNotBlank() && !postingComment, onClick = submitComment)
                             ) {
                                 if (postingComment) {
-                                    CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                                    CircularProgressIndicator(color = expActiveFg, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
                                 } else {
                                     Icon(
                                         imageVector = Icons.Rounded.Send,
                                         contentDescription = "Отправить",
-                                        tint = if (draftComment.isNotBlank() && canPostNow) Color.White else NothingColors.TextMuted,
+                                        tint = if (draftComment.isNotBlank() && canPostNow) expActiveFg else NothingColors.TextMuted,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }

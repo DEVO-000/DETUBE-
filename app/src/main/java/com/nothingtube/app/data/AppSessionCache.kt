@@ -1086,6 +1086,8 @@ object DevModeManager {
             return@withContext Result.failure(IllegalArgumentException("Некорректный код приглашения"))
         }
         try {
+            kotlinx.coroutines.withTimeout(18_000L) {
+            SocialFriendsManager.init(context.applicationContext)
             val getReq = Request.Builder()
                 .url("$CLOUD_INVITES_URL/$code.json")
                 .header("Accept", "application/json")
@@ -1155,6 +1157,7 @@ object DevModeManager {
             } else ""
             NetworkClient.log("Инвайт $code активирован для $target (beta=$beta)")
             Result.success(InviteRedeemResult(code, spec, beta, target))
+            }
         } catch (t: Throwable) {
             Result.failure(t)
         }

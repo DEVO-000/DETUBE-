@@ -64,11 +64,11 @@ import com.nothingtube.app.data.UserLibraryManager
 import com.nothingtube.app.data.WatchHistoryManager
 import com.nothingtube.app.ui.theme.NothingColors
 
-private val FullCardShape = RoundedCornerShape(20.dp)
-private val CompactCardShape = RoundedCornerShape(16.dp)
-private val InnerThumbShape = RoundedCornerShape(14.dp)
-private val CompactThumbShape = RoundedCornerShape(11.dp)
-private val DurationBadgeShape = RoundedCornerShape(6.dp)
+private val FullCardShape = RoundedCornerShape(24.dp)
+private val CompactCardShape = RoundedCornerShape(20.dp)
+private val InnerThumbShape = RoundedCornerShape(16.dp)
+private val CompactThumbShape = RoundedCornerShape(13.dp)
+private val DurationBadgeShape = RoundedCornerShape(8.dp)
 private val EdgeCardShape = RoundedCornerShape(0.dp)
 private val CardEaseOut = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 private val CardThumbBottomScrim = androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, Color(0x88000000)))

@@ -515,6 +515,7 @@ fun ShortsPlayerScreen(
     val aiEnhanceMode by AppSettings.aiEnhanceMode.collectAsState()
     val aiEnhanceStrength by AppSettings.aiEnhanceStrength.collectAsState()
     val isYtShorts = com.nothingtube.app.data.UiStyleManager.uiPreset.collectAsState().value == "youtube"
+    val adaptiveShorts = com.nothingtube.app.ui.theme.rememberAdaptiveLayout()
     val watchLaterKeys by com.nothingtube.app.data.UserLibraryManager.watchLaterKeys.collectAsState()
 
     val statesMap = remember { mutableStateMapOf<String, ShortPlaybackState>() }
@@ -797,10 +798,19 @@ fun ShortsPlayerScreen(
                     }
                 }
 
-                val scrubberBottomPad = if (hasBottomNavBar) (if (isYtShorts) 52.dp else 86.dp) else 6.dp
-                val overlayBottomPad = if (hasBottomNavBar) (if (isYtShorts) 72.dp else 108.dp) else 24.dp
+                val scrubberBottomPad = if (hasBottomNavBar && !adaptiveShorts.useSideNavRail) (if (isYtShorts) 52.dp else 86.dp) else 10.dp
+                val overlayBottomPad = if (hasBottomNavBar && !adaptiveShorts.useSideNavRail) (if (isYtShorts) 72.dp else 108.dp) else 28.dp
 
-                Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.fillMaxSize().background(if (isYtShorts) Color.Black else Color(0xFF0E0F11))
+                ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .then(if (adaptiveShorts.isFoldOrTablet) Modifier.widthIn(max = 460.dp).fillMaxWidth().clip(RoundedCornerShape(24.dp)) else Modifier.fillMaxWidth())
+                        .background(Color.Black)
+                ) {
                     AndroidView(
                         factory = { ctx ->
                             FrameLayout(ctx).apply {
@@ -1191,6 +1201,7 @@ fun ShortsPlayerScreen(
                             .padding(start = 10.dp, end = 10.dp, bottom = scrubberBottomPad)
                     )
                 }
+                }
             }
         }
 
@@ -1389,25 +1400,43 @@ private fun ShortCleanAction(
     active: Boolean,
     onClick: () -> Unit
 ) {
+    val isYtAct = com.nothingtube.app.data.UiStyleManager.uiPreset.collectAsState().value == "youtube"
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 4.dp, vertical = 2.dp)
+            .padding(horizontal = 2.dp, vertical = 2.dp)
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = label.ifBlank { "Меню" },
-            tint = if (active) NothingColors.Red else Color.White,
-            modifier = Modifier.size(26.dp)
-        )
+        if (isYtAct) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label.ifBlank { "Меню" },
+                tint = if (active) Color(0xFFFF0033) else Color.White,
+                modifier = Modifier.size(26.dp)
+            )
+        } else {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(CircleShape)
+                    .background(if (active) Color.White else Color(0xB31C1D20))
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label.ifBlank { "Меню" },
+                    tint = if (active) Color(0xFF121316) else Color.White,
+                    modifier = Modifier.size(21.dp)
+                )
+            }
+        }
         if (label.isNotBlank()) {
-            Spacer(modifier = Modifier.height(2.dp))
+            Spacer(modifier = Modifier.height(3.dp))
             Text(
                 text = label,
-                color = if (active) NothingColors.Red else Color.White,
-                fontWeight = FontWeight.Medium,
+                color = if (active && isYtAct) Color(0xFFFF0033) else Color.White,
+                fontWeight = FontWeight.SemiBold,
                 fontSize = 11.sp,
                 maxLines = 1,
                 style = TextStyle(shadow = Shadow(Color(0xBB000000), blurRadius = 6f))
@@ -1465,7 +1494,7 @@ private fun ShortScrubberBar(
                 modifier = Modifier
                     .fillMaxHeight()
                     .fillMaxWidth(fraction.coerceIn(0f, 1f))
-                    .background(if (isYtBar) Color(0xFFFF0033) else NothingColors.Red)
+                    .background(if (isYtBar) Color(0xFFFF0033) else Color.White)
             )
         }
     }
@@ -1531,9 +1560,9 @@ private fun ShortDescriptionSheet(
             .padding(top = 56.dp, start = 10.dp, end = 10.dp, bottom = 18.dp)
     ) {
         Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = NothingColors.Surface,
-            border = BorderStroke(1.dp, NothingColors.Border),
+            shape = RoundedCornerShape(26.dp),
+            color = if (NothingColors.isLightTheme) Color.White else Color(0xFF1C1D20),
+            border = if (NothingColors.isLightTheme) BorderStroke(0.6.dp, Color(0xFFE6E6E2)) else null,
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 520.dp)
@@ -1615,22 +1644,21 @@ private fun ShortDescriptionSheet(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .clip(CircleShape)
-                            .background(NothingColors.SurfaceElevated)
-                            .border(1.dp, NothingColors.Border, CircleShape)
+                            .background(if (NothingColors.isLightTheme) Color(0xFF141518) else Color.White)
                             .clickable(onClick = onDownload)
-                            .padding(horizontal = 12.dp, vertical = 7.dp)
+                            .padding(horizontal = 14.dp, vertical = 8.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Download,
                             contentDescription = "Скачать",
-                            tint = NothingColors.White,
+                            tint = if (NothingColors.isLightTheme) Color.White else Color(0xFF121316),
                             modifier = Modifier.size(15.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = "Скачать",
-                            color = NothingColors.White,
-                            fontWeight = FontWeight.SemiBold,
+                            color = if (NothingColors.isLightTheme) Color.White else Color(0xFF121316),
+                            fontWeight = FontWeight.Bold,
                             fontSize = 12.sp
                         )
                     }
@@ -1683,9 +1711,8 @@ private fun ShortStatPill(value: String, label: String, modifier: Modifier = Mod
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(NothingColors.SurfaceElevated)
-            .border(1.dp, NothingColors.Border, RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(18.dp))
+            .background(if (NothingColors.isLightTheme) Color(0xFFE9E9E6) else Color(0xFF2B2D31))
             .padding(vertical = 10.dp, horizontal = 6.dp)
     ) {
         Text(

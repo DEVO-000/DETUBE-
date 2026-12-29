@@ -787,6 +787,7 @@ private fun NothingTubeApp() {
     val hideOldVideos by com.nothingtube.app.data.UiStyleExtras.hideOldVideos.collectAsState()
     val turboScrollEnabled by com.nothingtube.app.data.DevModeManager.turboScrollEnabled.collectAsState()
     val updaterState by AppUpdater.state.collectAsState()
+    val inviteScope = androidx.compose.runtime.rememberCoroutineScope()
     val pendingInviteCode by com.nothingtube.app.data.DevModeManager.pendingInviteCode.collectAsState()
     var inviteDialogBusy by remember { mutableStateOf(false) }
     var inviteDialogResult by remember { mutableStateOf<com.nothingtube.app.data.DevModeManager.InviteRedeemResult?>(null) }
@@ -794,16 +795,23 @@ private fun NothingTubeApp() {
     LaunchedEffect(pendingInviteCode) {
         val code = pendingInviteCode ?: return@LaunchedEffect
         com.nothingtube.app.data.DevModeManager.clearPendingInviteCode()
-        inviteDialogBusy = true
-        inviteDialogResult = null
-        inviteDialogError = null
-        val res = com.nothingtube.app.data.DevModeManager.redeemInviteCode(context, code)
-        inviteDialogBusy = false
-        res.onSuccess {
-            NothingHaptics.confirm()
-            inviteDialogResult = it
-        }.onFailure {
-            inviteDialogError = it.message ?: "Не удалось активировать приглашение"
+        inviteScope.launch {
+            inviteDialogBusy = true
+            inviteDialogResult = null
+            inviteDialogError = null
+            try {
+                val res = com.nothingtube.app.data.DevModeManager.redeemInviteCode(context, code)
+                res.onSuccess {
+                    NothingHaptics.confirm()
+                    inviteDialogResult = it
+                }.onFailure {
+                    inviteDialogError = it.message ?: "Не удалось активировать приглашение"
+                }
+            } catch (t: Throwable) {
+                inviteDialogError = t.message ?: "Ошибка активации приглашения"
+            } finally {
+                inviteDialogBusy = false
+            }
         }
     }
     val broadcastBanner by com.nothingtube.app.data.BroadcastManager.activeBanner.collectAsState()
@@ -1757,7 +1765,7 @@ private fun NothingTubeApp() {
     val isYoutubePreset = isTvUi || uiPreset == "youtube"
     val hasCustomWall = wallpaperPath.isNotBlank() && (wallpaperPath.startsWith("https://") || java.io.File(wallpaperPath).exists())
     val showWallNow = !isTvUi && hasCustomWall && selectedTab != "shorts" && !isYoutubePreset
-    val showNewYearNow = !isTvUi && newYearModeEnabled && selectedTab != "shorts" && selectedTab != "system" && !isYoutubePreset && !isPlayerFullscreenOverlayNow && activeShortsItems.isEmpty()
+    val showNewYearNow = !isTvUi && newYearModeEnabled && selectedTab != "shorts" && !isYoutubePreset && !isPlayerFullscreenOverlayNow && activeShortsItems.isEmpty()
     val rootBgColor = when {
         isTvUi -> Color(0xFF0F0F0F)
         isYoutubePreset -> if (NothingColors.isLightTheme) Color.White else Color(0xFF0F0F0F)
@@ -2169,12 +2177,13 @@ private fun NothingTubeApp() {
             )
         }
         if (inviteDialogBusy || inviteDialogResult != null || inviteDialogError != null) {
+            val isWideInviteDlg = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600
             Dialog(onDismissRequest = { if (!inviteDialogBusy) { inviteDialogResult = null; inviteDialogError = null } }) {
                 Surface(
-                    shape = RoundedCornerShape(22.dp),
-                    color = if (NothingColors.isLightTheme) Color.White else Color(0xFF1C1C1E),
-                    border = BorderStroke(0.75.dp, NothingColors.Border),
-                    modifier = Modifier.fillMaxWidth()
+                    shape = RoundedCornerShape(26.dp),
+                    color = if (NothingColors.isLightTheme) Color.White else Color(0xFF1C1D20),
+                    border = if (NothingColors.isLightTheme) BorderStroke(0.7.dp, Color(0xFFE6E6E2)) else null,
+                    modifier = Modifier.fillMaxWidth(if (isWideInviteDlg) 0.68f else 1f)
                 ) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
