@@ -249,12 +249,19 @@ object AppUpdater {
     }
 
     fun checkForUpdates(context: Context, manual: Boolean) {
-        if (_state.value.isChecking || _state.value.isDownloading) return
+        if (_state.value.isDownloading) {
+            if (manual) openUpdateDialog()
+            return
+        }
+        if (_state.value.isChecking) {
+            if (manual) com.nothingtube.app.ui.components.GlassToastManager.show("Проверка обновлений уже идёт...")
+            return
+        }
         val appCtx = context.applicationContext
         val sp = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val now = System.currentTimeMillis()
         val currentVerPre = getCurrentVersionName(appCtx)
-        val betaAllowedPre = DevModeManager.isBetaAccessAllowed()
+        val betaAllowedPre = DevModeManager.isBetaAccessAllowed() || isBetaTag(currentVerPre)
         val includeBetaPre = betaAllowedPre && (DevModeManager.isUserInBetaWhitelist() || AppSettings.betaUpdatesEnabled.value || DevModeManager.betaChannelEnabled.value || isBetaTag(currentVerPre))
         val intervalMs = if (includeBetaPre) BETA_CHECK_INTERVAL_MS else AUTO_CHECK_INTERVAL_MS
         if (!manual) {
@@ -262,6 +269,9 @@ object AppUpdater {
             if (now - last < intervalMs && _state.value.availableRelease == null) {
                 return
             }
+        } else {
+            sp.edit().remove(KEY_SKIPPED_TAG).apply()
+            com.nothingtube.app.ui.components.GlassToastManager.show("Проверяю обновления...")
         }
 
         _state.value = _state.value.copy(
@@ -274,7 +284,7 @@ object AppUpdater {
             try {
                 DevModeManager.syncUserAclBlocking()
                 val currentVer = getCurrentVersionName(appCtx)
-                val betaAllowed = DevModeManager.isBetaAccessAllowed()
+                val betaAllowed = DevModeManager.isBetaAccessAllowed() || isBetaTag(currentVer)
                 val includeBeta = betaAllowed && (DevModeManager.isUserInBetaWhitelist() || AppSettings.betaUpdatesEnabled.value || DevModeManager.betaChannelEnabled.value || isBetaTag(currentVer))
                 val release = fetchLatestRelease(includeBeta)
                 if (release != null) {
@@ -288,6 +298,7 @@ object AppUpdater {
                         availableRelease = null,
                         statusMessage = if (manual) "На GitHub нет опубликованных релизов" else null
                     )
+                    if (manual) com.nothingtube.app.ui.components.GlassToastManager.show("Новых релизов не найдено")
                     return@launch
                 }
 
@@ -305,6 +316,7 @@ object AppUpdater {
                         statusMessage = "Доступна ${release.tagName}",
                         errorMessage = null
                     )
+                    if (manual) com.nothingtube.app.ui.components.GlassToastManager.show("Доступна ${release.tagName}")
                 } else {
                     _state.value = _state.value.copy(
                         isChecking = false,
@@ -313,16 +325,19 @@ object AppUpdater {
                         statusMessage = if (manual) "Актуально (GitHub: ${release.tagName})" else null,
                         errorMessage = null
                     )
+                    if (manual) com.nothingtube.app.ui.components.GlassToastManager.show("Установлена последняя версия (${release.tagName})")
                 }
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
                 NetworkClient.log("Проверка обновлений: ${t.javaClass.simpleName}: ${t.message}")
+                val msg = "Ошибка проверки: ${t.message ?: t.javaClass.simpleName}"
                 _state.value = _state.value.copy(
                     isChecking = false,
-                    errorMessage = if (manual) "Ошибка проверки: ${t.message ?: t.javaClass.simpleName}" else null,
+                    errorMessage = if (manual) msg else null,
                     statusMessage = if (manual) null else _state.value.statusMessage
                 )
+                if (manual) com.nothingtube.app.ui.components.GlassToastManager.show(msg, isError = true)
             }
         }
     }

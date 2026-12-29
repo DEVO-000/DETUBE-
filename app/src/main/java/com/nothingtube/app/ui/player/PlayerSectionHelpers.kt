@@ -966,9 +966,9 @@ private fun YtQuickActionRow(
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(34.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(NothingColors.SurfaceElevated)
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(if (NothingColors.isLightTheme) Color(0xFFE9E9E6) else Color(0xFF2B2D31))
             ) {
                 Icon(icon, contentDescription = null, tint = NothingColors.White, modifier = Modifier.size(18.dp))
             }
@@ -1011,33 +1011,50 @@ internal fun PlayerQuickMoreSheet(
     var editMode by remember { mutableStateOf(false) }
     val isYtMore = com.nothingtube.app.data.UiStyleManager.uiPreset.collectAsState().value == "youtube"
     val isLight = NothingColors.isLightTheme
-    val accent = NothingColors.Red
     val sheetFill = when {
         isYtMore && isLight -> Color.White
         isYtMore -> Color(0xFF212121)
-        isLight -> NothingColors.Surface
-        else -> Color(0xF612151C)
+        isLight -> Color.White
+        else -> Color(0xFF1C1D20)
     }
-    val sheetBorder = androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent))
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+    ) {
+    val dlgView = androidx.compose.ui.platform.LocalView.current
+    androidx.compose.runtime.SideEffect {
+        val w = (dlgView.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
+        if (w != null) {
+            @Suppress("DEPRECATION")
+            run {
+                w.statusBarColor = android.graphics.Color.TRANSPARENT
+                w.navigationBarColor = android.graphics.Color.TRANSPARENT
+            }
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                w.isStatusBarContrastEnforced = false
+                w.isNavigationBarContrastEnforced = false
+            }
+        }
+    }
     Box(
         contentAlignment = Alignment.BottomCenter,
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0x88000000))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = onDismiss
             )
             .statusBarsPadding()
-            .then(if (isYtMore) Modifier else Modifier.navigationBarsPadding().padding(start = 12.dp, end = 12.dp, top = 16.dp, bottom = 18.dp))
+            .then(if (isYtMore) Modifier else Modifier.navigationBarsPadding().padding(start = 12.dp, end = 12.dp, top = 16.dp, bottom = 14.dp))
     ) {
         Surface(
-            shape = if (isYtMore) RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp) else RoundedCornerShape(22.dp),
+            shape = if (isYtMore) RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp) else RoundedCornerShape(26.dp),
             color = sheetFill,
-            border = if (isYtMore || !isLight) null else BorderStroke(0.7.dp, NothingColors.BorderSubtle),
+            border = if (isYtMore || !isLight) null else BorderStroke(0.6.dp, Color(0xFFE6E6E2)),
             modifier = Modifier
                 .fillMaxWidth()
+                .androidx.compose.foundation.layout.widthIn(max = 540.dp)
                 .heightIn(max = 520.dp)
                 .animateContentSize(spring(dampingRatio = 0.84f, stiffness = 380f))
                 .clickable(
@@ -1130,13 +1147,12 @@ internal fun PlayerQuickMoreSheet(
                                     Text(def.title, color = NothingColors.White, fontWeight = FontWeight.Medium, fontSize = 13.5.sp)
                                     Text(def.subtitle, color = NothingColors.TextSecondary, fontSize = 11.sp)
                                 }
-                                Switch(
+                                com.nothingtube.app.ui.components.IosSwitch(
                                     checked = visible,
                                     onCheckedChange = {
                                         NothingHaptics.tick()
                                         MenuCustomizationManager.togglePlayerItem(def.id)
-                                    },
-                                    colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = Color(0xFF30D158))
+                                    }
                                 )
                             }
                         }
@@ -1245,6 +1261,7 @@ internal fun PlayerQuickMoreSheet(
                 }
             }
         }
+    }
     }
 }
 

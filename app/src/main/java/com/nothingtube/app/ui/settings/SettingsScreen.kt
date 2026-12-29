@@ -133,7 +133,6 @@ import com.nothingtube.app.ui.components.CrashTrackerDialog
 import com.nothingtube.app.ui.components.FullColorPalettePicker
 import com.nothingtube.app.ui.components.LiveAppearancePreviewCard
 import com.nothingtube.app.ui.components.NothingImageLoader
-import com.nothingtube.app.ui.components.SmoothSegmentedControl
 import com.nothingtube.app.ui.components.SnowSettingsPreviewCard
 import com.nothingtube.app.ui.components.bounceClickable
 import com.nothingtube.app.ui.components.rememberLiquidGlassAccentColor
@@ -1936,7 +1935,16 @@ private fun MainSettingsHub(
                     Spacer(modifier = Modifier.height(10.dp))
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         ExpressiveSettingsTileRow(
-                            left = ExpressiveTileItem(Icons.Rounded.Refresh, if (hasUpd) "Обновить APK" else "Обновление", highlightDot = hasUpd, isLight = isLight) { onUpdateClick() },
+                            left = ExpressiveTileItem(
+                                Icons.Rounded.Refresh,
+                                when {
+                                    updaterState.isChecking -> "Проверка..."
+                                    hasUpd -> "Обновить APK"
+                                    else -> "Обновление"
+                                },
+                                highlightDot = hasUpd,
+                                isLight = isLight
+                            ) { onUpdateClick() },
                             right = ExpressiveTileItem(Icons.Rounded.ChatBubbleOutline, "Поддержка", isLight = isLight) { onOpenPage("support") }
                         )
                         ExpressiveSettingsTileRow(
@@ -2925,6 +2933,52 @@ private fun ExpressiveSettingsTileCard(
 }
 
 @Composable
+private fun SmoothSegmentedControl(
+    options: List<Pair<String, String>>,
+    selectedId: String,
+    onSelect: (String) -> Unit
+) {
+    val isLight = NothingColors.isLightTheme
+    val trackBg = if (isLight) Color(0xFFE9E9E6) else Color(0xFF25262A)
+    val activeBg = if (isLight) Color(0xFF141518) else Color(0xFFFFFFFF)
+    val activeFg = if (isLight) Color(0xFFFFFFFF) else Color(0xFF121316)
+    val inactiveFg = if (isLight) Color(0xFF4B4D54) else Color(0xFFA8ABB3)
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(CircleShape)
+            .background(trackBg)
+            .padding(4.dp)
+    ) {
+        options.forEach { (id, label) ->
+            val sel = id == selectedId
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(CircleShape)
+                    .background(if (sel) activeBg else Color.Transparent)
+                    .clickable {
+                        if (!sel) NothingHaptics.tick()
+                        onSelect(id)
+                    }
+                    .padding(vertical = 8.5.dp, horizontal = 4.dp)
+            ) {
+                Text(
+                    text = label,
+                    color = if (sel) activeFg else inactiveFg,
+                    fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                    fontSize = 12.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun SettingsSubPage(
     title: String,
     isYtMode: Boolean,
@@ -2963,7 +3017,7 @@ private fun SettingsSubPage(
                     .size(if (isYtMode) 40.dp else 38.dp)
                     .tvFocusOutline(shape = CircleShape, scaleOnFocus = 1.08f, borderWidth = 2.dp)
                     .clip(CircleShape)
-                    .then(if (isYtMode) Modifier else Modifier.background(if (isLight) Color(0xFFECEEF3) else Color(0xDC1B1E28)))
+                    .then(if (isYtMode) Modifier else Modifier.background(if (isLight) Color(0xFFE9E9E6) else Color(0xFF1C1D20)))
                     .bounceClickable(scaleDown = 0.94f, onClick = onBack)
             ) {
                 Icon(Icons.Rounded.ArrowBack, contentDescription = "Назад", tint = primaryFg, modifier = Modifier.size(if (isYtMode) 22.dp else 19.dp))

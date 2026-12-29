@@ -798,8 +798,8 @@ fun ShortsPlayerScreen(
                     }
                 }
 
-                val scrubberBottomPad = if (hasBottomNavBar && !adaptiveShorts.useSideNavRail) (if (isYtShorts) 52.dp else 86.dp) else 10.dp
-                val overlayBottomPad = if (hasBottomNavBar && !adaptiveShorts.useSideNavRail) (if (isYtShorts) 72.dp else 108.dp) else 28.dp
+                val scrubberBottomPad = if (hasBottomNavBar && !adaptiveShorts.useSideNavRail) (if (isYtShorts) 56.dp else 74.dp) else 10.dp
+                val overlayBottomPad = if (hasBottomNavBar && !adaptiveShorts.useSideNavRail) (if (isYtShorts) 76.dp else 96.dp) else 26.dp
 
                 Box(
                     contentAlignment = Alignment.Center,
@@ -834,9 +834,7 @@ fun ShortsPlayerScreen(
                                 )
                             }
                         },
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(bottom = if (hasBottomNavBar) (if (isYtShorts) 52.dp else 74.dp) else 0.dp)
+                        modifier = Modifier.fillMaxSize()
                     )
 
                     androidx.compose.animation.AnimatedVisibility(
@@ -1248,9 +1246,9 @@ fun ShortsPlayerScreen(
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(38.dp)
                         .clip(CircleShape)
-                        .background(if (isYtShorts) Color.Transparent else Color(0x55000000))
+                        .background(if (isYtShorts) Color.Transparent else Color(0xB31C1D20))
                         .clickable {
                             isMuted = !isMuted
                             pool.setMuted(isMuted)
@@ -1345,6 +1343,21 @@ fun ShortsPlayerScreen(
                 onDismissRequest = { commentsVideoUrl = null },
                 properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
             ) {
+                val shDlgView = androidx.compose.ui.platform.LocalView.current
+                androidx.compose.runtime.SideEffect {
+                    val w = (shDlgView.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
+                    if (w != null) {
+                        @Suppress("DEPRECATION")
+                        run {
+                            w.statusBarColor = android.graphics.Color.TRANSPARENT
+                            w.navigationBarColor = android.graphics.Color.TRANSPARENT
+                        }
+                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                            w.isStatusBarContrastEnforced = false
+                            w.isNavigationBarContrastEnforced = false
+                        }
+                    }
+                }
                 YouTubeCommentsSheet(
                     isFullscreen = false,
                     belowVideoPortrait = false,
@@ -1783,8 +1796,8 @@ private fun parseShortStreams(jsonStr: String, ua: String): List<VideoQualityOpt
 }
 
 private const val SHORTS_CSS =
-    "html,body{background:#000!important;overflow:hidden!important;margin:0!important;padding:0!important;width:100vw!important;height:100vh!important;}" +
-    "header,ytm-mobile-topbar-renderer,.mobile-topbar-header,#header-bar,ytm-watch-below-the-player,ytm-single-column-watch-next-results-renderer,ytm-item-section-renderer,ytm-pivot-bar-renderer,.watch-below-the-player,ytm-slim-video-metadata-section-renderer,.slim-video-information-renderer,ytm-companion-slot-renderer,.player-controls-top,.player-controls-bottom,.player-controls-middle,.player-controls-content,.player-controls-background,.player-controls-background-container,#player-control-overlay,.player-control-overlay,.ytm-player-controls-overlay,.ytp-chrome-top,.ytp-chrome-bottom,.ytp-gradient-top,.ytp-gradient-bottom,.ytp-unmute,.ytp-cued-thumbnail-overlay,.ytp-bezel,.ytp-spinner,.ytp-watermark,.ytp-youtube-button,.ytp-title,.ytp-title-channel,.ytp-pause-overlay,.ytp-pause-overlay-container,.ytp-ce-element,.ytp-endscreen-content,.ytp-ad-overlay-container,.ytp-ad-module,.ytp-ad-message-container,.ytp-large-play-button,.ytp-progress-bar-container,.ytp-time-display,.ytm-autonav-overlay,ytm-custom-control,ytm-progress-bar,.page-load-progress-bar,.ytm-bottom-sheet-overlay,.ytm-mealbar-promo-renderer,.ytp-caption-window-container,.caption-window{display:none!important;opacity:0!important;visibility:hidden!important;pointer-events:none!important;}" +
+    "html,body,ytm-app{background:#000!important;overflow:hidden!important;margin:0!important;padding:0!important;width:100vw!important;height:100vh!important;}" +
+    "header,ytm-mobile-topbar-renderer,.mobile-topbar-header,#header-bar,#progress,yt-page-navigation-progress,.ytm-header-bar,ytm-topbar-menu-button-renderer,[role=\"banner\"],.ytm-progress-bar,ytm-watch-below-the-player,ytm-single-column-watch-next-results-renderer,ytm-item-section-renderer,ytm-pivot-bar-renderer,.watch-below-the-player,ytm-slim-video-metadata-section-renderer,.slim-video-information-renderer,ytm-companion-slot-renderer,.player-controls-top,.player-controls-bottom,.player-controls-middle,.player-controls-content,.player-controls-background,.player-controls-background-container,#player-control-overlay,.player-control-overlay,.ytm-player-controls-overlay,.ytp-chrome-top,.ytp-chrome-bottom,.ytp-gradient-top,.ytp-gradient-bottom,.ytp-unmute,.ytp-cued-thumbnail-overlay,.ytp-bezel,.ytp-spinner,.ytp-watermark,.ytp-youtube-button,.ytp-title,.ytp-title-channel,.ytp-pause-overlay,.ytp-pause-overlay-container,.ytp-ce-element,.ytp-endscreen-content,.ytp-ad-overlay-container,.ytp-ad-module,.ytp-ad-message-container,.ytp-large-play-button,.ytp-progress-bar-container,.ytp-time-display,.ytm-autonav-overlay,ytm-custom-control,ytm-progress-bar,.page-load-progress-bar,.ytm-bottom-sheet-overlay,.ytm-mealbar-promo-renderer,.ytp-caption-window-container,.caption-window{display:none!important;opacity:0!important;visibility:hidden!important;pointer-events:none!important;}" +
     "#player-container-id,.player-container,#player,#movie_player,.html5-video-player,.html5-video-container{position:fixed!important;top:0!important;left:0!important;right:0!important;bottom:0!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;margin:0!important;padding:0!important;background:#000!important;transform:none!important;}" +
     "video,video.html5-main-video{position:fixed!important;top:0!important;left:0!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;object-fit:contain!important;background:#000!important;transform:none!important;}"
 

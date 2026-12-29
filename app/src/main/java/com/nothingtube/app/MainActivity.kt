@@ -609,6 +609,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         AppSettings.init(applicationContext)
+        com.nothingtube.app.ui.settings.AppIconManager.ensureValidIconEnabled(applicationContext)
         AppSessionCache.init(applicationContext)
         VideoDownloadManager.init(applicationContext)
         NothingHaptics.init(applicationContext)
@@ -2956,13 +2957,13 @@ private fun NothingTubeApp() {
                             val toIdx = navTabOrder.indexOf(targetState).takeIf { it >= 0 } ?: 0
                             val dir = if (toIdx >= fromIdx) 1 else -1
                             val glide = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
-                            (slideInHorizontally(spring(dampingRatio = 0.88f, stiffness = 360f)) { w -> dir * (w / 14) } +
-                                fadeIn(tween(220, easing = glide)) +
-                                scaleIn(initialScale = 0.985f, animationSpec = tween(220, easing = glide)))
+                            (slideInHorizontally(spring(dampingRatio = 0.86f, stiffness = 310f)) { w -> dir * (w / 10) } +
+                                fadeIn(tween(240, easing = glide)) +
+                                scaleIn(initialScale = 0.975f, animationSpec = spring(dampingRatio = 0.86f, stiffness = 340f)))
                                 .togetherWith(
-                                    slideOutHorizontally(tween(180, easing = glide)) { w -> -dir * (w / 22) } +
-                                        fadeOut(tween(150, easing = glide)) +
-                                        scaleOut(targetScale = 0.99f, animationSpec = tween(160, easing = glide))
+                                    slideOutHorizontally(tween(200, easing = glide)) { w -> -dir * (w / 18) } +
+                                        fadeOut(tween(170, easing = glide)) +
+                                        scaleOut(targetScale = 0.985f, animationSpec = tween(170, easing = glide))
                                 )
                         }
                     },
@@ -3449,9 +3450,9 @@ private fun NothingTubeApp() {
                             }
                             item {
                                 Surface(
-                                    shape = RoundedCornerShape(if (isYoutubePreset) 12.dp else 18.dp),
-                                    color = if (isYoutubePreset) (if (NothingColors.isLightTheme) Color(0xFFF2F2F2) else Color(0xFF1A1A1A)) else if (NothingColors.isLightTheme) NothingColors.Surface else Color(0xEB121218),
-                                    border = if (isYoutubePreset && !waitingForWifiDl) null else BorderStroke(0.85.dp, if (waitingForWifiDl) Color(0xFFFFB300) else NothingColors.Border),
+                                    shape = RoundedCornerShape(if (isYoutubePreset) 12.dp else 22.dp),
+                                    color = if (isYoutubePreset) (if (NothingColors.isLightTheme) Color(0xFFF2F2F2) else Color(0xFF1A1A1A)) else if (NothingColors.isLightTheme) Color.White else Color(0xFF1C1D20),
+                                    border = if (waitingForWifiDl) BorderStroke(1.dp, Color(0xFFFFB300)) else if (NothingColors.isLightTheme && !isYoutubePreset) BorderStroke(0.6.dp, Color(0xFFE6E6E2)) else null,
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
@@ -3477,16 +3478,12 @@ private fun NothingTubeApp() {
                                                     fontSize = 11.sp
                                                 )
                                             }
-                                            Switch(
+                                            com.nothingtube.app.ui.components.IosSwitch(
                                                 checked = downloadWifiOnly,
                                                 onCheckedChange = {
                                                     AppSettings.setDownloadWifiOnly(it)
                                                     if (!it) VideoDownloadManager.resumeQueueIfPossible(context)
-                                                },
-                                                colors = SwitchDefaults.colors(
-                                                    checkedThumbColor = Color.White,
-                                                    checkedTrackColor = NothingColors.Red
-                                                )
+                                                }
                                             )
                                         }
                                         if (queuedDownloadsCount > 0) {
@@ -3705,11 +3702,35 @@ private fun NothingTubeApp() {
                                         }
                                     }
                                     if (savedFiles.isNotEmpty()) {
-                                        com.nothingtube.app.ui.components.SmoothSegmentedControl(
-                                            options = listOf("all" to "Все (${savedFiles.size})", "video" to "Видео", "audio" to "Аудио"),
-                                            selectedId = downloadsFilter,
-                                            onSelect = { downloadsFilter = it }
-                                        )
+                                        val isLDl = NothingColors.isLightTheme
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(CircleShape)
+                                                .background(if (isLDl) Color(0xFFE9E9E6) else Color(0xFF1C1D20))
+                                                .padding(4.dp)
+                                        ) {
+                                            listOf("all" to "Все (${savedFiles.size})", "video" to "Видео", "audio" to "Аудио").forEach { (id, lbl) ->
+                                                val sel = downloadsFilter == id
+                                                Box(
+                                                    contentAlignment = Alignment.Center,
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .clip(CircleShape)
+                                                        .background(if (sel) (if (isLDl) Color(0xFF141518) else Color.White) else Color.Transparent)
+                                                        .clickable { NothingHaptics.tick(); downloadsFilter = id }
+                                                        .padding(vertical = 8.dp)
+                                                ) {
+                                                    Text(
+                                                        text = lbl,
+                                                        color = if (sel) (if (isLDl) Color.White else Color(0xFF121316)) else NothingColors.TextSecondary,
+                                                        fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                                        fontSize = 12.5.sp
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -3760,9 +3781,9 @@ private fun NothingTubeApp() {
                                 items(filteredSaved, key = { it.path }) { file ->
                                     val isAudioFile = file.path.endsWith(".m4a", ignoreCase = true)
                                     Surface(
-                                        shape = RoundedCornerShape(22.dp),
-                                        color = if (NothingColors.isLightTheme) NothingColors.Surface else Color(0xF2141720),
-                                        border = if (NothingColors.isLightTheme) BorderStroke(0.7.dp, NothingColors.BorderSubtle) else BorderStroke(0.65.dp, Color(0x14FFFFFF)),
+                                        shape = RoundedCornerShape(24.dp),
+                                        color = if (NothingColors.isLightTheme) Color.White else Color(0xFF1C1D20),
+                                        border = if (NothingColors.isLightTheme) BorderStroke(0.6.dp, Color(0xFFE6E6E2)) else null,
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Column(modifier = Modifier.padding(14.dp)) {
@@ -4318,44 +4339,49 @@ private fun AdaptiveFoldNavRail(
         isTvMode -> Color(0xFF0A0A0A)
         isYoutubePreset && isLight -> Color(0xFFFAFAFA)
         isYoutubePreset -> Color(0xFF0F0F0F)
-        isLight -> Color(0xFFF3F4F8)
-        else -> Color(0xEB0E1016)
+        isLight -> Color(0xFFF3F3F0)
+        else -> Color(0xFF111214)
     }
-    val divCol = if (isLight) Color(0xFFE3E5EC) else Color(0x16FFFFFF)
+    val divCol = if (isLight) Color(0xFFE6E6E2) else Color(0xFF1F2024)
     Row(modifier = Modifier.fillMaxHeight()) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(if (isTvMode) 12.dp else 10.dp),
+            verticalArrangement = Arrangement.spacedBy(if (isTvMode) 12.dp else 8.dp),
             modifier = Modifier
-                .width(if (isTvMode) 104.dp else 78.dp)
+                .width(if (isTvMode) 104.dp else 82.dp)
                 .fillMaxHeight()
                 .background(railBg)
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(vertical = if (isTvMode) 22.dp else 14.dp, horizontal = if (isTvMode) 10.dp else 6.dp)
+                .androidx.compose.foundation.verticalScroll(androidx.compose.foundation.rememberScrollState())
+                .padding(vertical = if (isTvMode) 20.dp else 12.dp, horizontal = if (isTvMode) 10.dp else 8.dp)
         ) {
             items.forEach { tab ->
                 val selected = tab.id == activeTab
+                val pillShape = if (selected && !isTvMode && !isYoutubePreset) RoundedCornerShape(20.dp) else RoundedCornerShape(16.dp)
                 val pillBg = when {
                     isTvMode && selected -> Color(0xFF282828)
                     selected && isYoutubePreset -> if (isLight) Color(0xFFE8E8E8) else Color(0xFF272727)
-                    selected -> NothingColors.Red.copy(alpha = 0.18f)
+                    selected && isLight -> Color(0xFF141518)
+                    selected -> Color(0xFFFFFFFF)
+                    !isTvMode && !isYoutubePreset -> if (isLight) Color(0xFFFFFFFF) else Color(0xFF1C1D20)
                     else -> Color.Transparent
                 }
                 val fg = when {
                     isTvMode && selected -> Color.White
                     isTvMode -> Color(0xFFAAAAAA)
                     selected && isYoutubePreset -> NothingColors.White
-                    selected -> NothingColors.Red
-                    else -> NothingColors.TextSecondary
+                    selected && isLight -> Color.White
+                    selected -> Color(0xFF121316)
+                    else -> if (isLight) Color(0xFF5B5D66) else Color(0xFF9B9EA6)
                 }
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(pillBg, RoundedCornerShape(14.dp))
+                        .background(pillBg, pillShape)
                         .tvClickable(
-                            shape = RoundedCornerShape(14.dp),
+                            shape = pillShape,
                             scaleOnFocus = 1.07f,
                             borderWidth = 2.2.dp,
                             accentColor = if (isTvMode) Color.White else NothingColors.Red
@@ -4363,7 +4389,7 @@ private fun AdaptiveFoldNavRail(
                             NothingHaptics.tick()
                             if (tab.id == "search") onOpenSearch() else onSelectTab(tab.id)
                         }
-                        .padding(vertical = if (isTvMode) 12.dp else 10.dp, horizontal = 4.dp)
+                        .padding(vertical = if (isTvMode) 12.dp else 11.dp, horizontal = 4.dp)
                 ) {
                     Box {
                         Icon(
