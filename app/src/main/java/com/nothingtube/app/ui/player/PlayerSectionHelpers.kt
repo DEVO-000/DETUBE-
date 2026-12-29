@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
@@ -1054,7 +1055,7 @@ internal fun PlayerQuickMoreSheet(
             border = if (isYtMore || !isLight) null else BorderStroke(0.6.dp, Color(0xFFE6E6E2)),
             modifier = Modifier
                 .fillMaxWidth()
-                .androidx.compose.foundation.layout.widthIn(max = 540.dp)
+                .widthIn(max = 540.dp)
                 .heightIn(max = 520.dp)
                 .animateContentSize(spring(dampingRatio = 0.84f, stiffness = 380f))
                 .clickable(

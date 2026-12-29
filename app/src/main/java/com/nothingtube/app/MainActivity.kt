@@ -21,6 +21,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -4353,7 +4355,7 @@ private fun AdaptiveFoldNavRail(
                 .background(railBg)
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .androidx.compose.foundation.verticalScroll(androidx.compose.foundation.rememberScrollState())
+                .verticalScroll(rememberScrollState())
                 .padding(vertical = if (isTvMode) 20.dp else 12.dp, horizontal = if (isTvMode) 10.dp else 8.dp)
         ) {
             items.forEach { tab ->
