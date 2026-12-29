@@ -279,10 +279,34 @@ object NothingDpiProxy {
         }
     }
 
+    fun onAppBackgrounded() {
+        if (activeMode == "custom_vpn" && NativeVpnEngine.getRunningPort() > 0) {
+            autoScope.launch {
+                NativeVpnEngine.stop()
+                NetworkClient.log("Свой VPN автоматически выключен (выход из приложения)")
+            }
+        }
+    }
+
     fun onAppResumed() {
         autoScope.launch {
             refreshNetworkState(forceReset = false)
-            if (activeMode == "native_byedpi" && !_isVpnActive.value && NativeByeDpiEngine.getRunningPort() <= 0) {
+            if (activeMode == "custom_vpn" && NativeVpnEngine.getRunningPort() <= 0) {
+                val ctx = appContext
+                val rawKey = CustomProxyEngine.getSavedVpnKeyRaw()
+                if (ctx != null && rawKey.isNotBlank()) {
+                    val startedPort = NativeVpnEngine.start(
+                        ctx,
+                        rawKey,
+                        CustomProxyEngine.allowInsecureTls.value,
+                        CustomProxyEngine.selectedVpnNodeIndex.value
+                    )
+                    if (startedPort > 0) {
+                        NetworkClient.evictAllConnections(prewarm = true)
+                        NetworkClient.log("Свой VPN автоматически включён (:$startedPort)")
+                    }
+                }
+            } else if (activeMode == "native_byedpi" && !_isVpnActive.value && NativeByeDpiEngine.getRunningPort() <= 0) {
                 val ctx = appContext
                 if (ctx != null) {
                     val preset = AppSettings.getPresetForNetwork(_networkType.value)

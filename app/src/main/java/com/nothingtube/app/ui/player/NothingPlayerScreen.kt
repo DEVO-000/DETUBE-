@@ -1046,6 +1046,7 @@ fun NothingPlayerScreen(
     onPreviousVideo: (currentSec: Float) -> Unit = {},
     onNextVideo: (currentSec: Float, nextCandidate: VideoCardItem?) -> Unit = { _, _ -> },
     isMinimized: Boolean = false,
+    hideMiniPlayerBar: Boolean = false,
     isInPipMode: Boolean = false,
     expandSignal: Int = 0,
     onMinimize: () -> Unit = {},
@@ -3619,6 +3620,17 @@ fun NothingPlayerScreen(
         }
     }
 
+    LaunchedEffect(hideMiniPlayerBar) {
+        if (hideMiniPlayerBar && latestCurSec >= 1f) {
+            if (isLocalFile) {
+                val lp = Uri.parse(initialVideo.url).path ?: initialVideo.url.removePrefix("file://")
+                VideoDownloadManager.saveOfflineProgress(context, lp, latestCurSec, latestDurSec)
+            } else {
+                WatchHistoryManager.saveProgress(latestHistoryVideo, latestCurSec, latestDurSec)
+            }
+            com.nothingtube.app.data.AppSessionCache.saveActiveVideo(context, latestHistoryVideo, latestCurSec, true)
+        }
+    }
     val floatMiniAlign = when (appCfg.miniPlayerCorner) {
         "bottom_start" -> Alignment.BottomStart
         "top_end" -> Alignment.TopEnd
@@ -3626,7 +3638,9 @@ fun NothingPlayerScreen(
         else -> Alignment.BottomEnd
     }
     Box(
-        modifier = if (compactMini) {
+        modifier = if (compactMini && hideMiniPlayerBar) {
+            Modifier.fillMaxSize().graphicsLayer { alpha = 0f; translationY = 10000f }
+        } else if (compactMini) {
             Modifier.fillMaxSize()
         } else {
             Modifier

@@ -2,6 +2,11 @@ package com.nothingtube.app.ui.components
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -16,6 +21,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -24,6 +31,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.Settings
@@ -68,14 +77,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 import org.json.JSONObject
+import java.util.Locale
 
-private data class ShopBadgeTier(
-    val id: String,
-    val spec: String,
-    val titleRu: String,
-    val titleEn: String,
-    val descRu: String,
-    val descEn: String
+private data class VipColorPreset(
+    val hex: String,
+    val argb: Long,
+    val nameRu: String,
+    val nameEn: String
 )
 
 @Composable
@@ -93,7 +101,8 @@ fun BadgeShopDialog(onDismiss: () -> Unit) {
     val savedBot by AppSettings.badgeBotUsername.collectAsState()
 
     var cloudBotName by remember { mutableStateOf("") }
-    var selectedTierId by remember { mutableStateOf("pro") }
+    var selectedVipArgb by remember { mutableStateOf(0xFFF5C451L) }
+    var showCustomPicker by remember { mutableStateOf(false) }
     var codeInput by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var statusMsg by remember { mutableStateOf<String?>(null) }
@@ -102,6 +111,11 @@ fun BadgeShopDialog(onDismiss: () -> Unit) {
     var botEditDraft by remember(savedBot) { mutableStateOf(savedBot) }
 
     val effectiveBot = cloudBotName.ifBlank { savedBot }.removePrefix("@").ifBlank { "NothingTubeBadgeBot" }
+    val selectedHex = remember(selectedVipArgb) {
+        String.format(Locale.US, "#%06X", selectedVipArgb and 0x00FFFFFFL)
+    }
+    val selectedHexNoHash = remember(selectedHex) { selectedHex.removePrefix("#") }
+    val previewVipSpec = "VIP|$selectedHex"
 
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
@@ -123,15 +137,20 @@ fun BadgeShopDialog(onDismiss: () -> Unit) {
         }
     }
 
-    val tiers = remember {
+    val colorPresets = remember {
         listOf(
-            ShopBadgeTier("pro", "PRO|#C084FC", "PRO", "PRO", "Фиолетовый знак в комментариях и чатах", "Violet badge in comments & chats"),
-            ShopBadgeTier("vip", "VIP|#F5C451", "VIP", "VIP", "Золотая корона + приоритет в бете", "Gold crown + beta priority"),
-            ShopBadgeTier("verified", "VERIFIED|#34D399", "Верификация", "Verified", "Изумрудная галочка подтверждённого профиля", "Emerald verified checkmark"),
-            ShopBadgeTier("supporter", "SUPPORTER|#38BDF8", "Спонсор", "Supporter", "Значок поддержки разработки NothingTube", "Support NothingTube development")
+            VipColorPreset("#F5C451", 0xFFF5C451L, "Золото", "Gold"),
+            VipColorPreset("#38BDF8", 0xFF38BDF8L, "Небо", "Sky"),
+            VipColorPreset("#FB7185", 0xFFFB7185L, "Роза", "Rose"),
+            VipColorPreset("#34D399", 0xFF34D399L, "Изумруд", "Emerald"),
+            VipColorPreset("#A78BFA", 0xFFA78BFAL, "Лаванда", "Lavender"),
+            VipColorPreset("#FF6B4A", 0xFFFF6B4AL, "Коралл", "Coral"),
+            VipColorPreset("#2DD4BF", 0xFF2DD4BFL, "Мята", "Mint"),
+            VipColorPreset("#E5E7EB", 0xFFE5E7EBL, "Платина", "Platinum")
         )
     }
 
+    val displayName = activeAcc?.name?.takeIf { it.isNotBlank() } ?: uiText("Твой профиль", "Your profile")
     val currentBadge = remember(activeAcc, myCode, aclList, devUnlocked) {
         activeAcc?.handle?.let { DevModeManager.resolveCustomBadgeForAuthor(it) }
             ?: activeAcc?.name?.let { DevModeManager.resolveCustomBadgeForAuthor(it) }
@@ -161,7 +180,7 @@ fun BadgeShopDialog(onDismiss: () -> Unit) {
             border = if (isLight) BorderStroke(0.6.dp, Color(0xFFE6E6E2)) else null,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 24.dp)
+                .padding(horizontal = 16.dp, vertical = 22.dp)
         ) {
             Column(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -177,13 +196,13 @@ fun BadgeShopDialog(onDismiss: () -> Unit) {
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = uiText("Бейджи и верификация", "Badges & Verification"),
+                            text = uiText("Бейджи и статусы", "Badges & Statuses"),
                             color = primaryFg,
                             fontWeight = FontWeight.Bold,
                             fontSize = 18.sp
                         )
                         Text(
-                            text = uiText("Оформление через Telegram-бота @$effectiveBot", "Verified via Telegram bot @$effectiveBot"),
+                            text = uiText("VIP-корона через @$effectiveBot", "VIP crown via @$effectiveBot"),
                             color = secondaryFg,
                             fontSize = 11.5.sp,
                             maxLines = 1,
@@ -252,118 +271,234 @@ fun BadgeShopDialog(onDismiss: () -> Unit) {
                     }
                 }
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(20.dp))
                         .background(wellBg)
-                        .padding(horizontal = 13.dp, vertical = 10.dp)
+                        .padding(14.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(uiText("Сейчас:", "Active:"), color = secondaryFg, fontSize = 12.sp)
-                        PremiumCommentBadge(badgeSpec = currentBadge)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        YouTubeAvatar(
+                            name = displayName,
+                            avatarUrl = activeAcc?.avatarUrl,
+                            size = 40.dp,
+                            fontSize = 16.sp
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = displayName,
+                                    color = primaryFg,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                PremiumCommentBadge(badgeSpec = previewVipSpec)
+                            }
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = uiText("Так твой VIP увидят все пользователи", "Everyone will see your VIP like this"),
+                                color = secondaryFg,
+                                fontSize = 11.sp
+                            )
+                        }
                     }
-                    if (myCode.length == 6) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(uiText("Сейчас:", "Active:"), color = secondaryFg, fontSize = 11.5.sp)
+                            PremiumCommentBadge(badgeSpec = currentBadge)
+                        }
+                        if (myCode.length == 6) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(cardBg)
+                                    .clickable {
+                                        clipboard.setText(AnnotatedString(myCode))
+                                        NothingHaptics.confirm()
+                                        GlassToastManager.show("ID $myCode скопирован")
+                                    }
+                                    .padding(horizontal = 9.dp, vertical = 4.dp)
+                            ) {
+                                Text("ID $myCode", color = primaryFg, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                                Icon(Icons.Rounded.ContentCopy, contentDescription = null, tint = secondaryFg, modifier = Modifier.size(11.dp))
+                            }
+                        }
+                    }
+                }
+
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(wellBg)
+                        .padding(14.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            MinimalCrownIcon(tint = Color(selectedVipArgb), modifier = Modifier.size(width = 16.dp, height = 14.dp))
+                            Text(
+                                text = uiText("Корона VIP", "VIP Crown"),
+                                color = primaryFg,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp
+                            )
+                        }
+                        Box(
                             modifier = Modifier
                                 .clip(CircleShape)
                                 .background(cardBg)
-                                .clickable {
-                                    clipboard.setText(AnnotatedString(myCode))
-                                    NothingHaptics.confirm()
-                                    GlassToastManager.show("ID $myCode скопирован")
-                                }
-                                .padding(horizontal = 9.dp, vertical = 4.dp)
+                                .padding(horizontal = 9.dp, vertical = 3.dp)
                         ) {
-                            Text("ID $myCode", color = primaryFg, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.5.sp)
-                            Icon(Icons.Rounded.ContentCopy, contentDescription = null, tint = secondaryFg, modifier = Modifier.size(12.dp))
+                            Text(
+                                text = selectedHex,
+                                color = primaryFg,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 10.sp
+                            )
                         }
                     }
-                }
-
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    tiers.forEach { tier ->
-                        val sel = selectedTierId == tier.id
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(wellBg)
-                                .border(if (sel) 1.5.dp else 0.dp, if (sel) ctaBg else Color.Transparent, RoundedCornerShape(16.dp))
-                                .clickable {
-                                    NothingHaptics.tick()
-                                    selectedTierId = tier.id
+                    Text(
+                        text = uiText(
+                            "Минималистичная корона в профиле, чатах и комментариях. Выбери любой цвет — его увидят все.",
+                            "Minimalist crown in profile, chats & comments. Pick any color — visible to everyone."
+                        ),
+                        color = secondaryFg,
+                        fontSize = 12.sp,
+                        lineHeight = 16.5.sp
+                    )
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        items(colorPresets, key = { it.hex }) { preset ->
+                            val sel = selectedHex.equals(preset.hex, ignoreCase = true)
+                            val swCol = Color(preset.argb)
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(swCol)
+                                    .border(if (sel) 2.2.dp else 0.7.dp, if (sel) primaryFg else Color(0x33FFFFFF), CircleShape)
+                                    .clickable {
+                                        NothingHaptics.tick()
+                                        selectedVipArgb = preset.argb
+                                    }
+                            ) {
+                                if (sel) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = if (swCol.luminance() > 0.55f) Color(0xFF121316) else Color.White,
+                                        modifier = Modifier.size(16.dp)
+                                    )
                                 }
-                                .padding(horizontal = 13.dp, vertical = 11.dp)
-                        ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                                PremiumCommentBadge(badgeSpec = tier.spec)
+                            }
+                        }
+                        item(key = "vip_custom_btn") {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(if (showCustomPicker) ctaBg else cardBg)
+                                    .clickable {
+                                        NothingHaptics.tick()
+                                        showCustomPicker = !showCustomPicker
+                                    }
+                                    .padding(horizontal = 11.dp, vertical = 8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Palette,
+                                    contentDescription = null,
+                                    tint = if (showCustomPicker) ctaFg else primaryFg,
+                                    modifier = Modifier.size(14.dp)
+                                )
                                 Text(
-                                    text = uiText(tier.descRu, tier.descEn),
-                                    color = secondaryFg,
-                                    fontSize = 11.5.sp,
-                                    maxLines = 2
+                                    text = uiText("Свой", "Custom"),
+                                    color = if (showCustomPicker) ctaFg else primaryFg,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 11.5.sp
                                 )
                             }
-                            if (sel) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier.size(22.dp).clip(CircleShape).background(ctaBg)
-                                ) {
-                                    Icon(Icons.Rounded.Check, contentDescription = null, tint = ctaFg, modifier = Modifier.size(14.dp))
-                                }
-                            }
                         }
                     }
-                }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(CircleShape)
-                        .background(ctaBg)
-                        .clickable {
-                            NothingHaptics.confirm()
-                            val codePart = myCode.ifBlank { "GUEST" }
-                            val tgUrl = "https://t.me/$effectiveBot?start=badge_${selectedTierId}_${codePart}"
-                            try {
-                                val i = Intent(Intent.ACTION_VIEW, Uri.parse(tgUrl)).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
-                                context.startActivity(i)
-                            } catch (_: Throwable) {
-                                GlassToastManager.show(uiText("Установи Telegram для перехода к боту", "Install Telegram to open the bot"), isError = true)
-                            }
+                    AnimatedVisibility(
+                        visible = showCustomPicker,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut()
+                    ) {
+                        Box(modifier = Modifier.padding(top = 4.dp)) {
+                            FullColorPalettePicker(
+                                selectedAccentId = "custom",
+                                currentArgb = selectedVipArgb,
+                                liveColor = Color(selectedVipArgb),
+                                onPickCustomArgb = { selectedVipArgb = (it and 0x00FFFFFFL) or 0xFF000000L },
+                                onSelectPreset = {},
+                                showPresets = false
+                            )
                         }
-                        .padding(vertical = 12.dp)
-                ) {
-                    Icon(Icons.Rounded.Send, contentDescription = null, tint = ctaFg, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = uiText("Перейти в Telegram-бот", "Open Telegram Bot"),
-                        color = ctaFg,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.5.sp
-                    )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(CircleShape)
+                            .background(ctaBg)
+                            .clickable {
+                                NothingHaptics.confirm()
+                                val codePart = myCode.ifBlank { "GUEST" }
+                                val tgUrl = "https://t.me/$effectiveBot?start=vip_${selectedHexNoHash}_${codePart}"
+                                try {
+                                    val i = Intent(Intent.ACTION_VIEW, Uri.parse(tgUrl)).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                                    context.startActivity(i)
+                                } catch (_: Throwable) {
+                                    GlassToastManager.show(uiText("Установи Telegram для перехода к боту", "Install Telegram to open the bot"), isError = true)
+                                }
+                            }
+                            .padding(vertical = 12.dp)
+                    ) {
+                        Icon(Icons.Rounded.Send, contentDescription = null, tint = ctaFg, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = uiText("Купить VIP в Telegram-боте", "Get VIP via Telegram Bot"),
+                            color = ctaFg,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.5.sp
+                        )
+                    }
                 }
 
                 Text(
-                    text = uiText("Уже оплатили? Введите код от бота или обновите статус:", "Already purchased? Paste bot code or check status:"),
+                    text = uiText("Активация кода от бота:", "Activate code from bot:"),
                     color = secondaryFg,
-                    fontSize = 11.5.sp
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium
                 )
-
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = codeInput,
                         onValueChange = { codeInput = it.take(120); statusMsg = null },
-                        placeholder = { Text(uiText("Код активации от бота...", "Bot activation code..."), color = secondaryFg, fontSize = 12.5.sp) },
+                        placeholder = { Text(uiText("Вставь код из бота...", "Paste bot code..."), color = secondaryFg, fontSize = 12.5.sp) },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
                         colors = OutlinedTextFieldDefaults.colors(
@@ -391,8 +526,8 @@ fun BadgeShopDialog(onDismiss: () -> Unit) {
                                         NothingHaptics.confirm()
                                         codeInput = ""
                                         statusErr = false
-                                        statusMsg = uiText("Бейдж активирован для ${it.targetName}!", "Badge activated for ${it.targetName}!")
-                                        GlassToastManager.show(uiText("Бейдж активирован!", "Badge activated!"))
+                                        statusMsg = uiText("VIP активирован для ${it.targetName}!", "VIP activated for ${it.targetName}!")
+                                        GlassToastManager.show(uiText("VIP активирован!", "VIP activated!"))
                                     }.onFailure {
                                         statusErr = true
                                         statusMsg = it.message ?: uiText("Неверный код", "Invalid code")
@@ -405,7 +540,6 @@ fun BadgeShopDialog(onDismiss: () -> Unit) {
                         Text(if (busy) "..." else "OK", color = if (codeInput.isNotBlank() && !busy) ctaFg else secondaryFg, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                     }
                 }
-
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center,
@@ -418,7 +552,7 @@ fun BadgeShopDialog(onDismiss: () -> Unit) {
                             scope.launch {
                                 withContext(Dispatchers.IO) { DevModeManager.syncUserAclBlocking() }
                                 statusErr = false
-                                statusMsg = uiText("Статус бейджей обновлён из облака", "Badge status synced from cloud")
+                                statusMsg = uiText("Статус обновлён из облака", "Status synced from cloud")
                                 GlassToastManager.show(uiText("Статус обновлён", "Status refreshed"))
                                 busy = false
                             }
@@ -427,9 +561,8 @@ fun BadgeShopDialog(onDismiss: () -> Unit) {
                 ) {
                     Icon(Icons.Rounded.Refresh, contentDescription = null, tint = primaryFg, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text(uiText("Проверить покупку в облаке", "Verify purchase from cloud"), color = primaryFg, fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp)
+                    Text(uiText("Проверить статус в облаке", "Refresh status from cloud"), color = primaryFg, fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp)
                 }
-
                 if (!statusMsg.isNullOrBlank()) {
                     Text(
                         text = statusMsg.orEmpty(),
@@ -438,7 +571,83 @@ fun BadgeShopDialog(onDismiss: () -> Unit) {
                         fontWeight = FontWeight.Medium
                     )
                 }
+
+                Text(
+                    text = uiText("ЭКСКЛЮЗИВНЫЕ СТАТУСЫ", "EXCLUSIVE STATUSES"),
+                    color = secondaryFg,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 10.5.sp,
+                    letterSpacing = 0.8.sp,
+                    modifier = Modifier.padding(top = 4.dp, start = 2.dp)
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ExclusiveBadgeRow(
+                        badgeSpec = "dev",
+                        title = uiText("Создатель", "Creator"),
+                        desc = uiText("Эксклюзивный статус разработчика NothingTube", "Exclusive NothingTube creator status"),
+                        wellBg = wellBg,
+                        cardBg = cardBg,
+                        primaryFg = primaryFg,
+                        secondaryFg = secondaryFg
+                    )
+                    ExclusiveBadgeRow(
+                        badgeSpec = "beta",
+                        title = uiText("Бета-тестер", "Beta Tester"),
+                        desc = uiText("Выдаётся участникам закрытого тестирования", "Granted to closed beta testers"),
+                        wellBg = wellBg,
+                        cardBg = cardBg,
+                        primaryFg = primaryFg,
+                        secondaryFg = secondaryFg
+                    )
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun ExclusiveBadgeRow(
+    badgeSpec: String,
+    title: String,
+    desc: String,
+    wellBg: Color,
+    cardBg: Color,
+    primaryFg: Color,
+    secondaryFg: Color
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(wellBg)
+            .padding(horizontal = 13.dp, vertical = 10.dp)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                PremiumCommentBadge(badgeSpec = badgeSpec)
+                Text(title, color = primaryFg, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+            }
+            Text(desc, color = secondaryFg, fontSize = 11.sp, maxLines = 2)
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(cardBg)
+                .padding(horizontal = 8.dp, vertical = 4.dp)
+        ) {
+            Icon(Icons.Rounded.Lock, contentDescription = null, tint = secondaryFg, modifier = Modifier.size(11.dp))
+            Text(
+                text = uiText("Не продаётся", "Not for sale"),
+                color = secondaryFg,
+                fontWeight = FontWeight.Medium,
+                fontSize = 10.sp,
+                maxLines = 1,
+                softWrap = false
+            )
         }
     }
 }

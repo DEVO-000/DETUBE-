@@ -516,12 +516,16 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        val keepingAudio = shouldKeepAudioOnStop() && (isVideoPlayingForPip || isPipPlayingNow)
         if (isInPipModeFlow.value || isEnteringPipFlow.value) {
             isInPipModeFlow.value = false
             isEnteringPipFlow.value = false
             if (!shouldKeepAudioOnStop()) {
                 onPipDismissedCallback?.invoke()
             }
+        }
+        if (!keepingAudio) {
+            NothingDpiProxy.onAppBackgrounded()
         }
     }
 
@@ -961,7 +965,7 @@ private fun NothingTubeApp() {
         onDispose { ActiveVideoWebHolder.releaseAll() }
     }
     LaunchedEffect(selectedTab) {
-        if ((selectedTab == "shorts" || selectedTab == "system") && isPlayerMinimized) {
+        if (selectedTab == "shorts" && isPlayerMinimized) {
             activeVideo = null
             isPlayerMinimized = false
         }
@@ -1925,6 +1929,7 @@ private fun NothingTubeApp() {
                     fallbackVideos = fallbackPool,
                     isLoggedIn = isLoggedIn,
                     isMinimized = isPlayerMinimized,
+                    hideMiniPlayerBar = (selectedTab == "system" && isPlayerMinimized),
                     isInPipMode = isInPipMode,
                     expandSignal = playerExpandNonce,
                     onMinimize = {
@@ -1978,7 +1983,7 @@ private fun NothingTubeApp() {
                         activeChannelSourceVideo = null
                         activeShortsItems = emptyList()
                         selectedTab = tab
-                        if (miniPlayerEnabled && !isTvDeviceOnLaunch && tab != "shorts" && tab != "system") {
+                        if (miniPlayerEnabled && !isTvDeviceOnLaunch && tab != "shorts") {
                             isPlayerMinimized = true
                         } else {
                             activeVideo = null

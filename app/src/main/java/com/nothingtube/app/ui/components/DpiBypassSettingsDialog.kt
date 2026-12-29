@@ -81,7 +81,11 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
     val allowInsecure by com.nothingtube.app.data.CustomProxyEngine.allowInsecureTls.collectAsState()
     val hybridOn by com.nothingtube.app.data.CustomProxyEngine.hybridModeEnabled.collectAsState()
     val ipStrategy by com.nothingtube.app.data.CustomProxyEngine.ipStrategy.collectAsState()
+    val deviceHwid by com.nothingtube.app.data.CustomProxyEngine.deviceHwid.collectAsState()
+    val sendHwid by com.nothingtube.app.data.CustomProxyEngine.sendHwidEnabled.collectAsState()
     var showNodePicker by remember { mutableStateOf(false) }
+    var showHwidEditor by remember { mutableStateOf(false) }
+    var customHwidDraft by remember { mutableStateOf("") }
     val singBoxReady = remember { com.nothingtube.app.data.NativeVpnEngine.isBinaryAvailable(context) }
     val dpiMode by AppSettings.dpiBypassMode.collectAsState()
     val autopilotOn = bypassMode == "auto_free"
@@ -403,7 +407,7 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
                                 Box(
                                     contentAlignment = Alignment.Center,
                                     modifier = Modifier.weight(1f).background(Color(0xFF30D158), CircleShape).tvClickable(shape = CircleShape, enabled = !customTesting) {
-                                        val raw = vpnKeyInput.trim()
+                                        val raw = com.nothingtube.app.data.CustomProxyEngine.unwrapSubscriptionInput(vpnKeyInput)
                                         if (com.nothingtube.app.data.VpnKeyParser.isSubscriptionUrl(raw)) {
                                             customTesting = true
                                             customStatusErr = false
@@ -527,7 +531,7 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
                                 Box(
                                     contentAlignment = Alignment.Center,
                                     modifier = Modifier.weight(1f).background(NothingColors.Surface, CircleShape).border(1.dp, NothingColors.Border, CircleShape).tvClickable(shape = CircleShape, enabled = !customTesting) {
-                                        val keyToTest = vpnKeyInput.trim().ifBlank { com.nothingtube.app.data.CustomProxyEngine.getSavedVpnKeyRaw() }
+                                        val keyToTest = com.nothingtube.app.data.CustomProxyEngine.unwrapSubscriptionInput(vpnKeyInput).ifBlank { com.nothingtube.app.data.CustomProxyEngine.getSavedVpnKeyRaw() }
                                         if (keyToTest.isBlank()) {
                                             customStatusErr = true
                                             customStatus = "Сначала вставь или сохрани VPN-ключ"
@@ -569,6 +573,102 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
                                     color = if (allowInsecure) NothingColors.Red else NothingColors.TextSecondary,
                                     fontSize = 10.sp
                                 )
+                            }
+                            val coreErrNow = com.nothingtube.app.data.NativeVpnEngine.lastError
+                            if (!coreErrNow.isNullOrBlank() && com.nothingtube.app.data.NativeVpnEngine.getRunningPort() <= 0 && customStatus.isNullOrBlank()) {
+                                Text(
+                                    text = "Статус ядра: $coreErrNow",
+                                    color = NothingColors.Red,
+                                    fontSize = 10.5.sp
+                                )
+                            }
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(NothingColors.Surface)
+                                    .border(1.dp, NothingColors.Border, RoundedCornerShape(12.dp))
+                                    .padding(horizontal = 10.dp, vertical = 8.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                        Text(
+                                            text = "Отправлять HWID в подписки",
+                                            color = NothingColors.White,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 11.sp
+                                        )
+                                        Text(
+                                            text = "HWID: ${deviceHwid.ifBlank { "авто" }}",
+                                            color = NothingColors.TextSecondary,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 9.5.sp
+                                        )
+                                    }
+                                    Switch(
+                                        checked = sendHwid,
+                                        onCheckedChange = { com.nothingtube.app.data.CustomProxyEngine.setSendHwidEnabled(it) }
+                                    )
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(CircleShape)
+                                            .background(NothingColors.SurfaceElevated)
+                                            .border(1.dp, NothingColors.Border, CircleShape)
+                                            .clickable {
+                                                val hw = com.nothingtube.app.data.CustomProxyEngine.getEffectiveHwid(context)
+                                                clipboard.setText(androidx.compose.ui.text.AnnotatedString(hw))
+                                                com.nothingtube.app.data.NothingHaptics.confirm()
+                                                GlassToastManager.show("HWID скопирован")
+                                            }
+                                            .padding(vertical = 6.dp)
+                                    ) { Text("Копир. HWID", color = NothingColors.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold) }
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(CircleShape)
+                                            .background(NothingColors.SurfaceElevated)
+                                            .border(1.dp, NothingColors.Border, CircleShape)
+                                            .clickable {
+                                                if (!showHwidEditor) customHwidDraft = deviceHwid
+                                                showHwidEditor = !showHwidEditor
+                                            }
+                                            .padding(vertical = 6.dp)
+                                    ) { Text(if (showHwidEditor) "Скрыть" else "Свой HWID", color = NothingColors.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold) }
+                                }
+                                if (showHwidEditor) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        androidx.compose.material3.OutlinedTextField(
+                                            value = customHwidDraft,
+                                            onValueChange = { customHwidDraft = it.replace('\r', ' ').replace('\n', ' ').take(64) },
+                                            placeholder = { Text("Пусто = авто-HWID устройства", color = NothingColors.TextMuted, fontSize = 10.sp) },
+                                            singleLine = true,
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(Color(0xFF30D158))
+                                                .clickable {
+                                                    com.nothingtube.app.data.CustomProxyEngine.setCustomHwid(context, customHwidDraft)
+                                                    showHwidEditor = false
+                                                    GlassToastManager.show("HWID обновлён")
+                                                }
+                                                .padding(horizontal = 12.dp, vertical = 12.dp)
+                                        ) { Text("OK", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 11.sp) }
+                                    }
+                                }
                             }
                         }
                         Row(

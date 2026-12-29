@@ -1365,7 +1365,7 @@ fun SettingsScreen(
                                 ) { showTvPairDialog = true }
                             }
                             AdaptiveDivider(isYtMode, isLight)
-                            AdaptiveNavRow(Icons.Rounded.AutoAwesome, monoIconTint, "Бейджи и верификация", "Оформить красивый значок через Telegram-бота", isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight) { showBadgeShop = true }
+                            AdaptiveNavRow(Icons.Rounded.AutoAwesome, monoIconTint, "Бейджи и статусы", "Корона VIP со своим цветом, статусы DEV и BETA", isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight) { showBadgeShop = true }
                             AdaptiveDivider(isYtMode, isLight)
                             AdaptiveNavRow(Icons.Rounded.Timer, monoIconTint, "Тайм-менеджмент", "Статистика, напоминания о сне и лимит Shorts", isYtMode = isYtMode, primaryFg = primaryFg, secondaryFg = secondaryFg, isLight = isLight) { page = "timemanagement" }
                         }

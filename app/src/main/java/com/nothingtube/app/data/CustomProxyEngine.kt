@@ -71,6 +71,9 @@ object CustomProxyEngine {
     private const val KEY_ALLOW_INSECURE = "custom_allow_insecure_tls"
     private const val KEY_HYBRID_MODE = "custom_hybrid_mode_v1"
     private const val KEY_IP_STRATEGY = "dpi_ip_strategy_v1"
+    private const val KEY_CUSTOM_HWID = "vpn_custom_hwid_v1"
+    private const val KEY_GEN_HWID = "vpn_generated_hwid_v1"
+    private const val KEY_SEND_HWID = "vpn_send_hwid_v1"
 
     private val ipv4LiteralRegex = Regex("^\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}$")
 
@@ -113,6 +116,12 @@ object CustomProxyEngine {
     private val _ipStrategy = MutableStateFlow("auto")
     val ipStrategy: StateFlow<String> = _ipStrategy.asStateFlow()
 
+    private val _deviceHwid = MutableStateFlow("")
+    val deviceHwid: StateFlow<String> = _deviceHwid.asStateFlow()
+
+    private val _sendHwidEnabled = MutableStateFlow(true)
+    val sendHwidEnabled: StateFlow<Boolean> = _sendHwidEnabled.asStateFlow()
+
     fun init(context: Context) {
         if (prefs != null) return
         synchronized(this) {
@@ -134,6 +143,9 @@ object CustomProxyEngine {
             val savedIp = sp.getString(KEY_IP_STRATEGY, "auto") ?: "auto"
             _ipStrategy.value = if (savedIp in listOf("auto", "ipv4", "ipv6")) savedIp else "auto"
             _selectedVpnNodeIndex.value = sp.getInt(KEY_VPN_NODE_INDEX, -1)
+            _sendHwidEnabled.value = sp.getBoolean(KEY_SEND_HWID, true)
+            val customHwid = sp.getString(KEY_CUSTOM_HWID, "").orEmpty().trim()
+            _deviceHwid.value = customHwid.ifBlank { computeOrLoadDefaultHwid(context.applicationContext, sp) }
 
             val encProxy = sp.getString(KEY_PROXY_URI_ENC, null)
             if (!encProxy.isNullOrBlank()) {
@@ -226,6 +238,93 @@ object CustomProxyEngine {
         val safe = if (strategy in listOf("auto", "ipv4", "ipv6")) strategy else "auto"
         _ipStrategy.value = safe
         prefs?.edit()?.putString(KEY_IP_STRATEGY, safe)?.apply()
+    }
+
+    private fun computeOrLoadDefaultHwid(appCtx: Context, sp: SharedPreferences): String {
+        val stored = sp.getString(KEY_GEN_HWID, "").orEmpty().trim()
+        if (stored.length >= 12) return stored
+        val aid = try {
+            android.provider.Settings.Secure.getString(appCtx.contentResolver, android.provider.Settings.Secure.ANDROID_ID).orEmpty().trim()
+        } catch (_: Throwable) {
+            ""
+        }
+        val generated = if (aid.length >= 8 && !aid.equals("9774d56d682e549c", ignoreCase = true)) {
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+                .digest("nt_hwid_v1:$aid".toByteArray(Charsets.UTF_8))
+            digest.take(8).joinToString("") { "%02x".format(it) }
+        } else {
+            val bytes = ByteArray(8)
+            java.security.SecureRandom().nextBytes(bytes)
+            bytes.joinToString("") { "%02x".format(it) }
+        }
+        sp.edit().putString(KEY_GEN_HWID, generated).apply()
+        return generated
+    }
+
+    fun getEffectiveHwid(context: Context): String {
+        init(context)
+        val cur = _deviceHwid.value.trim()
+        if (cur.isNotBlank()) return cur
+        val sp = prefs ?: context.applicationContext.getSharedPreferences(PREFS_SECRETS, Context.MODE_PRIVATE)
+        val fallback = computeOrLoadDefaultHwid(context.applicationContext, sp)
+        _deviceHwid.value = fallback
+        return fallback
+    }
+
+    fun setCustomHwid(context: Context, raw: String) {
+        init(context)
+        val clean = raw.trim().replace(Regex("[^a-zA-Z0-9_-]"), "").take(64)
+        val sp = prefs ?: return
+        if (clean.isBlank()) {
+            sp.edit().remove(KEY_CUSTOM_HWID).apply()
+            _deviceHwid.value = computeOrLoadDefaultHwid(context.applicationContext, sp)
+        } else {
+            sp.edit().putString(KEY_CUSTOM_HWID, clean).apply()
+            _deviceHwid.value = clean
+        }
+    }
+
+    fun setSendHwidEnabled(enabled: Boolean) {
+        _sendHwidEnabled.value = enabled
+        prefs?.edit()?.putBoolean(KEY_SEND_HWID, enabled)?.apply()
+    }
+
+    fun unwrapSubscriptionInput(raw: String): String {
+        val clean = raw.trimStart { it == '\uFEFF' || it.isWhitespace() }.trim()
+        if (clean.isEmpty()) return ""
+        val low = clean.lowercase(Locale.US)
+        if (low.startsWith("sub://")) {
+            val b64 = clean.substring(6).trim().substringBefore('#')
+            val decoded = try {
+                val normalized = b64.replace('-', '+').replace('_', '/').let {
+                    val rem = it.length % 4
+                    if (rem == 0) it else it + "=".repeat(4 - rem)
+                }
+                String(Base64.decode(normalized, Base64.DEFAULT), Charsets.UTF_8).trim()
+            } catch (_: Throwable) {
+                ""
+            }
+            if (decoded.startsWith("https://", true)) return decoded
+        }
+        val deepPrefixes = listOf("v2raytun://", "happ://", "hiddify://", "streisand://", "foxray://", "shadowrocket://", "clash://", "sing-box://", "v2box://")
+        if (deepPrefixes.any { low.startsWith(it) }) {
+            val urlParamIdx = low.indexOf("url=")
+            if (urlParamIdx > 0) {
+                val enc = clean.substring(urlParamIdx + 4).substringBefore('&').substringBefore('#')
+                val dec = decodeUrlPart(enc).trim()
+                if (dec.startsWith("https://", true)) return dec
+            }
+            val directHttps = low.indexOf("https://")
+            if (directHttps > 0) {
+                return clean.substring(directHttps).trim()
+            }
+            val encHttps = low.indexOf("https%3a%2f%2f")
+            if (encHttps > 0) {
+                val dec = decodeUrlPart(clean.substring(encHttps).substringBefore('&')).trim()
+                if (dec.startsWith("https://", true)) return dec
+            }
+        }
+        return clean
     }
 
     fun setSelectedVpnNodeIndex(index: Int) {

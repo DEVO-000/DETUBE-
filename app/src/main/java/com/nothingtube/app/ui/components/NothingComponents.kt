@@ -55,6 +55,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PointMode
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -196,6 +197,34 @@ fun IosSwitch(
 }
 
 @Composable
+fun MinimalCrownIcon(
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val crown = Path().apply {
+            moveTo(w * 0.16f, h * 0.80f)
+            lineTo(w * 0.08f, h * 0.30f)
+            lineTo(w * 0.33f, h * 0.54f)
+            lineTo(w * 0.50f, h * 0.16f)
+            lineTo(w * 0.67f, h * 0.54f)
+            lineTo(w * 0.92f, h * 0.30f)
+            lineTo(w * 0.84f, h * 0.80f)
+            close()
+        }
+        drawPath(path = crown, color = tint)
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(w * 0.16f, h * 0.85f),
+            size = androidx.compose.ui.geometry.Size(w * 0.68f, h * 0.10f),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(h * 0.05f, h * 0.05f)
+        )
+    }
+}
+
+@Composable
 fun PremiumCommentBadge(
     badgeSpec: String,
     modifier: Modifier = Modifier
@@ -205,19 +234,35 @@ fun PremiumCommentBadge(
     val visual = remember(badgeSpec, aclSnapshot) {
         com.nothingtube.app.data.DevModeManager.resolveBadgeVisual(badgeSpec)
     }
-    val rawLow = badgeSpec.trim().lowercase(java.util.Locale.US)
-    val baseTint = remember(visual.startHex, rawLow) {
-        when {
-            rawLow == "dev" -> Color(0xFFFF4D4F)
-            rawLow == "beta" -> Color(0xFF60A5FA)
-            rawLow == "nt" -> Color(0xFF9CA3AF)
-            rawLow.contains("vip") || rawLow.contains("gold") -> Color(0xFFF5C451)
-            rawLow.contains("pro") -> Color(0xFFC084FC)
-            rawLow.contains("supporter") || rawLow.contains("verified") -> Color(0xFF34D399)
-            else -> try { Color(android.graphics.Color.parseColor(visual.startHex)) } catch (_: Throwable) { Color(0xFF9CA3AF) }
-        }
+    val rawTrim = badgeSpec.trim()
+    val rawLow = rawTrim.lowercase(java.util.Locale.US)
+    val explicitHex = remember(rawTrim) {
+        Regex("#[0-9a-fA-F]{6}").find(rawTrim)?.value
     }
     val isMinimalNt = rawLow == "nt"
+    val isDev = rawLow == "dev" || rawLow.startsWith("dev|") || visual.label.equals("DEV", true)
+    val isBeta = rawLow == "beta" || rawLow.startsWith("beta|") || visual.label.equals("BETA", true)
+    val isVip = rawLow == "vip" || rawLow.startsWith("vip|") || rawLow.contains("vip") || visual.label.equals("VIP", true)
+
+    val baseTint = remember(explicitHex, visual.startHex, isDev, isBeta, isVip, isMinimalNt) {
+        val parsedExplicit = explicitHex?.let {
+            try { Color(android.graphics.Color.parseColor(it)) } catch (_: Throwable) { null }
+        }
+        val parsedVisual = visual.startHex.trim().takeIf { Regex("^#[0-9a-fA-F]{6}$").matches(it) }?.let { hex ->
+            if (isVip && (hex.equals("#FF1744", true) || hex.equals("#D71921", true))) null
+            else try { Color(android.graphics.Color.parseColor(hex)) } catch (_: Throwable) { null }
+        }
+        when {
+            parsedExplicit != null -> parsedExplicit
+            isMinimalNt -> Color(0xFF9CA3AF)
+            isDev -> Color(0xFFFF4D4F)
+            isBeta -> Color(0xFF60A5FA)
+            isVip -> parsedVisual ?: Color(0xFFF5C451)
+            parsedVisual != null -> parsedVisual
+            else -> Color(0xFF9CA3AF)
+        }
+    }
+
     val bgCol = when {
         isMinimalNt -> if (isLight) Color(0xFFEBEBE7) else Color(0xFF26282D)
         isLight -> baseTint.copy(alpha = 0.14f)
@@ -225,38 +270,41 @@ fun PremiumCommentBadge(
     }
     val borderCol = when {
         isMinimalNt -> if (isLight) Color(0xFFD6D6D2) else Color(0xFF35373E)
-        else -> baseTint.copy(alpha = if (isLight) 0.42f else 0.46f)
+        else -> baseTint.copy(alpha = if (isLight) 0.44f else 0.50f)
     }
+    val tintLuma = 0.2126f * baseTint.red + 0.7152f * baseTint.green + 0.0722f * baseTint.blue
     val fgCol = when {
         isMinimalNt -> if (isLight) Color(0xFF4B4D54) else Color(0xFFD1D5DB)
+        isLight && tintLuma > 0.60f -> Color(
+            red = (baseTint.red * 0.56f).coerceIn(0f, 1f),
+            green = (baseTint.green * 0.56f).coerceIn(0f, 1f),
+            blue = (baseTint.blue * 0.56f).coerceIn(0f, 1f),
+            alpha = 1f
+        )
         isLight -> Color(
-            red = (baseTint.red * 0.68f).coerceIn(0f, 1f),
-            green = (baseTint.green * 0.68f).coerceIn(0f, 1f),
-            blue = (baseTint.blue * 0.68f).coerceIn(0f, 1f),
+            red = (baseTint.red * 0.72f).coerceIn(0f, 1f),
+            green = (baseTint.green * 0.72f).coerceIn(0f, 1f),
+            blue = (baseTint.blue * 0.72f).coerceIn(0f, 1f),
+            alpha = 1f
+        )
+        tintLuma < 0.26f -> Color(
+            red = (baseTint.red * 0.55f + 0.45f).coerceIn(0f, 1f),
+            green = (baseTint.green * 0.55f + 0.45f).coerceIn(0f, 1f),
+            blue = (baseTint.blue * 0.55f + 0.45f).coerceIn(0f, 1f),
             alpha = 1f
         )
         else -> Color(
-            red = (baseTint.red * 0.80f + 0.20f).coerceIn(0f, 1f),
-            green = (baseTint.green * 0.80f + 0.20f).coerceIn(0f, 1f),
-            blue = (baseTint.blue * 0.80f + 0.20f).coerceIn(0f, 1f),
+            red = (baseTint.red * 0.85f + 0.15f).coerceIn(0f, 1f),
+            green = (baseTint.green * 0.85f + 0.15f).coerceIn(0f, 1f),
+            blue = (baseTint.blue * 0.85f + 0.15f).coerceIn(0f, 1f),
             alpha = 1f
         )
     }
-    val badgeIcon = when (visual.iconKey) {
-        "crown" -> Icons.Rounded.WorkspacePremium
-        "bolt" -> Icons.Rounded.Bolt
-        "check" -> Icons.Rounded.CheckCircle
-        "star" -> Icons.Rounded.Star
-        "fire" -> Icons.Rounded.LocalFireDepartment
-        "shield" -> Icons.Rounded.Shield
-        "spark" -> Icons.Rounded.AutoAwesome
-        else -> when {
-            rawLow == "dev" -> Icons.Rounded.Bolt
-            rawLow.contains("vip") -> Icons.Rounded.WorkspacePremium
-            rawLow.contains("verified") -> Icons.Rounded.CheckCircle
-            rawLow.contains("pro") -> Icons.Rounded.Star
-            else -> null
-        }
+    val displayLabel = when {
+        isVip -> "VIP"
+        isDev -> "DEV"
+        isBeta -> "BETA"
+        else -> visual.label.uppercase(java.util.Locale.US)
     }
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -264,23 +312,35 @@ fun PremiumCommentBadge(
         modifier = modifier
             .clip(CircleShape)
             .background(bgCol)
-            .border(0.75.dp, borderCol, CircleShape)
+            .border(0.8.dp, borderCol, CircleShape)
             .padding(horizontal = 7.dp, vertical = 2.5.dp)
     ) {
-        if (badgeIcon != null) {
-            Icon(
-                imageVector = badgeIcon,
-                contentDescription = null,
-                tint = fgCol,
-                modifier = Modifier.size(10.dp)
-            )
+        when {
+            isVip -> MinimalCrownIcon(tint = fgCol, modifier = Modifier.size(width = 11.dp, height = 9.5.dp))
+            isDev -> Icon(imageVector = Icons.Rounded.Bolt, contentDescription = null, tint = fgCol, modifier = Modifier.size(10.dp))
+            isBeta -> Icon(imageVector = Icons.Rounded.AutoAwesome, contentDescription = null, tint = fgCol, modifier = Modifier.size(9.5.dp))
+            else -> {
+                val otherIcon = when (visual.iconKey) {
+                    "crown" -> Icons.Rounded.WorkspacePremium
+                    "bolt" -> Icons.Rounded.Bolt
+                    "check" -> Icons.Rounded.CheckCircle
+                    "star" -> Icons.Rounded.Star
+                    "fire" -> Icons.Rounded.LocalFireDepartment
+                    "shield" -> Icons.Rounded.Shield
+                    "spark" -> Icons.Rounded.AutoAwesome
+                    else -> null
+                }
+                if (otherIcon != null) {
+                    Icon(imageVector = otherIcon, contentDescription = null, tint = fgCol, modifier = Modifier.size(10.dp))
+                }
+            }
         }
         Text(
-            text = visual.label.uppercase(java.util.Locale.US),
+            text = displayLabel,
             color = fgCol,
             fontWeight = FontWeight.Bold,
             fontSize = 9.sp,
-            letterSpacing = 0.5.sp,
+            letterSpacing = 0.55.sp,
             maxLines = 1,
             softWrap = false
         )

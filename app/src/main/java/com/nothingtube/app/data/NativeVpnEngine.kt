@@ -41,12 +41,41 @@ object NativeVpnEngine {
 
     private val subHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(8, TimeUnit.SECONDS)
-            .readTimeout(12, TimeUnit.SECONDS)
-            .callTimeout(15, TimeUnit.SECONDS)
+            .proxy(java.net.Proxy.NO_PROXY)
+            .connectTimeout(9, TimeUnit.SECONDS)
+            .readTimeout(14, TimeUnit.SECONDS)
+            .callTimeout(18, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
             .build()
+    }
+
+    private fun sanitizeHeaderAscii(raw: String, fallback: String): String {
+        val sb = StringBuilder(raw.length)
+        for (ch in raw) {
+            val code = ch.code
+            if (code in 0x20..0x7E) sb.append(ch)
+        }
+        return sb.toString().trim().take(64).ifBlank { fallback }
+    }
+
+    private fun buildSubRequest(context: Context, url: String, ua: String): Request {
+        val rb = Request.Builder()
+            .url(url)
+            .header("User-Agent", ua)
+            .header("Accept", "text/plain, application/json, */*")
+            .get()
+        if (CustomProxyEngine.sendHwidEnabled.value) {
+            val hwid = sanitizeHeaderAscii(CustomProxyEngine.getEffectiveHwid(context), "0000000000000000")
+            val osVer = sanitizeHeaderAscii(android.os.Build.VERSION.RELEASE.orEmpty(), "14")
+            val model = sanitizeHeaderAscii("${android.os.Build.MANUFACTURER.orEmpty()} ${android.os.Build.MODEL.orEmpty()}", "Android")
+            rb.header("x-hwid", hwid)
+            rb.header("x-device-os", "Android")
+            rb.header("x-ver-os", osVer)
+            rb.header("x-device-model", model)
+            rb.header("x-app-version", "2.5.0")
+        }
+        return rb.build()
     }
 
     fun resolveBinary(context: Context): File? {
@@ -114,16 +143,16 @@ object NativeVpnEngine {
     }
 
     suspend fun fetchSubscription(context: Context, rawUrl: String): Result<String> = withContext(Dispatchers.IO) {
-        val url = rawUrl.trim()
+        val url = CustomProxyEngine.unwrapSubscriptionInput(rawUrl)
         if (!url.startsWith("https://", ignoreCase = true)) {
             return@withContext Result.failure(IllegalArgumentException("Разрешены только https:// подписки"))
         }
-        val uas = listOf("v2rayNG/1.8.5", "sing-box/1.11.14")
+        val uas = listOf("Happ/2.5.0/android", "v2rayNG/1.9.30", "HiddifyNext/2.5.7", "sing-box/1.11.14")
         var lastErr: Throwable? = null
 
         for (ua in uas) {
             val directBody = try {
-                fetchSubDirect(url, ua)
+                fetchSubWithClient(subHttpClient, context, url, ua)
             } catch (t: Throwable) {
                 lastErr = t
                 null
@@ -147,20 +176,25 @@ object NativeVpnEngine {
     }
 
     private fun looksLikeHtml(raw: String): Boolean {
-        val head = raw.trimStart().take(120).lowercase(java.util.Locale.US)
+        val head = raw.trimStart { it == '\uFEFF' || it.isWhitespace() }.take(120).lowercase(java.util.Locale.US)
         return head.startsWith("<!doctype") || head.startsWith("<html") || head.startsWith("<head")
     }
 
-    private fun fetchSubDirect(url: String, ua: String): String {
-        val req = Request.Builder()
-            .url(url)
-            .header("User-Agent", ua)
-            .header("Accept", "text/plain, */*")
-            .get()
-            .build()
-        subHttpClient.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
-            val ins = resp.body?.byteStream() ?: throw IllegalStateException("Пустой ответ")
+    private fun fetchSubWithClient(client: OkHttpClient, context: Context, url: String, ua: String): String {
+        val req = buildSubRequest(context, url, ua)
+        client.newCall(req).execute().use { resp ->
+            val ins = resp.body?.byteStream()
+            if (!resp.isSuccessful) {
+                val errText = try {
+                    val rawErr = resp.body?.string().orEmpty().trim()
+                    if (rawErr.isNotBlank() && !looksLikeHtml(rawErr)) SecureStorage.redactSensitive(rawErr).take(110) else ""
+                } catch (_: Throwable) {
+                    ""
+                }
+                val suffix = if (errText.isNotBlank()) ": $errText" else ""
+                throw IllegalStateException("HTTP ${resp.code}$suffix")
+            }
+            if (ins == null) throw IllegalStateException("Пустой ответ")
             val out = java.io.ByteArrayOutputStream()
             val buf = ByteArray(8_192)
             var total = 0
@@ -171,7 +205,7 @@ object NativeVpnEngine {
                 if (total > MAX_SUB_BYTES) throw IllegalStateException("Подписка превышает лимит 512 КБ")
                 out.write(buf, 0, n)
             }
-            return String(out.toByteArray(), Charsets.UTF_8).trim()
+            return String(out.toByteArray(), Charsets.UTF_8).trimStart { it == '\uFEFF' || it.isWhitespace() }.trim()
         }
     }
 
@@ -185,16 +219,23 @@ object NativeVpnEngine {
         }
         if (port <= 0) throw IllegalStateException("ByeDPI недоступен для загрузки подписки")
         try {
-            val (code, body) = Socks5TlsClient.execute(
-                proxyPort = port,
-                method = "GET",
-                url = url,
-                accept = "text/plain, */*",
-                userAgent = ua,
-                maxResponseBytes = MAX_SUB_BYTES
-            )
-            if (code !in 200..299) throw IllegalStateException("HTTP $code (ByeDPI)")
-            return body.trim()
+            val socksClient = subHttpClient.newBuilder()
+                .proxy(java.net.Proxy(java.net.Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", port)))
+                .build()
+            return try {
+                fetchSubWithClient(socksClient, context, url, ua)
+            } catch (_: Throwable) {
+                val (code, body) = Socks5TlsClient.execute(
+                    proxyPort = port,
+                    method = "GET",
+                    url = url,
+                    accept = "text/plain, */*",
+                    userAgent = ua,
+                    maxResponseBytes = MAX_SUB_BYTES
+                )
+                if (code !in 200..299) throw IllegalStateException("HTTP $code (ByeDPI)")
+                body.trimStart { it == '\uFEFF' || it.isWhitespace() }.trim()
+            }
         } finally {
             if (startedTemp && CustomProxyEngine.getSavedBypassMode() == "custom_vpn" && !CustomProxyEngine.hybridModeEnabled.value) {
                 NativeByeDpiEngine.stop()
@@ -288,7 +329,15 @@ object NativeVpnEngine {
         val appCtx = context.applicationContext
         val bin = resolveBinary(appCtx)
             ?: return@withContext "Модуль VPN-ключей (libsingbox.so) недоступен в этой локальной сборке"
-        val bundle = VpnKeyParser.parseBundle(rawKeyOrBundle, allowInsecureTls)
+        val unwrapped = CustomProxyEngine.unwrapSubscriptionInput(rawKeyOrBundle)
+        val effectivePayload = if (VpnKeyParser.isSubscriptionUrl(unwrapped)) {
+            fetchSubscription(appCtx, unwrapped).getOrElse { err ->
+                return@withContext "Ошибка подписки: ${err.message ?: "нет ответа"}"
+            }
+        } else {
+            unwrapped
+        }
+        val bundle = VpnKeyParser.parseBundle(effectivePayload, allowInsecureTls)
         if (bundle.profiles.isEmpty()) {
             return@withContext "Ошибка ключа: ${bundle.firstError ?: "неверный формат"}"
         }
