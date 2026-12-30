@@ -12,7 +12,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = 228
-        versionName = "2.5.0"
+        versionName = "2.5.1-beta1"
         val devPinHashEnv = (System.getenv("DEV_PASS_HASH") ?: "").trim().replace("\"", "")
         buildConfigField("String", "DEV_PIN_HASH", "\"$devPinHashEnv\"")
 
