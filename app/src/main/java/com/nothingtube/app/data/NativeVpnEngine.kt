@@ -105,8 +105,12 @@ object NativeVpnEngine {
 
     fun getRecentCoreLogs(): List<String> = synchronized(recentLogs) { recentLogs.toList() }
 
+    private val ansiEscapeRegex = Regex("\u001B\[[0-9;]*[a-zA-Z]")
+
+    private fun stripAnsi(raw: String): String = ansiEscapeRegex.replace(raw, "").trim()
+
     private fun recordCoreLog(rawLine: String) {
-        val clean = SecureStorage.redactSensitive(rawLine.trim()).take(180)
+        val clean = SecureStorage.redactSensitive(stripAnsi(rawLine)).take(180)
         if (clean.isBlank()) return
         synchronized(recentLogs) {
             recentLogs.addLast(clean)
@@ -115,17 +119,20 @@ object NativeVpnEngine {
     }
 
     private fun diagnoseCoreFailure(lines: List<String>): String {
-        val joined = lines.joinToString(" ").lowercase(java.util.Locale.US)
+        val cleanLines = lines.map { stripAnsi(it) }.filter { it.isNotBlank() }
+        val joined = cleanLines.joinToString(" ").lowercase(java.util.Locale.US)
         return when {
             joined.contains("decode config") || joined.contains("unknown field") || joined.contains("parse") ->
                 "Ошибка конфига ядра (несовместимый параметр ключа)"
+            joined.contains("permission denied") ->
+                "Отказ прав запуска ядра (выключи системный VPN или проверь режим)"
             joined.contains("x509") || joined.contains("certificate") || joined.contains("tls") ->
                 "Отклонён TLS-сертификат сервера"
             joined.contains("timeout") || joined.contains("deadline") ->
                 "Таймаут handshake — сервер не отвечает"
             joined.contains("bind") || joined.contains("address already in use") ->
                 "Локальный порт занят — попробуй ещё раз"
-            lines.isNotEmpty() -> "Ядро sing-box: ${lines.last().take(90)}"
+            cleanLines.isNotEmpty() -> "Ядро sing-box: ${cleanLines.last().take(90)}"
             else -> "sing-box не смог запуститься — проверь формат ключа"
         }
     }
@@ -397,16 +404,25 @@ object NativeVpnEngine {
 
     private fun launchSingBox(bin: File, configFile: File, errCapture: MutableList<String>): Process? {
         return try {
-            val proc = ProcessBuilder(bin.absolutePath, "run", "-c", configFile.absolutePath)
+            val workDir = configFile.parentFile
+            val pb = ProcessBuilder(bin.absolutePath, "run", "-c", configFile.absolutePath)
                 .redirectErrorStream(true)
-                .start()
+            if (workDir != null && workDir.exists()) {
+                pb.directory(workDir)
+                val env = pb.environment()
+                env["HOME"] = workDir.absolutePath
+                env["TMPDIR"] = workDir.absolutePath
+                env["XDG_CONFIG_HOME"] = workDir.absolutePath
+                env["XDG_CACHE_HOME"] = workDir.absolutePath
+            }
+            val proc = pb.start()
             spawnedProcesses.add(proc)
             Thread({
                 try {
                     BufferedReader(InputStreamReader(proc.inputStream)).use { br ->
                         while (true) {
                             val line = br.readLine() ?: break
-                            val safe = SecureStorage.redactSensitive(line.trim()).take(180)
+                            val safe = SecureStorage.redactSensitive(stripAnsi(line)).take(180)
                             if (safe.isNotBlank()) {
                                 recordCoreLog(safe)
                                 synchronized(errCapture) {

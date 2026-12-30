@@ -854,19 +854,24 @@ object YouTubeRepository {
         throw IllegalStateException("$msg ($hint)")
     }
 
+    private fun isDirectGoogleVideoUrl(url: String?): Boolean {
+        if (url.isNullOrBlank()) return false
+        return url.contains("googlevideo.com", ignoreCase = true) && !url.contains("local=true", ignoreCase = true)
+    }
+
     suspend fun loadDownloadQualities(videoUrl: String, forceRefresh: Boolean = false): List<VideoQualityOption> {
         if (!forceRefresh) {
             val cached = getCachedStream(videoUrl)
-            if (cached != null && cached.qualities.any { it.height >= 720 }) {
+            if (cached != null && cached.qualities.any { it.height >= 720 && isDirectGoogleVideoUrl(it.videoUrl) }) {
                 return cached.qualities
             }
         }
         ensureInitialized()
         val merged = coroutineScope {
-            val ch = Channel<StreamDetails?>(2)
-            val j1 = launch(Dispatchers.IO) {
+            val ch = Channel<StreamDetails?>(3)
+            val jInner = launch(Dispatchers.IO) {
                 val r = try {
-                    withTimeoutOrNull(12_000L) { InnerTubeFallback.fetchStreamDetailsFast(videoUrl, forDownload = true) }
+                    withTimeoutOrNull(13_000L) { InnerTubeFallback.fetchStreamDetailsFast(videoUrl, forDownload = true) }
                 } catch (ce: CancellationException) {
                     throw ce
                 } catch (_: Throwable) {
@@ -874,9 +879,19 @@ object YouTubeRepository {
                 }
                 ch.trySend(r)
             }
-            val j2 = launch(Dispatchers.IO) {
+            val jNewPipe = launch(Dispatchers.IO) {
                 val r = try {
-                    withTimeoutOrNull(15_000L) { raceBackupProviders(videoUrl, forDownload = true) }
+                    withTimeoutOrNull(13_000L) { tryNewPipeFast(videoUrl, skipProbe = true) }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    null
+                }
+                ch.trySend(r)
+            }
+            val jInv = launch(Dispatchers.IO) {
+                val r = try {
+                    withTimeoutOrNull(12_000L) { InvidiousFallback.fetchStreamDetailsFast(videoUrl) }
                 } catch (ce: CancellationException) {
                     throw ce
                 } catch (_: Throwable) {
@@ -886,20 +901,22 @@ object YouTubeRepository {
             }
             var acc: StreamDetails? = null
             try {
-                for (i in 0 until 2) {
+                for (i in 0 until 3) {
                     val item = ch.receive()
                     if (item != null) {
                         acc = mergeDetails(item, acc)
-                        if (acc != null && acc.qualities.any { it.height >= 720 }) {
-                            j1.cancel()
-                            j2.cancel()
+                        if (acc != null && acc.qualities.any { it.height >= 720 && isDirectGoogleVideoUrl(it.videoUrl) }) {
+                            jInner.cancel()
+                            jNewPipe.cancel()
+                            jInv.cancel()
                             return@coroutineScope acc
                         }
                     }
                 }
             } finally {
-                j1.cancel()
-                j2.cancel()
+                jInner.cancel()
+                jNewPipe.cancel()
+                jInv.cancel()
                 ch.close()
             }
             acc
@@ -922,10 +939,15 @@ object YouTubeRepository {
             val prev = map[q.height]
             if (prev == null) {
                 map[q.height] = q
-            } else if (prev.isHls && !q.isHls) {
-                map[q.height] = q
-            } else if (!prev.isMp4 && q.isMp4 && prev.isHls == q.isHls) {
-                map[q.height] = q
+                return
+            }
+            val prevDirect = isDirectGoogleVideoUrl(prev.videoUrl)
+            val newDirect = isDirectGoogleVideoUrl(q.videoUrl)
+            when {
+                !prevDirect && newDirect -> map[q.height] = q
+                prevDirect && !newDirect -> Unit
+                prev.isHls && !q.isHls -> map[q.height] = q
+                !prev.isMp4 && q.isMp4 && prev.isHls == q.isHls -> map[q.height] = q
             }
         }
         for (q in primary.qualities) { putBest(q) }

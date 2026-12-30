@@ -303,6 +303,7 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
                             androidx.compose.material3.OutlinedTextField(
                                 value = proxyInput,
                                 onValueChange = { proxyInput = it.replace('\r', ' ').replace('\n', ' ').take(512); customStatus = null },
+                                label = { Text("Адрес прокси", fontSize = 11.sp) },
                                 placeholder = { Text("socks5://user:pass@host:port или host:port", color = NothingColors.TextMuted, fontSize = 11.sp) },
                                 singleLine = true,
                                 visualTransformation = if (showProxySecret) androidx.compose.ui.text.input.VisualTransformation.None else androidx.compose.ui.text.input.PasswordVisualTransformation(),
@@ -317,6 +318,17 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
                                     )
                                 },
                                 shape = RoundedCornerShape(12.dp),
+                                colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                                    focusedContainerColor = NothingColors.Surface,
+                                    unfocusedContainerColor = NothingColors.Surface,
+                                    focusedBorderColor = Color(0xFF30D158),
+                                    unfocusedBorderColor = NothingColors.TextSecondary.copy(alpha = 0.55f),
+                                    focusedLabelColor = Color(0xFF30D158),
+                                    unfocusedLabelColor = NothingColors.TextSecondary,
+                                    focusedTextColor = NothingColors.White,
+                                    unfocusedTextColor = NothingColors.White,
+                                    cursorColor = Color(0xFF30D158)
+                                ),
                                 modifier = Modifier.fillMaxWidth()
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
@@ -380,6 +392,7 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
                             androidx.compose.material3.OutlinedTextField(
                                 value = vpnKeyInput,
                                 onValueChange = { vpnKeyInput = it.take(16_384); customStatus = null },
+                                label = { Text("Ключ или ссылка на подписку", fontSize = 11.sp) },
                                 placeholder = { Text("Ключ (vless/vmess/hy2/ss/trojan) или https:// подписка", color = NothingColors.TextMuted, fontSize = 10.5.sp) },
                                 singleLine = false,
                                 maxLines = 3,
@@ -395,6 +408,17 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
                                     )
                                 },
                                 shape = RoundedCornerShape(12.dp),
+                                colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                                    focusedContainerColor = NothingColors.Surface,
+                                    unfocusedContainerColor = NothingColors.Surface,
+                                    focusedBorderColor = Color(0xFF30D158),
+                                    unfocusedBorderColor = NothingColors.TextSecondary.copy(alpha = 0.55f),
+                                    focusedLabelColor = Color(0xFF30D158),
+                                    unfocusedLabelColor = NothingColors.TextSecondary,
+                                    focusedTextColor = NothingColors.White,
+                                    unfocusedTextColor = NothingColors.White,
+                                    cursorColor = Color(0xFF30D158)
+                                ),
                                 modifier = Modifier.fillMaxWidth()
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
@@ -650,9 +674,21 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
                                         androidx.compose.material3.OutlinedTextField(
                                             value = customHwidDraft,
                                             onValueChange = { customHwidDraft = it.replace('\r', ' ').replace('\n', ' ').take(64) },
+                                            label = { Text("HWID устройства", fontSize = 10.sp) },
                                             placeholder = { Text("Пусто = авто-HWID устройства", color = NothingColors.TextMuted, fontSize = 10.sp) },
                                             singleLine = true,
                                             shape = RoundedCornerShape(10.dp),
+                                            colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                                                focusedContainerColor = NothingColors.SurfaceElevated,
+                                                unfocusedContainerColor = NothingColors.SurfaceElevated,
+                                                focusedBorderColor = Color(0xFF30D158),
+                                                unfocusedBorderColor = NothingColors.TextSecondary.copy(alpha = 0.55f),
+                                                focusedLabelColor = Color(0xFF30D158),
+                                                unfocusedLabelColor = NothingColors.TextSecondary,
+                                                focusedTextColor = NothingColors.White,
+                                                unfocusedTextColor = NothingColors.White,
+                                                cursorColor = Color(0xFF30D158)
+                                            ),
                                             modifier = Modifier.weight(1f)
                                         )
                                         Box(

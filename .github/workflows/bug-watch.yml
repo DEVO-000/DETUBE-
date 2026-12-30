@@ -1,0 +1,51 @@
+name: Bug Watch Bot
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  pull_request:
+  workflow_run:
+    workflows:
+      - 'Build & Publish NothingTube Release'
+    types:
+      - completed
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      test_notify:
+        description: 'Отправить тестовое уведомление (Issue / Telegram)'
+        required: false
+        type: boolean
+        default: true
+      check_network:
+        description: 'Проверить доступность Invidious-инстансов'
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  actions: read
+  issues: write
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run Bug Watch checks
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TEST_NOTIFY: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.test_notify) || 'false' }}
+          CHECK_NETWORK: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.check_network) || 'auto' }}
+        run: |
+          python3 scripts/bug_watch.py
