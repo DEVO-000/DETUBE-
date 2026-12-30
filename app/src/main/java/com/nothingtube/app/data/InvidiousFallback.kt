@@ -117,8 +117,8 @@ object InvidiousFallback {
                         .header("Accept", "application/json")
                         .get()
                         .build()
-                    var parsed: StreamDetails? = null
-                    NetworkClient.probeHttpClient.newCall(req).execute().use { resp ->
+                    var jsonObj: JSONObject? = null
+                    NetworkClient.executeCancellable(NetworkClient.probeHttpClient, req).use { resp ->
                         val raw = resp.body?.string().orEmpty()
                         if (!resp.isSuccessful || !raw.startsWith("{")) {
                             if (resp.code >= 500 || resp.code == 403 || resp.code == 429) {
@@ -132,8 +132,9 @@ object InvidiousFallback {
                             errors.add("$host: ${json.optString("error")}")
                             return@use
                         }
-                        parsed = parseInvidiousResponse(videoUrl, videoId, base, json, forceProxy)
+                        jsonObj = json
                     }
+                    val parsed = jsonObj?.let { parseInvidiousResponse(videoUrl, videoId, base, it, forceProxy) }
                     if (parsed != null && parsed!!.qualities.isNotEmpty()) {
                         lastWorkingInstance = base
                         NetworkClient.log("Invidious $host: OK (${parsed!!.qualities.size} кач.)")
@@ -181,7 +182,7 @@ object InvidiousFallback {
         }
     }
 
-    private fun parseInvidiousResponse(
+    private suspend fun parseInvidiousResponse(
         videoUrl: String,
         videoId: String,
         base: String,
@@ -246,13 +247,11 @@ object InvidiousFallback {
         val sortedVideos = videoAdaptive.sortedWith(compareByDescending<VideoCand> { it.h }.thenByDescending { it.codecScore })
         val sampleVideoDirect = sortedVideos.firstOrNull { it.h in 360..1080 }?.url ?: sortedVideos.firstOrNull()?.url
 
-        // На обходе DPI отдаём прямые googlevideo-ссылки через ByeDPI (прокси Invidious часто возвращает HTTP 503)
-        val onDpi = !NothingDpiProxy.isVpnActive.value && AppSettings.dpiBypassMode.value != "off"
+        // Быстрая отменяемая проверка (1.6с): прямые ссылки Invidious привязаны к IP сервера (403) — при отказе сразу прокси local=true
         val directBothOk = !forceProxy &&
             !bestAudioDirect.isNullOrBlank() &&
             !sampleVideoDirect.isNullOrBlank() &&
-            (onDpi || (InnerTubeFallback.isStreamReachable(bestAudioDirect, ua, false) &&
-                InnerTubeFallback.isStreamReachable(sampleVideoDirect, ua, false)))
+            InnerTubeFallback.isStreamReachableFast(sampleVideoDirect, ua, false, 1_600L)
 
         val proxyAudioUrl = bestAudioItag?.let { "$base/latest_version?id=$videoId&itag=$it&local=true" }
         val resolvedAudioUrl = if (directBothOk) bestAudioDirect else proxyAudioUrl

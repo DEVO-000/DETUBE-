@@ -108,13 +108,15 @@ object InnerTubeFallback {
     }
 
     private const val IOS_UA =
-        "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
+        "com.google.ios.youtube/20.14.2 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
     private const val SAFARI_UA =
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Safari/605.1.15"
+    private const val IOS_MOBILE_SAFARI_UA =
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 18_3_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Mobile/15E148 Safari/604.1"
     private const val TIZEN_UA =
         "Mozilla/5.0 (SMART-TV; LINUX; Tizen 6.5) AppleWebKit/537.36 (KHTML, like Gecko) 85.0.4183.93/6.5 TV Safari/537.36"
     private const val VR_UA =
-        "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+        "com.google.android.apps.youtube.vr.oculus/1.71.26 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
 
     private data class ClientProfile(
         val label: String,
@@ -137,7 +139,7 @@ object InnerTubeFallback {
         ClientProfile(
             label = "ANDROID_VR",
             name = "ANDROID_VR",
-            version = "1.65.10",
+            version = "1.71.26",
             clientId = "28",
             userAgent = VR_UA,
             deviceMake = "Oculus",
@@ -149,7 +151,7 @@ object InnerTubeFallback {
         ClientProfile(
             label = "IOS",
             name = "IOS",
-            version = "20.10.4",
+            version = "20.14.2",
             clientId = "5",
             userAgent = IOS_UA,
             deviceMake = "Apple",
@@ -159,22 +161,36 @@ object InnerTubeFallback {
             preferHls = true
         ),
         ClientProfile(
-            label = "TV_AUTH",
-            name = "TVHTML5",
-            version = "7.20260218.19.00",
-            clientId = "7",
-            userAgent = TIZEN_UA,
-            referer = "https://www.youtube.com/tv",
-            supportsWebAuth = true
-        ),
-        ClientProfile(
             label = "MWEB_AUTH",
             name = "MWEB",
             version = "2.20251201.00.00",
             clientId = "2",
-            userAgent = SAFARI_UA,
+            userAgent = IOS_MOBILE_SAFARI_UA,
+            deviceMake = "Apple",
+            deviceModel = "iPhone",
+            osName = "iPhone",
+            osVersion = "18.3.2",
             referer = "https://m.youtube.com/",
             preferHls = true,
+            supportsWebAuth = true
+        ),
+        ClientProfile(
+            label = "TV_EMBED",
+            name = "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
+            version = "2.0",
+            clientId = "85",
+            userAgent = TIZEN_UA,
+            referer = "https://www.youtube.com/",
+            isEmbed = true,
+            supportsWebAuth = true
+        ),
+        ClientProfile(
+            label = "TV_AUTH",
+            name = "TVHTML5",
+            version = "7.20250923.13.00",
+            clientId = "7",
+            userAgent = TIZEN_UA,
+            referer = "https://www.youtube.com/tv",
             supportsWebAuth = true
         ),
         ClientProfile(
@@ -297,6 +313,28 @@ object InnerTubeFallback {
 
     fun isStreamReachable(url: String, userAgent: String, isHls: Boolean): Boolean {
         return probeStreamError(url, userAgent, isHls) == null
+    }
+
+    suspend fun isStreamReachableFast(url: String, userAgent: String, isHls: Boolean, timeoutMs: Long = 1_600L): Boolean {
+        return try {
+            val b = Request.Builder()
+                .url(url)
+                .header("User-Agent", userAgent)
+                .header("Accept", "*/*")
+                .get()
+            if (!isHls) {
+                b.header("Range", "bytes=0-1023")
+            }
+            withTimeoutOrNull(timeoutMs) {
+                NetworkClient.executeCancellable(NetworkClient.probeHttpClient, b.build()).use { resp ->
+                    resp.code == 200 || resp.code == 206
+                }
+            } == true
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     internal fun isExplicitRussianTrack(trackId: String, trackName: String, xtags: String): Boolean {
@@ -839,6 +877,8 @@ object InnerTubeFallback {
                 reqBuilder.header("Authorization", hash)
                 reqBuilder.header("X-Origin", "https://www.youtube.com")
                 reqBuilder.header("X-Goog-AuthUser", "0")
+                reqBuilder.header("X-YouTube-Bootstrap-Logged-In", "true")
+                YouTubeAuthManager.getActivePageId()?.let { reqBuilder.header("X-Goog-PageId", it) }
             }
         }
 

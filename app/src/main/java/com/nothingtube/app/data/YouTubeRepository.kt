@@ -301,11 +301,7 @@ object YouTubeRepository {
     fun shouldStartWebImmediately(): Boolean {
         val ts = lastDirectFailureAt
         if (ts <= 0L) return false
-        return if (NothingDpiProxy.isVpnActive.value) {
-            consecutiveDirectFailures >= 1 && (System.currentTimeMillis() - ts) < 1_500_000L
-        } else {
-            consecutiveDirectFailures >= 2 && (System.currentTimeMillis() - ts) < 600_000L
-        }
+        return consecutiveDirectFailures >= 3 && (System.currentTimeMillis() - ts) < 180_000L
     }
 
     fun resetDirectFailureHint() {
@@ -766,12 +762,13 @@ object YouTubeRepository {
                 (lastBackupWinAtMs > 0L && (System.currentTimeMillis() - lastBackupWinAtMs) < 300_000L)
         )
         val raceTimeoutMs = when {
-            forceRefresh -> if (isVpnNow) 7_000L else 13_500L
-            isVpnNow -> 5_000L
-            else -> 12_500L
+            forceRefresh -> if (isVpnNow) 10_000L else 14_500L
+            isVpnNow -> 8_000L
+            else -> 13_000L
         }
         var stage1Err: String? = null
         val innerFailedSignal = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val fallbackCandidate = java.util.concurrent.atomic.AtomicReference<Pair<String, StreamDetails>?>(null)
         val winner = withTimeoutOrNull(raceTimeoutMs) {
             coroutineScope {
                 val ch = Channel<Pair<String, StreamDetails>?>(2)
@@ -811,13 +808,15 @@ object YouTubeRepository {
                         val item = ch.receive()
                         if (item != null) {
                             val (src, det) = item
-                            val hasHd = det.qualities.any { it.height >= 480 } || !det.hlsUrl.isNullOrBlank()
+                            val merged = src to (mergeDetails(det, acc?.second) ?: det)
+                            fallbackCandidate.set(merged)
+                            val hasHd = merged.second.qualities.any { it.height >= 480 } || !merged.second.hlsUrl.isNullOrBlank()
                             if (hasHd) {
                                 jInner.cancel()
                                 jBackup.cancel()
-                                return@coroutineScope src to (mergeDetails(det, acc?.second) ?: det)
+                                return@coroutineScope merged
                             }
-                            acc = src to (mergeDetails(det, acc?.second) ?: det)
+                            acc = merged
                         }
                     }
                 } finally {
@@ -827,7 +826,7 @@ object YouTubeRepository {
                 }
                 acc
             }
-        }
+        } ?: fallbackCandidate.get()
         if (winner != null && (winner.second.qualities.isNotEmpty() || !winner.second.hlsUrl.isNullOrBlank())) {
             lastDirectFailureAt = 0L
             consecutiveDirectFailures = 0
@@ -990,9 +989,8 @@ object YouTubeRepository {
     }
 
     private fun tryNewPipeFast(videoUrl: String, skipProbe: Boolean = false): StreamDetails? {
-        val useAuth = YouTubeAuthManager.isLoggedIn()
         return try {
-            OkHttpDownloader.allowAuthInjection.set(useAuth)
+            OkHttpDownloader.allowAuthInjection.set(false)
             val rawNp = loadViaNewPipe(videoUrl)
             val sample = rawNp.qualities.firstOrNull { it.height in 360..1080 } ?: rawNp.qualities.firstOrNull()
             if (sample != null) {
