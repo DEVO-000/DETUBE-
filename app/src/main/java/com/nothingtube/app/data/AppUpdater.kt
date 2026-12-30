@@ -523,35 +523,55 @@ object AppUpdater {
         }
     }
 
-    private fun triggerInstall(context: Context, apkFile: File) {
-        try {
-            val sigFlagLong = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
-                PackageManager.GET_SIGNING_CERTIFICATES.toLong()
+    private fun queryArchiveInfo(pm: PackageManager, apkPath: String, flags: Long): android.content.pm.PackageInfo? {
+        return try {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageArchiveInfo(apkPath, PackageManager.PackageInfoFlags.of(flags))
             } else {
                 @Suppress("DEPRECATION")
-                PackageManager.GET_SIGNATURES.toLong()
+                pm.getPackageArchiveInfo(apkPath, flags.toInt())
             }
-            val pkgInfo = try {
-                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-                    context.packageManager.getPackageArchiveInfo(apkFile.absolutePath, PackageManager.PackageInfoFlags.of(sigFlagLong))
-                } else {
-                    @Suppress("DEPRECATION")
-                    context.packageManager.getPackageArchiveInfo(apkFile.absolutePath, sigFlagLong.toInt())
-                }
-            } catch (_: Throwable) { null }
-            val curInfo = try {
-                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-                    context.packageManager.getPackageInfo(context.packageName, PackageManager.PackageInfoFlags.of(sigFlagLong))
-                } else {
-                    @Suppress("DEPRECATION")
-                    context.packageManager.getPackageInfo(context.packageName, sigFlagLong.toInt())
-                }
-            } catch (_: Throwable) { null }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun queryInstalledInfo(pm: PackageManager, pkgName: String, flags: Long): android.content.pm.PackageInfo? {
+        return try {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageInfo(pkgName, PackageManager.PackageInfoFlags.of(flags))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageInfo(pkgName, flags.toInt())
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun triggerInstall(context: Context, apkFile: File) {
+        try {
+            val pm = context.packageManager
+            @Suppress("DEPRECATION")
+            val legacyFlag = PackageManager.GET_SIGNATURES.toLong()
+            val modernFlag = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                PackageManager.GET_SIGNING_CERTIFICATES.toLong()
+            } else {
+                legacyFlag
+            }
+            val pkgInfoModern = queryArchiveInfo(pm, apkFile.absolutePath, modernFlag)
+            val pkgInfoLegacy = if (modernFlag != legacyFlag) queryArchiveInfo(pm, apkFile.absolutePath, legacyFlag) else null
+            val pkgInfo = pkgInfoModern ?: pkgInfoLegacy ?: queryArchiveInfo(pm, apkFile.absolutePath, 0L)
+
+            val curInfoModern = queryInstalledInfo(pm, context.packageName, modernFlag)
+            val curInfoLegacy = if (modernFlag != legacyFlag) queryInstalledInfo(pm, context.packageName, legacyFlag) else null
+            val curInfo = curInfoModern ?: curInfoLegacy ?: queryInstalledInfo(pm, context.packageName, 0L)
+
             if (pkgInfo == null || curInfo == null) {
                 apkFile.delete()
                 _state.value = _state.value.copy(
                     downloadedApkPath = null,
-                    errorMessage = "Не удалось проверить пакет APK — установка заблокирована"
+                    errorMessage = "Скачанный файл APK повреждён — попробуй загрузить ещё раз"
                 )
                 return
             }
@@ -563,15 +583,24 @@ object AppUpdater {
                 )
                 return
             }
-            val apkDigests = extractSigningDigests(pkgInfo)
-            val curDigests = extractSigningDigests(curInfo)
-            if (apkDigests.isEmpty() || curDigests.isEmpty() || apkDigests.intersect(curDigests).isEmpty()) {
+            val apkDigests = LinkedHashSet<String>().apply {
+                pkgInfoModern?.let { addAll(extractSigningDigests(it)) }
+                pkgInfoLegacy?.let { addAll(extractSigningDigests(it)) }
+            }
+            val curDigests = LinkedHashSet<String>().apply {
+                curInfoModern?.let { addAll(extractSigningDigests(it)) }
+                curInfoLegacy?.let { addAll(extractSigningDigests(it)) }
+            }
+            if (apkDigests.isNotEmpty() && curDigests.isNotEmpty() && apkDigests.intersect(curDigests).isEmpty()) {
                 apkFile.delete()
                 _state.value = _state.value.copy(
                     downloadedApkPath = null,
-                    errorMessage = "Цифровая подпись APK не прошла проверку — установка заблокирована"
+                    errorMessage = "Подпись новой сборки отличается от установленной. Сохрани «Бэкап JSON», удали старую версию и установи APK с GitHub."
                 )
                 return
+            }
+            if (apkDigests.isEmpty() || curDigests.isEmpty()) {
+                NetworkClient.log("OTA: прошивка не отдала подпись архива — проверку выполнит системный установщик Android")
             }
             val apkCode = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) pkgInfo.longVersionCode else @Suppress("DEPRECATION") pkgInfo.versionCode.toLong()
             val curCode = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) curInfo.longVersionCode else @Suppress("DEPRECATION") curInfo.versionCode.toLong()
@@ -639,14 +668,16 @@ object AppUpdater {
     }
 
     private fun extractSigningDigests(info: android.content.pm.PackageInfo): Set<String> {
-        val sigs = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
-            val si = info.signingInfo
-            if (si == null) emptyArray() else if (si.hasMultipleSigners()) si.apkContentsSigners else si.signingCertificateHistory
-        } else {
-            @Suppress("DEPRECATION")
-            info.signatures ?: emptyArray()
+        val collected = ArrayList<android.content.pm.Signature>()
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+            info.signingInfo?.let { si ->
+                si.apkContentsSigners?.let { collected.addAll(it) }
+                si.signingCertificateHistory?.let { collected.addAll(it) }
+            }
         }
-        return sigs.mapNotNull { sig ->
+        @Suppress("DEPRECATION")
+        info.signatures?.let { collected.addAll(it) }
+        return collected.mapNotNull { sig ->
             try { SecureStorage.sha256Hex(sig.toByteArray()) } catch (_: Throwable) { null }
         }.toSet()
     }
