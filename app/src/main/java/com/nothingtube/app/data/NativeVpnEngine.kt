@@ -105,7 +105,7 @@ object NativeVpnEngine {
 
     fun getRecentCoreLogs(): List<String> = synchronized(recentLogs) { recentLogs.toList() }
 
-    private val ansiEscapeRegex = Regex("\u001B\[[0-9;]*[a-zA-Z]")
+    private val ansiEscapeRegex = Regex("\u001B\\[[0-9;]*[a-zA-Z]")
 
     private fun stripAnsi(raw: String): String = ansiEscapeRegex.replace(raw, "").trim()
 
