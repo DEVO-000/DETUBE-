@@ -1856,7 +1856,7 @@ fun NothingPlayerScreen(
         }
     }
     LaunchedEffect(exoRenderedFrameNonce) {
-        if (exoRenderedFrameNonce > 0 && (awaitingSwapFrame || swapFreezeFrame != null || seamlessSwitchInProgress)) {
+        if (exoRenderedFrameNonce > 0 && (awaitingSwapFrame || swapFreezeFrame != null || seamlessSwitchInProgress || transportHandoffActive)) {
             var waited = 0L
             while (exoPlayer.playbackState != Player.STATE_READY && waited < 2_400L) {
                 delay(35L)
@@ -1866,12 +1866,16 @@ fun NothingPlayerScreen(
             swapFreezeFrame = null
             awaitingSwapFrame = false
             seamlessSwitchInProgress = false
+            if (transportHandoffActive) {
+                transportHandoffActive = false
+                qualitySwitchToast = if (com.nothingtube.app.data.NothingDpiProxy.isVpnActive.value) "VPN подключён" else "Обход DPI подключён"
+            }
             try { exoPlayer.setSeekParameters(SeekParameters.CLOSEST_SYNC) } catch (_: Throwable) {}
         }
     }
     LaunchedEffect(swapFreezeFrame, awaitingSwapFrame, webQualitySwapInProgress, transportHandoffActive) {
         if (swapFreezeFrame != null || awaitingSwapFrame || webQualitySwapInProgress || transportHandoffActive) {
-            delay(if (transportHandoffActive) 9_000L else 4_500L)
+            delay(if (transportHandoffActive) 3_500L else 4_200L)
             swapFreezeFrame = null
             awaitingSwapFrame = false
             seamlessSwitchInProgress = false
@@ -1994,6 +1998,10 @@ fun NothingPlayerScreen(
         if (playFromLocal) return@LaunchedEffect
         if (useWebFallback) {
             exoPlayer.pause()
+            swapFreezeFrame = null
+            awaitingSwapFrame = false
+            seamlessSwitchInProgress = false
+            transportHandoffActive = false
             return@LaunchedEffect
         }
         val currentDetails = directDetails ?: return@LaunchedEffect
@@ -2399,8 +2407,8 @@ fun NothingPlayerScreen(
         }
     }
     val isVideoReady = when {
-        usingExo -> exoFirstFrame || (playFromLocal && exoReady)
-        usingWeb -> webHadReady
+        usingExo -> exoFirstFrame || (exoReady && (playFromLocal || exoLiveHeight > 0 || exoIsPlaying))
+        usingWeb -> webHadReady || (webVidMatches && webState.isReady && !webState.isAd && webState.actualHeight > 0)
         else -> false
     }
     if (isVideoReady && !everRenderedFrame) everRenderedFrame = true
@@ -2473,45 +2481,59 @@ fun NothingPlayerScreen(
         val resumeAt = maxOf(curSec, effectiveStartSec, savedResumePosMs / 1000f)
         effectiveStartSec = resumeAt
         savedResumePosMs = (resumeAt * 1000f).toLong().coerceAtLeast(savedResumePosMs)
-        val captured = if (usingExo) {
-            captureSwapFreezeFrameSync(playerViewRef) ?: captureSwapFreezeFrame(playerViewRef)
-        } else {
-            captureWindowRegionFreezeFrame(activity, pipBoundsRect)
-        }
-        if (captured != null) {
-            lastSwapFreezeBmp = captured
-            swapFreezeFrame = captured
-        }
+        swapFreezeFrame = null
+        awaitingSwapFrame = false
+        seamlessSwitchInProgress = false
+        webQualitySwapInProgress = false
         transportHandoffActive = true
+        controlsVisible = true
+        hudTouchNonce++
         webSwapStartSec = resumeAt
         webSwapStartedAtMs = android.os.SystemClock.elapsedRealtime()
         qualitySwitchToast = if (vpnActiveNow) "Переключение на VPN..." else "Подключение обхода DPI..."
-        if (!vpnActiveNow && effectiveDpiNow == "native_byedpi") {
-            var waited = 0L
-            while (com.nothingtube.app.data.NativeByeDpiEngine.getRunningPort() <= 0 && waited < 3_600L) {
-                delay(150L)
-                waited += 150L
+        try {
+            if (!vpnActiveNow && effectiveDpiNow == "native_byedpi") {
+                var waited = 0L
+                while (com.nothingtube.app.data.NativeByeDpiEngine.getRunningPort() <= 0 && waited < 3_600L) {
+                    delay(150L)
+                    waited += 150L
+                }
+                while (com.nothingtube.app.data.NativeByeDpiEngine.isHealing.value && waited < 7_500L) {
+                    delay(200L)
+                    waited += 200L
+                }
+                delay(250L)
+            } else {
+                delay(350L)
             }
-            while (com.nothingtube.app.data.NativeByeDpiEngine.isHealing.value && waited < 7_500L) {
-                delay(200L)
-                waited += 200L
+            loadTimedOut = false
+            nativeErrorCount = 0
+            forceSkipHls = false
+            retriedAfter403 = false
+            if (usingWeb && !videoId.isNullOrBlank()) {
+                webHadReady = false
+                everRenderedFrame = false
+                webState = WebPlayerState()
+                ActiveVideoWebHolder.forceReloadAt(videoId, resumeAt)
+            } else {
+                try {
+                    exoPlayer.stop()
+                    exoPlayer.clearMediaItems()
+                } catch (_: Throwable) {
+                }
+                lastPlayedUrl = null
+                exoReady = false
+                exoFirstFrame = false
+                everRenderedFrame = false
+                exoBuffering = true
+                directDetails = null
+                useWebFallback = false
+                streamReloadNonce++
             }
-            delay(250L)
-        } else {
-            delay(350L)
-        }
-        loadTimedOut = false
-        nativeErrorCount = 0
-        forceSkipHls = false
-        retriedAfter403 = false
-        if (usingWeb && !videoId.isNullOrBlank()) {
-            ActiveVideoWebHolder.forceReloadAt(videoId, resumeAt)
-        } else {
-            awaitingSwapFrame = true
-            seamlessSwitchInProgress = true
-            directDetails = null
-            useWebFallback = false
-            streamReloadNonce++
+        } catch (ce: CancellationException) {
+            transportHandoffActive = false
+            swapFreezeFrame = null
+            throw ce
         }
     }
     val heatmapPeaks = remember(metaState.heatmapPoints, durSec) {
@@ -3652,10 +3674,9 @@ fun NothingPlayerScreen(
                         else -> NothingColors.Black
                     }
                 )
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = {}
+                .then(
+                    if (isTvNow) Modifier
+                    else Modifier.pointerInput(Unit) { detectTapGestures {} }
                 )
         }
     ) {
@@ -3913,6 +3934,9 @@ fun NothingPlayerScreen(
                                 player = exoPlayer
                                 useController = false
                                 keepScreenOn = true
+                                isFocusable = false
+                                isFocusableInTouchMode = false
+                                descendantFocusability = android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
                                 setKeepContentOnPlayerReset(true)
                                 setShutterBackgroundColor(AndroidColor.TRANSPARENT)
                                 subtitleView?.setStyle(
@@ -3960,7 +3984,7 @@ fun NothingPlayerScreen(
                         },
                         modifier = Modifier.fillMaxSize()
                     )
-                } else if (usingWeb) {
+                } else if (usingWeb && !(loadTimedOut && showLoadingPoster)) {
                     NothingVideoSurface(
                         videoId = videoId!!,
                         initialStartSec = maxOf(exoPositionSec, webState.currentSec, effectiveStartSec, savedResumePosMs / 1000f),
@@ -4072,6 +4096,27 @@ fun NothingPlayerScreen(
                                 }
                             }
                         }
+                        if (!compactMini && !inPip && !isTvNow && !loadTimedOut) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(start = 8.dp, top = 6.dp)
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0x990A0A10))
+                                    .clickable {
+                                        if (isFullscreen) exitFullscreen(manual = true) else handleCollapse()
+                                    }
+                            ) {
+                                Icon(
+                                    imageVector = if (isFullscreen) Icons.Rounded.ArrowBack else Icons.Rounded.KeyboardArrowDown,
+                                    contentDescription = "Свернуть",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -4168,7 +4213,7 @@ fun NothingPlayerScreen(
                 }
                 if (!compactMini && !inPip && isTvNow) {
                     TvPlayerHudOverlay(
-                        visible = controlsVisible && isVideoReady && !showSettingsSheet && !showMoreVideosDrawer,
+                        visible = controlsVisible && (isVideoReady || everRenderedFrame) && !showSettingsSheet && !showMoreVideosDrawer,
                         title = resolvedTitle,
                         channel = resolvedChannel,
                         qualityBadge = topQualityBadge,
@@ -4230,7 +4275,7 @@ fun NothingPlayerScreen(
                     )
                 } else if (!compactMini && !inPip && isYtUiMode) {
                     YouTubeNativePlayerHud(
-                        visible = controlsVisible && isVideoReady,
+                        visible = controlsVisible && (isVideoReady || everRenderedFrame),
                         swipeGesturesEnabled = hudCfg.swipeGesturesEnabled,
                         brightnessOnLeft = hudCfg.brightnessOnLeft,
                         brightnessZonePercent = hudCfg.brightnessZonePercent,
@@ -4327,9 +4372,14 @@ fun NothingPlayerScreen(
                             }
                         },
                         onPlayPause = {
-                            if (blockIfWpHostLocked() || isBufferingNow) return@YouTubeNativePlayerHud
+                            if (blockIfWpHostLocked()) return@YouTubeNativePlayerHud
                             hudTouchNonce++
-                            if (usingExo) { if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play() } else webController.togglePlayPause()
+                            if (usingExo) {
+                                if (exoPlayer.playbackState == Player.STATE_IDLE) exoPlayer.prepare()
+                                if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                            } else {
+                                webController.togglePlayPause()
+                            }
                         },
                         onSeekTo = { target ->
                             if (blockIfWpHostLocked()) return@YouTubeNativePlayerHud
@@ -4400,7 +4450,7 @@ fun NothingPlayerScreen(
                     )
                 } else if (!compactMini && !inPip) {
                 NothingPlayerHud(
-                    visible = controlsVisible && isVideoReady,
+                    visible = controlsVisible && (isVideoReady || everRenderedFrame),
                     swipeGesturesEnabled = hudCfg.swipeGesturesEnabled,
                     brightnessOnLeft = hudCfg.brightnessOnLeft,
                     brightnessZonePercent = hudCfg.brightnessZonePercent,
@@ -4582,9 +4632,10 @@ fun NothingPlayerScreen(
                         }
                     },
                     onPlayPause = {
-                        if (blockIfWpHostLocked() || isBufferingNow) return@NothingPlayerHud
+                        if (blockIfWpHostLocked()) return@NothingPlayerHud
                         hudTouchNonce++
                         if (usingExo) {
+                            if (exoPlayer.playbackState == Player.STATE_IDLE) exoPlayer.prepare()
                             if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
                         } else {
                             webController.togglePlayPause()
@@ -4699,9 +4750,14 @@ fun NothingPlayerScreen(
                                 )
                                 Spacer(modifier = Modifier.height(10.dp))
                                 val retryErrFocus = remember { FocusRequester() }
-                                LaunchedEffect(isTvNow) {
-                                    if (isTvNow) {
+                                val errHostView = androidx.compose.ui.platform.LocalView.current
+                                LaunchedEffect(isTvNow, loadTimedOut) {
+                                    if (isTvNow && loadTimedOut) {
+                                        try { activity?.currentFocus?.clearFocus() } catch (_: Throwable) {}
+                                        try { errHostView.clearFocus() } catch (_: Throwable) {}
                                         delay(90L)
+                                        try { retryErrFocus.requestFocus() } catch (_: Throwable) {}
+                                        delay(220L)
                                         try { retryErrFocus.requestFocus() } catch (_: Throwable) {}
                                     }
                                 }
@@ -4764,10 +4820,9 @@ fun NothingPlayerScreen(
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         modifier = Modifier
-                                            .clip(CircleShape)
-                                            .background(Color(0xFF1D2330))
+                                            .background(Color(0xFF1D2330), CircleShape)
                                             .border(0.8.dp, Color(0x44FFFFFF), CircleShape)
-                                            .clickable(enabled = !dpiReportBusy) {
+                                            .tvClickable(shape = CircleShape, scaleOnFocus = 1.07f, accentColor = Color.White, enabled = !dpiReportBusy) {
                                                 dpiReportBusy = true
                                                 dpiReportMsg = "Отправка отчёта..."
                                                 scope.launch {
@@ -4800,10 +4855,9 @@ fun NothingPlayerScreen(
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
-                                .clip(CircleShape)
-                                .background(Color(0xE6141720))
+                                .background(Color(0xE6141720), CircleShape)
                                 .border(0.8.dp, Color(0x40FFFFFF), CircleShape)
-                                .clickable { restartFromBeginning() }
+                                .tvClickable(shape = CircleShape, scaleOnFocus = 1.06f, accentColor = Color.White) { restartFromBeginning() }
                                 .padding(horizontal = 14.dp, vertical = 8.dp)
                         ) {
                             Icon(Icons.Rounded.SkipPrevious, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))

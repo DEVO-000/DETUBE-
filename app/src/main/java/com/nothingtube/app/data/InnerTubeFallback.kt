@@ -117,6 +117,20 @@ object InnerTubeFallback {
         "Mozilla/5.0 (SMART-TV; LINUX; Tizen 6.5) AppleWebKit/537.36 (KHTML, like Gecko) 85.0.4183.93/6.5 TV Safari/537.36"
     private const val VR_UA =
         "com.google.android.apps.youtube.vr.oculus/1.71.26 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+    private const val ANDROID_YT_UA =
+        "com.google.android.youtube/20.10.38 (Linux; U; Android 14; gzip)"
+
+    fun resolveUserAgentForStreamUrl(url: String, fallbackUa: String = NetworkClient.USER_AGENT): String {
+        val lower = url.lowercase(Locale.US)
+        return when {
+            lower.contains("c=ios") -> IOS_UA
+            lower.contains("c=android_vr") -> VR_UA
+            lower.contains("c=android") -> ANDROID_YT_UA
+            lower.contains("c=mweb") -> IOS_MOBILE_SAFARI_UA
+            lower.contains("c=tvhtml5") -> TIZEN_UA
+            else -> fallbackUa
+        }
+    }
 
     private data class ClientProfile(
         val label: String,
@@ -137,18 +151,6 @@ object InnerTubeFallback {
 
     private val profiles = listOf(
         ClientProfile(
-            label = "ANDROID_VR",
-            name = "ANDROID_VR",
-            version = "1.71.26",
-            clientId = "28",
-            userAgent = VR_UA,
-            deviceMake = "Oculus",
-            deviceModel = "Quest 3",
-            osName = "Android",
-            osVersion = "12L",
-            androidSdk = 32
-        ),
-        ClientProfile(
             label = "IOS",
             name = "IOS",
             version = "20.14.2",
@@ -159,6 +161,18 @@ object InnerTubeFallback {
             osName = "iPhone",
             osVersion = "18.3.2.22D82",
             preferHls = true
+        ),
+        ClientProfile(
+            label = "ANDROID_VR",
+            name = "ANDROID_VR",
+            version = "1.71.26",
+            clientId = "28",
+            userAgent = VR_UA,
+            deviceMake = "Oculus",
+            deviceModel = "Quest 3",
+            osName = "Android",
+            osVersion = "12L",
+            androidSdk = 32
         ),
         ClientProfile(
             label = "MWEB_AUTH",
@@ -172,16 +186,6 @@ object InnerTubeFallback {
             osVersion = "18.3.2",
             referer = "https://m.youtube.com/",
             preferHls = true,
-            supportsWebAuth = true
-        ),
-        ClientProfile(
-            label = "TV_EMBED",
-            name = "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
-            version = "2.0",
-            clientId = "85",
-            userAgent = TIZEN_UA,
-            referer = "https://www.youtube.com/",
-            isEmbed = true,
             supportsWebAuth = true
         ),
         ClientProfile(
@@ -656,8 +660,8 @@ object InnerTubeFallback {
         val activeProfiles = filteredProfiles.sortedWith(
             compareBy<ClientProfile> { it.label == "TV_AUTH" && (isTvAuthBroken() || !isVpn) }
                 .thenByDescending { it.label == preferred }
-                .thenByDescending { it.label == "ANDROID_VR" }
                 .thenByDescending { it.label == "IOS" }
+                .thenByDescending { it.label == "ANDROID_VR" }
                 .thenBy { it.preferHls }
         )
         val resultChannel = Channel<Pair<String, StreamDetails>?>(activeProfiles.size)
@@ -665,10 +669,9 @@ object InnerTubeFallback {
 
         val profileTimeoutMs = when {
             forDownload -> if (isVpn) 7_500L else 14_000L
-            isVpn -> 4_200L
+            isVpn -> 4_500L
             else -> 11_500L
         }
-        val botCheckSignal = kotlinx.coroutines.CompletableDeferred<Unit>()
         val jobs = activeProfiles.mapIndexed { idx, profile ->
             launch(Dispatchers.IO) {
                 var sent = false
@@ -681,50 +684,28 @@ object InnerTubeFallback {
                             idx >= 3 -> delay(450L)
                         }
                     }
-                    if (!forDownload && !profile.supportsWebAuth && (isBotCheckActive() || botCheckSignal.isCompleted)) {
-                        return@launch
-                    }
-                    val res = coroutineScope {
-                        val fetchDef = async {
-                            withTimeoutOrNull(profileTimeoutMs) {
-                                fetchSingleProfile(videoUrl, videoId, profile, forDownload)
-                            }
-                        }
-                        val abortJob = if (!forDownload && !profile.supportsWebAuth) {
-                            launch {
-                                botCheckSignal.await()
-                                fetchDef.cancel()
-                            }
-                        } else null
-                        try {
-                            fetchDef.await()
-                        } catch (ce: CancellationException) {
-                            if (!profile.supportsWebAuth && botCheckSignal.isCompleted) null else throw ce
-                        } finally {
-                            abortJob?.cancel()
-                        }
-                    } ?: throw IllegalStateException(if (!profile.supportsWebAuth && botCheckSignal.isCompleted) "Пропуск (бот-проверка)" else "Timeout ${profileTimeoutMs}ms")
+                    val res = withTimeoutOrNull(profileTimeoutMs) {
+                        fetchSingleProfile(videoUrl, videoId, profile, forDownload)
+                    } ?: throw IllegalStateException("Timeout ${profileTimeoutMs}ms")
                     sent = true
                     resultChannel.trySend(profile.label to res)
                 } catch (ce: CancellationException) {
                     throw ce
                 } catch (t: Throwable) {
                     val rawErr = t.message ?: t.javaClass.simpleName
-                    val onTunnel = isVpn || NothingDpiProxy.effectiveMode.value == "custom_proxy" || NothingDpiProxy.effectiveMode.value == "custom_vpn"
                     val isBotOrBlocked = rawErr.contains("не бот", ignoreCase = true) ||
                         rawErr.contains("not a bot", ignoreCase = true) ||
                         rawErr.contains("LOGIN_REQUIRED", ignoreCase = true) ||
                         rawErr.contains("UNPLAYABLE", ignoreCase = true) ||
                         rawErr.contains("HTTP 403", ignoreCase = true)
-                    if (isBotOrBlocked && onTunnel) {
+                    if (isBotOrBlocked) {
                         brokenProfiles[profile.label] = System.currentTimeMillis()
                         if (lastWorkingProfileLabel == profile.label) lastWorkingProfileLabel = null
                         if (lastWorkingProfileVpn == profile.label) lastWorkingProfileVpn = null
                         if (lastWorkingProfileDpi == profile.label) lastWorkingProfileDpi = null
-                    } else if (!profile.supportsWebAuth && isBotOrBlocked) {
-                        brokenProfiles[profile.label] = System.currentTimeMillis()
-                        botCheckDetectedAtMs = System.currentTimeMillis()
-                        botCheckSignal.complete(Unit)
+                        if (!profile.supportsWebAuth && isProfileTemporarilyBroken("IOS") && isProfileTemporarilyBroken("ANDROID_VR")) {
+                            botCheckDetectedAtMs = System.currentTimeMillis()
+                        }
                     }
                     if (rawErr.contains("HTTP 400", ignoreCase = true)) {
                         brokenProfiles[profile.label] = System.currentTimeMillis()
@@ -812,7 +793,12 @@ object InnerTubeFallback {
             throw IllegalStateException("Потоки защищены SABR/cipher")
         }
 
-        if (!forDownload && !DevModeManager.skipStreamProbe.value && !NothingDpiProxy.isVpnActive.value) {
+        if (forDownload) {
+            val sample = parsed.qualities.firstOrNull { !it.isHls && it.height in 360..1080 } ?: parsed.qualities.first()
+            if (!sample.isHls && !isStreamReachableFast(sample.videoUrl, sample.userAgent, false, 2_200L)) {
+                throw IllegalStateException("Stream HTTP 403")
+            }
+        } else if (!DevModeManager.skipStreamProbe.value && !NothingDpiProxy.isVpnActive.value) {
             val sample = parsed.qualities.firstOrNull { !it.isHls && it.height in 360..1080 } ?: parsed.qualities.first()
             val err = probeStreamErrorSuspend(sample.videoUrl, sample.userAgent, sample.isHls)
             if (err != null) {

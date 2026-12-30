@@ -463,6 +463,73 @@ def check_invidious_health(findings: list[dict[str, str]]) -> list[str]:
     return notes
 
 
+FIREBASE_BUGS_URL = "https://nothingtube-sync-default-rtdb.europe-west1.firebasedatabase.app/rooms/NT_BUGS.json"
+
+
+def check_firebase_user_reports(findings: list[dict[str, str]]) -> list[str]:
+    """Fetch recent user/crash reports from Firebase NT_BUGS and deduplicate against GitHub Issues."""
+    notes: list[str] = []
+    code, body = http_request(FIREBASE_BUGS_URL, timeout=15)
+    if not (200 <= code < 300) or not body.strip().startswith("{"):
+        return notes
+    try:
+        raw_map = json.loads(body)
+        if not isinstance(raw_map, dict) or not raw_map:
+            return notes
+    except Exception:
+        return notes
+
+    now_ms = int(time.time() * 1000)
+    cutoff_ms = now_ms - 48 * 3600 * 1000
+    recent: list[dict[str, Any]] = []
+    for k, v in raw_map.items():
+        if not isinstance(v, dict):
+            continue
+        ts = int(v.get("ts") or 0)
+        if ts >= cutoff_ms:
+            item = dict(v)
+            item.setdefault("id", str(k))
+            recent.append(item)
+
+    notes.append(f"Отчёты пользователей (48ч): {len(recent)}")
+    if not recent:
+        return notes
+
+    # Collect already reported IDs from existing bug-watch issues (open + closed)
+    known_ids: set[str] = set()
+    if REPO and GH_TOKEN:
+        q = urllib.parse.quote(BOT_LABEL)
+        ic, issues = gh_api(f"/issues?state=all&labels={q}&per_page=50")
+        if ic == 200 and isinstance(issues, list):
+            for iss in issues:
+                blob = f"{iss.get('title', '')}\n{iss.get('body', '')}"
+                for m in re.findall(r"\b(?:bg|cr|ur|dpi|err|sup)_\d+_\d+\b|\b(?:bg|cr|ur|dpi|err|sup)_\d+\b", blob):
+                    known_ids.add(m)
+
+    recent.sort(key=lambda x: int(x.get("ts") or 0), reverse=True)
+    fresh = [r for r in recent if str(r.get("id", "")) not in known_ids][:6]
+    for r in fresh:
+        rid = redact(str(r.get("id", "")))
+        lvl = str(r.get("level", "REPORT")).upper()
+        tag = redact(str(r.get("tag", "App")))
+        msg = redact(str(r.get("message", "")))[:240]
+        dev = redact(str(r.get("device", "")))[:180]
+        stack = redact(str(r.get("stack", "")))[:900]
+        crumbs = r.get("crumbs") or []
+        crumb_txt = "\n".join(redact(str(c))[:140] for c in crumbs[-6:]) if isinstance(crumbs, list) else ""
+        detail_parts = [f"ID: `{rid}`", f"Устройство: `{dev}`", f"Сообщение: {msg}"]
+        if crumb_txt:
+            detail_parts.append(f"Действия:\n```\n{crumb_txt}\n```")
+        if stack:
+            detail_parts.append(f"Детали/лог:\n```\n{stack}\n```")
+        findings.append({
+            "severity": "ERROR" if lvl in {"CRASH", "USER_REPORT"} else "WARN",
+            "title": f"Отчёт [{lvl}/{tag}]: {msg[:72]} ({rid})",
+            "detail": "\n".join(detail_parts),
+        })
+    return notes
+
+
 def analyze_failed_workflow_run(findings: list[dict[str, str]]) -> dict[str, str]:
     info: dict[str, str] = {}
     wr = load_event().get("workflow_run") or {}
@@ -581,6 +648,7 @@ def main() -> int:
         check_secrets(findings)
         if CHECK_NETWORK == "true" or (CHECK_NETWORK == "auto" and EVENT_NAME in {"schedule", "workflow_dispatch"}):
             meta_notes.extend(check_invidious_health(findings))
+            meta_notes.extend(check_firebase_user_reports(findings))
 
     errors = [f for f in findings if f["severity"] == "ERROR"]
     warns = [f for f in findings if f["severity"] == "WARN"]

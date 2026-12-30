@@ -862,7 +862,10 @@ object YouTubeRepository {
     suspend fun loadDownloadQualities(videoUrl: String, forceRefresh: Boolean = false): List<VideoQualityOption> {
         if (!forceRefresh) {
             val cached = getCachedStream(videoUrl)
-            if (cached != null && cached.qualities.any { it.height >= 720 && isDirectGoogleVideoUrl(it.videoUrl) }) {
+            val directSample = cached?.qualities?.firstOrNull { !it.isHls && it.height >= 480 && isDirectGoogleVideoUrl(it.videoUrl) }
+            if (cached != null && directSample != null &&
+                InnerTubeFallback.isStreamReachableFast(directSample.videoUrl, directSample.userAgent, false, 2_000L)
+            ) {
                 return cached.qualities
             }
         }
@@ -881,7 +884,7 @@ object YouTubeRepository {
             }
             val jNewPipe = launch(Dispatchers.IO) {
                 val r = try {
-                    withTimeoutOrNull(13_000L) { tryNewPipeFast(videoUrl, skipProbe = true) }
+                    withTimeoutOrNull(13_000L) { tryNewPipeFast(videoUrl, skipProbe = false) }
                 } catch (ce: CancellationException) {
                     throw ce
                 } catch (_: Throwable) {
@@ -1010,25 +1013,27 @@ object YouTubeRepository {
         null
     }
 
-    private fun tryNewPipeFast(videoUrl: String, skipProbe: Boolean = false): StreamDetails? {
-        return try {
+    private suspend fun tryNewPipeFast(videoUrl: String, skipProbe: Boolean = false): StreamDetails? {
+        val rawNp = try {
             OkHttpDownloader.allowAuthInjection.set(false)
-            val rawNp = loadViaNewPipe(videoUrl)
-            val sample = rawNp.qualities.firstOrNull { it.height in 360..1080 } ?: rawNp.qualities.firstOrNull()
-            if (sample != null) {
-                val ok = skipProbe || DevModeManager.skipStreamProbe.value || NothingDpiProxy.isVpnActive.value || (
-                    InnerTubeFallback.isStreamReachable(sample.videoUrl, sample.userAgent, sample.isHls) &&
-                    (sample.audioUrl.isNullOrBlank() || InnerTubeFallback.isStreamReachable(sample.audioUrl, sample.userAgent, sample.isHls))
-                )
-                if (ok) {
-                    NetworkClient.log("NewPipe: OK (${rawNp.qualities.size} кач.)")
-                    return rawNp
-                }
-            }
-            null
+            loadViaNewPipe(videoUrl)
         } finally {
             OkHttpDownloader.allowAuthInjection.set(false)
         }
+        val sample = rawNp.qualities.firstOrNull { !it.isHls && it.height in 360..1080 } ?: rawNp.qualities.firstOrNull()
+        if (sample != null) {
+            val ok = skipProbe || DevModeManager.skipStreamProbe.value || (
+                InnerTubeFallback.isStreamReachableFast(sample.videoUrl, sample.userAgent, sample.isHls, 2_200L) &&
+                (sample.audioUrl.isNullOrBlank() || InnerTubeFallback.isStreamReachableFast(sample.audioUrl, sample.userAgent, sample.isHls, 2_200L))
+            )
+            if (ok) {
+                NetworkClient.log("NewPipe: OK (${rawNp.qualities.size} кач.)")
+                return rawNp
+            } else {
+                NetworkClient.log("NewPipe: поток отклонён (HTTP 403/таймаут)")
+            }
+        }
+        return null
     }
 
     private fun loadViaNewPipe(videoUrl: String): StreamDetails {
@@ -1074,6 +1079,7 @@ object YouTubeRepository {
             for (vs in adaptive) {
                 val h = parseHeight(vs.height, vs.resolution)
                 if (h > 0 && !qualityMap.containsKey(h)) {
+                    val streamUa = InnerTubeFallback.resolveUserAgentForStreamUrl(vs.content, ua)
                     qualityMap[h] = VideoQualityOption(
                         label = when { h >= 2160 -> "4K"; h >= 1440 -> "2K"; else -> "${h}P" },
                         height = h,
@@ -1082,7 +1088,7 @@ object YouTubeRepository {
                         isVideoOnly = true,
                         isMp4 = vs.format?.suffix.equals("mp4", ignoreCase = true),
                         isHls = false,
-                        userAgent = ua
+                        userAgent = streamUa
                     )
                 }
             }
@@ -1091,6 +1097,7 @@ object YouTubeRepository {
         for (vs in progressive) {
             val h = parseHeight(vs.height, vs.resolution)
             if (h > 0 && !qualityMap.containsKey(h)) {
+                val streamUa = InnerTubeFallback.resolveUserAgentForStreamUrl(vs.content, ua)
                 qualityMap[h] = VideoQualityOption(
                     label = "${h}P",
                     height = h,
@@ -1099,7 +1106,7 @@ object YouTubeRepository {
                     isVideoOnly = false,
                     isMp4 = true,
                     isHls = false,
-                    userAgent = ua
+                    userAgent = streamUa
                 )
             }
         }
@@ -1113,7 +1120,7 @@ object YouTubeRepository {
                 isVideoOnly = false,
                 isMp4 = false,
                 isHls = false,
-                userAgent = ua
+                userAgent = InnerTubeFallback.resolveUserAgentForStreamUrl(bestAudio, ua)
             )
         }
 

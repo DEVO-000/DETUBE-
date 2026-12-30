@@ -658,11 +658,43 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
         )
         setContent {
-            NothingTubeTheme {
-                if (com.nothingtube.app.ui.components.isTvBuildOnPhoneOrTablet(this@MainActivity)) {
-                    com.nothingtube.app.ui.components.TvWrongDeviceGuardScreen()
+            val customDpi by AppSettings.uiScaleDpi.collectAsState()
+            val baseDensity = androidx.compose.ui.platform.LocalDensity.current
+            val baseConfig = androidx.compose.ui.platform.LocalConfiguration.current
+            val effectiveDensity = remember(baseDensity, customDpi) {
+                if (customDpi <= 0) {
+                    baseDensity
                 } else {
-                    NothingTubeApp()
+                    androidx.compose.ui.unit.Density(
+                        density = (customDpi / 160f).coerceIn(1.0f, 4.0f),
+                        fontScale = baseDensity.fontScale
+                    )
+                }
+            }
+            val effectiveConfig = remember(baseConfig, baseDensity, effectiveDensity, customDpi) {
+                if (customDpi <= 0) {
+                    baseConfig
+                } else {
+                    android.content.res.Configuration(baseConfig).apply {
+                        val pxW = baseConfig.screenWidthDp * baseDensity.density
+                        val pxH = baseConfig.screenHeightDp * baseDensity.density
+                        densityDpi = customDpi
+                        screenWidthDp = (pxW / effectiveDensity.density).toInt().coerceAtLeast(280)
+                        screenHeightDp = (pxH / effectiveDensity.density).toInt().coerceAtLeast(280)
+                        smallestScreenWidthDp = minOf(screenWidthDp, screenHeightDp)
+                    }
+                }
+            }
+            androidx.compose.runtime.CompositionLocalProvider(
+                androidx.compose.ui.platform.LocalDensity provides effectiveDensity,
+                androidx.compose.ui.platform.LocalConfiguration provides effectiveConfig
+            ) {
+                NothingTubeTheme {
+                    if (com.nothingtube.app.ui.components.isTvBuildOnPhoneOrTablet(this@MainActivity)) {
+                        com.nothingtube.app.ui.components.TvWrongDeviceGuardScreen()
+                    } else {
+                        NothingTubeApp()
+                    }
                 }
             }
         }

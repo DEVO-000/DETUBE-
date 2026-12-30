@@ -663,6 +663,81 @@ fun SettingsScreen(
                             }
                         }
                     }
+                    item {
+                        val uiScaleDpi by AppSettings.uiScaleDpi.collectAsState()
+                        val sysDpi = remember(context) { context.resources.displayMetrics.densityDpi }
+                        val sliderVal = if (uiScaleDpi > 0) uiScaleDpi.toFloat() else sysDpi.coerceIn(180, 600).toFloat()
+                        GroupLabel("Масштаб экрана (DPI)", sectionAccent, isYtMode)
+                        AdaptiveGroupContainer(isYtMode, isLight) {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(vertical = 14.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp)
+                                ) {
+                                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                        Text(
+                                            text = if (uiScaleDpi <= 0) "Системный ($sysDpi DPI)" else "$uiScaleDpi DPI",
+                                            color = primaryFg,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 15.sp
+                                        )
+                                        Text(
+                                            text = "Выше DPI — крупнее интерфейс (удобно для планшетов и экранов авто)",
+                                            color = secondaryFg,
+                                            fontSize = 11.5.sp,
+                                            lineHeight = 15.sp
+                                        )
+                                    }
+                                    if (uiScaleDpi > 0) {
+                                        Box(
+                                            modifier = Modifier
+                                                .tvFocusOutline(shape = CircleShape, scaleOnFocus = 1.05f, borderWidth = 1.8.dp)
+                                                .clip(CircleShape)
+                                                .background(if (isLight) Color(0xFFE9E9E6) else Color(0xFF28292E))
+                                                .clickable {
+                                                    NothingHaptics.tick()
+                                                    AppSettings.setUiScaleDpi(0)
+                                                }
+                                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                                        ) {
+                                            Text("Сброс", color = primaryFg, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                                        }
+                                    }
+                                }
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = 14.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    items(listOf(0 to "Авто", 220 to "220", 280 to "280", 360 to "360", 420 to "420", 480 to "480", 540 to "540")) { (dpi, lbl) ->
+                                        AdaptiveChip(lbl, uiScaleDpi == dpi, switchAccent, isLight, isYtMode) {
+                                            AppSettings.setUiScaleDpi(dpi)
+                                        }
+                                    }
+                                }
+                                Column(modifier = Modifier.padding(horizontal = 14.dp)) {
+                                    Slider(
+                                        value = sliderVal.coerceIn(180f, 600f),
+                                        onValueChange = { raw ->
+                                            val snapped = ((raw / 10f).roundToInt() * 10).coerceIn(180, 600)
+                                            AppSettings.setUiScaleDpi(snapped)
+                                        },
+                                        valueRange = 180f..600f,
+                                        colors = SliderDefaults.colors(
+                                            thumbColor = Color.White,
+                                            activeTrackColor = switchAccent,
+                                            inactiveTrackColor = if (isLight) Color(0xFFE0E0E8) else Color(0xFF2C2C34)
+                                        )
+                                    )
+                                    Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                                        Text("Мельче (180)", color = secondaryFg, fontSize = 11.sp)
+                                        Text("Крупнее (600)", color = secondaryFg, fontSize = 11.sp)
+                                    }
+                                }
+                            }
+                        }
+                    }
                     if (!isTvSettings) {
                         item {
                             GroupLabel("Значок приложения", sectionAccent, isYtMode)
@@ -1843,6 +1918,7 @@ private fun MainSettingsHub(
             SettingsSearchEntry("Зоны и размер меню жестов", "Ширина зон и масштаб индикатора яркости/звука", "жесты яркость громкость зоны размер", Icons.Rounded.Tune, "act:gestures"),
             SettingsSearchEntry("Кнопки плеера (HUD)", "Скрыть кнопки, шаг двойного тапа, удержание 2x", "кнопки плеер hud двойной тап удержание щипок", Icons.Rounded.VideoLibrary, "act:player"),
             SettingsSearchEntry("Внешний вид", "Тема, цвета, Material You, шрифт, значок, аватарки, обои, снег", "тема цвет значок иконка шрифт аватар обои снег ambilight стиль youtube nothingtube", Icons.Rounded.Palette, "appearance"),
+            SettingsSearchEntry("Масштаб экрана (DPI)", "Динамический размер интерфейса для планшетов и больших экранов", "dpi масштаб размер экран планшет плотность крупнее мельче авто", Icons.Rounded.Tune, "appearance"),
             SettingsSearchEntry("Режим ТВ (пульт D-Pad)", "Автоматически на Android TV или вручную для приставок", "тв tv телевизор пульт dpad android tv leanback", Icons.Rounded.Tune, "appearance"),
             SettingsSearchEntry("Панели и вкладки", "Порядок вкладок и расположение нижней панели", "панель вкладки навигация порядок", Icons.Rounded.Tune, "act:ui"),
             SettingsSearchEntry("Плеер и жесты", "Жесты, PiP, мини-плеер, фоновый звук, субтитры", "плеер pip фон экран миниплеер пауза звук ночной субтитры", Icons.Rounded.PlayArrow, "player"),

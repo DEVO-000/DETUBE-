@@ -126,6 +126,9 @@ object AppSettings {
     private const val KEY_AUTO_TRANSLATE = "ui_auto_translate_content"
     private const val KEY_ACCENT_BUTTONS = "ui_accent_buttons_enabled"
     private const val KEY_BADGE_BOT_USERNAME = "shop_badge_bot_username"
+    private const val KEY_UI_SCALE_DPI = "ui_scale_dpi"
+    private const val KEY_DEV_TG_TOKEN = "dev_tg_bot_token"
+    private const val KEY_DEV_TG_CHAT_ID = "dev_tg_chat_id"
 
     val defaultNavTabOrder = listOf("feed", "chats", "shorts", "downloads", "profile", "system")
     val defaultSbCategories = setOf("sponsor", "selfpromo")
@@ -476,6 +479,15 @@ object AppSettings {
     private val _badgeBotUsername = MutableStateFlow("NothingTubeBadgeBot")
     val badgeBotUsername: StateFlow<String> = _badgeBotUsername.asStateFlow()
 
+    private val _uiScaleDpi = MutableStateFlow(0)
+    val uiScaleDpi: StateFlow<Int> = _uiScaleDpi.asStateFlow()
+
+    private val _devTgBotToken = MutableStateFlow("")
+    val devTgBotToken: StateFlow<String> = _devTgBotToken.asStateFlow()
+
+    private val _devTgChatId = MutableStateFlow("")
+    val devTgChatId: StateFlow<String> = _devTgChatId.asStateFlow()
+
     fun init(context: Context) {
         if (prefs == null) {
             val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -654,6 +666,10 @@ object AppSettings {
             _autoTranslateContent.value = sp.getBoolean(KEY_AUTO_TRANSLATE, true)
             _accentButtonsEnabled.value = sp.getBoolean(KEY_ACCENT_BUTTONS, false)
             _badgeBotUsername.value = sp.getString(KEY_BADGE_BOT_USERNAME, "NothingTubeBadgeBot")?.trim()?.removePrefix("@").orEmpty().ifBlank { "NothingTubeBadgeBot" }
+            val savedDpiScale = sp.getInt(KEY_UI_SCALE_DPI, 0)
+            _uiScaleDpi.value = if (savedDpiScale in 160..640) savedDpiScale else 0
+            _devTgBotToken.value = sp.getString(KEY_DEV_TG_TOKEN, "")?.trim().orEmpty()
+            _devTgChatId.value = sp.getString(KEY_DEV_TG_CHAT_ID, "")?.trim().orEmpty()
         }
     }
 
@@ -788,6 +804,24 @@ object AppSettings {
         val safe = clean.ifBlank { "NothingTubeBadgeBot" }
         _badgeBotUsername.value = safe
         prefs?.edit()?.putString(KEY_BADGE_BOT_USERNAME, safe)?.apply()
+    }
+
+    fun setUiScaleDpi(dpi: Int) {
+        val safe = if (dpi <= 0) 0 else dpi.coerceIn(160, 640)
+        _uiScaleDpi.value = safe
+        prefs?.edit()?.putInt(KEY_UI_SCALE_DPI, safe)?.apply()
+        NetworkClient.log("Масштаб экрана (DPI): ${if (safe <= 0) "Системный" else "$safe DPI"}")
+    }
+
+    fun setDevTelegramConfig(botToken: String, chatId: String) {
+        val cleanToken = botToken.trim().take(128)
+        val cleanChat = chatId.trim().take(64)
+        _devTgBotToken.value = cleanToken
+        _devTgChatId.value = cleanChat
+        prefs?.edit()
+            ?.putString(KEY_DEV_TG_TOKEN, cleanToken)
+            ?.putString(KEY_DEV_TG_CHAT_ID, cleanChat)
+            ?.apply()
     }
 
     fun setAskBeforeOpeningLinks(enabled: Boolean) {
@@ -1372,6 +1406,7 @@ object AppSettings {
         setTopGlowEnabled(true)
         setMiniPlayerStyle("docked")
         setLiteModeEnabled(false)
+        setUiScaleDpi(0)
     }
 
     fun hapticProfileLabel(profile: String): String = when (profile) {
@@ -1525,6 +1560,7 @@ object AppSettings {
             put(KEY_AUTO_TRANSLATE, _autoTranslateContent.value)
             put(KEY_ACCENT_BUTTONS, _accentButtonsEnabled.value)
             put(KEY_BADGE_BOT_USERNAME, _badgeBotUsername.value)
+            put(KEY_UI_SCALE_DPI, _uiScaleDpi.value)
         }
         val root = JSONObject().apply {
             put("app", "NothingTube")
@@ -1689,6 +1725,7 @@ object AppSettings {
             if (s.has(KEY_AUTO_TRANSLATE)) { setAutoTranslateContent(s.optBoolean(KEY_AUTO_TRANSLATE, true)); count++ }
             if (s.has(KEY_ACCENT_BUTTONS)) { setAccentButtonsEnabled(s.optBoolean(KEY_ACCENT_BUTTONS, false)); count++ }
             if (s.has(KEY_BADGE_BOT_USERNAME)) { setBadgeBotUsername(s.optString(KEY_BADGE_BOT_USERNAME, "NothingTubeBadgeBot")); count++ }
+            if (s.has(KEY_UI_SCALE_DPI)) { setUiScaleDpi(s.optInt(KEY_UI_SCALE_DPI, 0)); count++ }
 
             if (includeLibrary) {
                 val lib = root.optJSONObject("library")

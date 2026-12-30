@@ -131,6 +131,19 @@ object VideoDownloadManager {
     private val taskCalls = ConcurrentHashMap<String, MutableList<Call>>()
     private val cancelledIds = Collections.synchronizedSet(HashSet<String>())
     private val cyrillicRegex = Regex("[А-Яа-яЁё]")
+    private val clenQueryRegex = Regex("[?&]clen=(\\d+)")
+
+    fun hasActiveDownloads(): Boolean = activeJobs.isNotEmpty()
+
+    private fun extractClenFromUrl(url: String): Long {
+        return clenQueryRegex.find(url)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: -1L
+    }
+
+    private fun usesQueryRangeParam(url: String): Boolean {
+        return url.contains("googlevideo.com", ignoreCase = true) &&
+            !url.contains("&range=", ignoreCase = true) &&
+            !url.contains("?range=", ignoreCase = true)
+    }
 
     private val downloadClient: OkHttpClient by lazy {
         val dlDisp = Dispatcher().apply {
@@ -1310,9 +1323,10 @@ object VideoDownloadManager {
                 applyHeader = null
             }
         }
+        val resolvedUa = InnerTubeFallback.resolveUserAgentForStreamUrl(url, userAgent)
         val b = Request.Builder()
             .url(targetUrl)
-            .header("User-Agent", userAgent)
+            .header("User-Agent", resolvedUa)
             .header("Accept", "*/*")
             .get()
         if (!applyHeader.isNullOrBlank()) {
@@ -1390,12 +1404,24 @@ object VideoDownloadManager {
         onProgress: (Int) -> Unit
     ): Boolean {
         val buf = ByteArray(256 * 1024)
+        val queryRangeMode = usesQueryRangeParam(url)
         var downloaded = dest.length()
-        if (expectedTotalBytes > 0L && downloaded >= expectedTotalBytes) {
+        val urlClen = extractClenFromUrl(url)
+        var totalLength = when {
+            expectedTotalBytes > 0L -> expectedTotalBytes
+            urlClen > 0L -> urlClen
+            else -> -1L
+        }
+        if (totalLength > 0L) {
+            if (expectedTotalBytes > 0L && urlClen > 0L && urlClen != expectedTotalBytes) {
+                return false
+            }
+            onTotalLengthKnown?.invoke(totalLength)
+        }
+        if (totalLength > 0L && downloaded >= totalLength) {
             onProgress(100)
             return true
         }
-        var totalLength = expectedTotalBytes
         var lastReported = if (totalLength > 0L) ((downloaded * 100L) / totalLength).toInt().coerceIn(0, 99) else -1
         if (lastReported > 0) onProgress(lastReported)
         FileOutputStream(dest, true).use { output ->
@@ -1404,11 +1430,14 @@ object VideoDownloadManager {
                 val stepBytes = if (!NothingDpiProxy.isVpnActive.value && AppSettings.dpiBypassMode.value != "off") DPI_CHUNK_BYTES else SEQ_CHUNK_BYTES
                 val endByte = if (totalLength > 0L) minOf(downloaded + stepBytes - 1L, totalLength - 1L) else downloaded + stepBytes - 1L
                 if (endByte < downloaded) break
+                val requestedLen = (endByte - downloaded + 1L).coerceAtLeast(1L)
                 var chunkRead = 0L
                 var chunkErr: Throwable? = null
-                for (attempt in 1..3) {
+                for (attempt in 1..4) {
                     checkCancelled(taskId)
-                    val call = newTrackedCall(taskId, buildMediaRequest(url, userAgent, "bytes=$downloaded-$endByte"))
+                    val rangeStart = downloaded
+                    if (rangeStart > endByte) break
+                    val call = newTrackedCall(taskId, buildMediaRequest(url, userAgent, "bytes=$rangeStart-$endByte"))
                     try {
                         call.execute().use { resp ->
                             if (resp.code == 416) {
@@ -1426,18 +1455,21 @@ object VideoDownloadManager {
                                 return false
                             }
                             if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
-                            if (resp.code != 206) return false
-                            val cr = resp.header("Content-Range") ?: ""
-                            val slash = cr.lastIndexOf('/')
-                            if (slash > 0) {
-                                val parsed = cr.substring(slash + 1).trim().toLongOrNull() ?: -1L
-                                if (parsed > 0L) {
-                                    if (expectedTotalBytes > 0L && parsed != expectedTotalBytes) {
-                                        return false
+                            if (resp.code == 206) {
+                                val cr = resp.header("Content-Range") ?: ""
+                                val slash = cr.lastIndexOf('/')
+                                if (slash > 0) {
+                                    val parsed = cr.substring(slash + 1).trim().toLongOrNull() ?: -1L
+                                    if (parsed > 0L) {
+                                        if (expectedTotalBytes > 0L && parsed != expectedTotalBytes) {
+                                            return false
+                                        }
+                                        totalLength = parsed
+                                        onTotalLengthKnown?.invoke(parsed)
                                     }
-                                    totalLength = parsed
-                                    onTotalLengthKnown?.invoke(parsed)
                                 }
+                            } else if (!(queryRangeMode && resp.code == 200)) {
+                                return false
                             }
                             val body = resp.body ?: throw IllegalStateException("Пустой поток")
                             body.byteStream().use { input ->
@@ -1465,8 +1497,8 @@ object VideoDownloadManager {
                     } catch (t: Throwable) {
                         chunkErr = t
                         val lowMsg = (t.message ?: "").lowercase(Locale.US)
-                        if (lowMsg.contains("http 403") || lowMsg.contains("http 410") || attempt >= 3) throw t
-                        try { Thread.sleep(320L * attempt) } catch (_: InterruptedException) {}
+                        if (lowMsg.contains("http 403") || lowMsg.contains("http 410") || attempt >= 4) throw t
+                        try { Thread.sleep(380L * attempt) } catch (_: InterruptedException) {}
                     } finally {
                         untrackCall(taskId, call)
                     }
@@ -1474,6 +1506,7 @@ object VideoDownloadManager {
                 if (chunkErr != null) throw chunkErr
                 if (chunkRead <= 0L) break
                 if (totalLength > 0L && downloaded >= totalLength) break
+                if (totalLength <= 0L && queryRangeMode && chunkRead < requestedLen) break
             }
         }
         if (totalLength > 0L && dest.length() < totalLength) return false
@@ -1489,14 +1522,19 @@ object VideoDownloadManager {
         onProgress: (Int) -> Unit
     ) {
         val buf = ByteArray(256 * 1024)
+        val queryRangeMode = usesQueryRangeParam(url)
         var downloaded = 0L
-        var totalLength = -1L
+        var totalLength = extractClenFromUrl(url)
+        if (totalLength > 0L) onTotalLengthKnown?.invoke(totalLength)
         var lastReported = -1
+        var adaptiveDpiStep = DPI_CHUNK_BYTES
         FileOutputStream(dest).use { output ->
             while (true) {
                 checkCancelled(taskId)
-                val stepBytes = if (!NothingDpiProxy.isVpnActive.value && AppSettings.dpiBypassMode.value != "off") DPI_CHUNK_BYTES else SEQ_CHUNK_BYTES
+                val isDpi = !NothingDpiProxy.isVpnActive.value && AppSettings.dpiBypassMode.value != "off"
+                val stepBytes = if (isDpi) adaptiveDpiStep else SEQ_CHUNK_BYTES
                 val endByte = if (totalLength > 0L) minOf(downloaded + stepBytes - 1L, totalLength - 1L) else downloaded + stepBytes - 1L
+                val requestedLen = (endByte - downloaded + 1L).coerceAtLeast(1L)
                 var chunkRead = 0L
                 var fullResponse = false
                 var chunkErr: Throwable? = null
@@ -1507,6 +1545,10 @@ object VideoDownloadManager {
                     val call = newTrackedCall(taskId, buildMediaRequest(url, userAgent, "bytes=$rangeStart-$endByte"))
                     try {
                         call.execute().use { resp ->
+                            if (resp.code == 416 && downloaded > 0L) {
+                                fullResponse = true
+                                return@use
+                            }
                             if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
                             val body = resp.body ?: throw IllegalStateException("Пустой поток")
                             if (resp.code == 206) {
@@ -1519,10 +1561,13 @@ object VideoDownloadManager {
                                         onTotalLengthKnown?.invoke(parsed)
                                     }
                                 }
-                            } else {
+                            } else if (!queryRangeMode) {
                                 fullResponse = true
                                 val cl = body.contentLength()
-                                if (cl > 0L) totalLength = cl
+                                if (cl > 0L) {
+                                    totalLength = cl
+                                    onTotalLengthKnown?.invoke(cl)
+                                }
                             }
                             body.byteStream().use { input ->
                                 while (true) {
@@ -1549,8 +1594,11 @@ object VideoDownloadManager {
                     } catch (t: Throwable) {
                         chunkErr = t
                         val lowM = (t.message ?: "").lowercase(Locale.US)
-                        if (lowM.contains("http 403") || lowM.contains("http 410") || lowM.contains("http 503") || attempt >= 4) throw t
-                        try { Thread.sleep(320L * attempt) } catch (_: InterruptedException) {}
+                        if (isDpi && adaptiveDpiStep > 384L * 1024L) {
+                            adaptiveDpiStep = 384L * 1024L
+                        }
+                        if (lowM.contains("http 403") || lowM.contains("http 410") || (lowM.contains("http 503") && attempt >= 2) || attempt >= 4) throw t
+                        try { Thread.sleep(380L * attempt) } catch (_: InterruptedException) {}
                     } finally {
                         untrackCall(taskId, call)
                     }
@@ -1558,6 +1606,7 @@ object VideoDownloadManager {
                 if (chunkErr != null) throw chunkErr
                 if (fullResponse || chunkRead <= 0L) break
                 if (totalLength > 0L && downloaded >= totalLength) break
+                if (totalLength <= 0L && queryRangeMode && chunkRead < requestedLen) break
             }
         }
         if (dest.length() == 0L) throw IllegalStateException("Загружен пустой файл")
@@ -1616,8 +1665,10 @@ object VideoDownloadManager {
         val chunkSize = if (AppSettings.liteModeEnabled.value || isDpiActive) 2L * 1024L * 1024L else PARALLEL_CHUNK_BYTES
         val workers = if (isDpiActive) 2 else PARALLEL_WORKERS
         val buf = ByteArray(128 * 1024)
+        val queryRangeMode = usesQueryRangeParam(url)
         var downloaded = 0L
-        var totalLength = -1L
+        var totalLength = extractClenFromUrl(url)
+        if (totalLength > 0L) onTotalLengthKnown?.invoke(totalLength)
         var lastReported = -1
         var fullResponse = false
 
@@ -1634,9 +1685,10 @@ object VideoDownloadManager {
                             totalLength = cr.substring(slash + 1).trim().toLongOrNull() ?: -1L
                             if (totalLength > 0L) onTotalLengthKnown?.invoke(totalLength)
                         }
-                    } else {
+                    } else if (!queryRangeMode) {
                         fullResponse = true
                         totalLength = body.contentLength()
+                        if (totalLength > 0L) onTotalLengthKnown?.invoke(totalLength)
                     }
                     body.byteStream().use { input ->
                         while (true) {
@@ -1709,6 +1761,7 @@ object VideoDownloadManager {
 
     private fun fetchRangeBytes(taskId: String, url: String, ua: String, start: Long, end: Long): ByteArray {
         val expectedLen = (end - start + 1L).coerceAtLeast(1L)
+        val queryRangeMode = usesQueryRangeParam(url)
         var lastErr: Throwable? = null
         for (attempt in 1..3) {
             checkCancelled(taskId)
@@ -1716,7 +1769,7 @@ object VideoDownloadManager {
             try {
                 call.execute().use { resp ->
                     if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
-                    if (resp.code != 206) throw IllegalStateException("Range HTTP ${resp.code}")
+                    if (resp.code != 206 && !(queryRangeMode && resp.code == 200)) throw IllegalStateException("Range HTTP ${resp.code}")
                     val body = resp.body ?: return ByteArray(0)
                     val cl = body.contentLength()
                     if (cl > expectedLen + 65_536L) throw IllegalStateException("Range size mismatch ($cl > $expectedLen)")

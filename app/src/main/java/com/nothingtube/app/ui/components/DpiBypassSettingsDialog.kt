@@ -4,6 +4,9 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -114,9 +117,14 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
     var customStatusErr by remember { mutableStateOf(false) }
     var customTesting by remember { mutableStateOf(false) }
 
+    val firstModeFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) {
         com.nothingtube.app.data.CustomProxyEngine.init(context)
         NothingDpiProxy.refreshNetworkState()
+        if (com.nothingtube.app.ui.theme.isTvModeActive(context)) {
+            kotlinx.coroutines.delay(140L)
+            try { firstModeFocus.requestFocus() } catch (_: Throwable) {}
+        }
     }
 
     val dpiMaxH = (LocalConfiguration.current.screenHeightDp * 0.84f).coerceIn(360f, 760f).dp
@@ -129,7 +137,7 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color(0x88000000))
-                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onDismiss)
+                .pointerInput(Unit) { detectTapGestures { onDismiss() } }
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .imePadding()
@@ -142,7 +150,7 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(max = dpiMaxH)
-                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {})
+                .pointerInput(Unit) { detectTapGestures {} }
                 .staggeredEntrance(true, 0, 28f, 360)
         ) {
             Column(
@@ -184,9 +192,8 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .size(32.dp)
-                            .clip(CircleShape)
-                            .background(NothingColors.SurfaceElevated)
-                            .clickable(onClick = onDismiss)
+                            .background(NothingColors.SurfaceElevated, CircleShape)
+                            .tvClickable(shape = CircleShape, scaleOnFocus = 1.08f) { onDismiss() }
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
@@ -207,6 +214,7 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
                                     .weight(1f)
+                                    .then(if (id == "auto_free") Modifier.focusRequester(firstModeFocus) else Modifier)
                                     .background(if (sel) Color(0xFF30D158).copy(alpha = 0.22f) else NothingColors.SurfaceElevated, RoundedCornerShape(12.dp))
                                     .border(1.dp, if (sel) Color(0xFF30D158) else NothingColors.Border, RoundedCornerShape(12.dp))
                                     .tvClickable(shape = RoundedCornerShape(12.dp), scaleOnFocus = 1.04f) {
@@ -644,10 +652,9 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
                                         contentAlignment = Alignment.Center,
                                         modifier = Modifier
                                             .weight(1f)
-                                            .clip(CircleShape)
-                                            .background(NothingColors.SurfaceElevated)
+                                            .background(NothingColors.SurfaceElevated, CircleShape)
                                             .border(1.dp, NothingColors.Border, CircleShape)
-                                            .clickable {
+                                            .tvClickable(shape = CircleShape, scaleOnFocus = 1.04f) {
                                                 val hw = com.nothingtube.app.data.CustomProxyEngine.getEffectiveHwid(context)
                                                 clipboard.setText(androidx.compose.ui.text.AnnotatedString(hw))
                                                 com.nothingtube.app.data.NothingHaptics.confirm()
@@ -659,10 +666,9 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
                                         contentAlignment = Alignment.Center,
                                         modifier = Modifier
                                             .weight(1f)
-                                            .clip(CircleShape)
-                                            .background(NothingColors.SurfaceElevated)
+                                            .background(NothingColors.SurfaceElevated, CircleShape)
                                             .border(1.dp, NothingColors.Border, CircleShape)
-                                            .clickable {
+                                            .tvClickable(shape = CircleShape, scaleOnFocus = 1.04f) {
                                                 if (!showHwidEditor) customHwidDraft = deviceHwid
                                                 showHwidEditor = !showHwidEditor
                                             }
@@ -874,10 +880,9 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
                             if (autopilotOn && !vpnActive) {
                                 Box(
                                     modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(NothingColors.Surface)
+                                        .background(NothingColors.Surface, CircleShape)
                                         .border(1.dp, NothingColors.Border, CircleShape)
-                                        .clickable {
+                                        .tvClickable(shape = CircleShape, scaleOnFocus = 1.06f) {
                                             testResult = null
                                             scope.launch {
                                                 val res = NativeByeDpiEngine.autoPickBestPreset(
@@ -901,9 +906,8 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
                             }
                             Box(
                                 modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(NothingColors.Red)
-                                    .clickable {
+                                    .background(NothingColors.Red, CircleShape)
+                                    .tvClickable(shape = CircleShape, scaleOnFocus = 1.06f) {
                                         testing = true
                                         testResult = null
                                         scope.launch {
@@ -933,10 +937,9 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
                         horizontalArrangement = Arrangement.SpaceBetween,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(NothingColors.SurfaceElevated)
+                            .background(NothingColors.SurfaceElevated, RoundedCornerShape(14.dp))
                             .border(1.dp, NothingColors.Border, RoundedCornerShape(14.dp))
-                            .clickable { showManualPresets = !showManualPresets }
+                            .tvClickable(shape = RoundedCornerShape(14.dp), scaleOnFocus = 1.02f) { showManualPresets = !showManualPresets }
                             .padding(horizontal = 12.dp, vertical = 10.dp)
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
@@ -969,10 +972,9 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(if (isSel) Color(0x2230D158) else NothingColors.SurfaceElevated)
+                                        .background(if (isSel) Color(0x2230D158) else NothingColors.SurfaceElevated, RoundedCornerShape(12.dp))
                                         .border(1.dp, if (isSel) Color(0xFF30D158) else NothingColors.Border, RoundedCornerShape(12.dp))
-                                        .clickable {
+                                        .tvClickable(shape = RoundedCornerShape(12.dp), scaleOnFocus = 1.02f) {
                                             com.nothingtube.app.data.NothingHaptics.tick()
                                             AppSettings.setPresetForNetwork(netType, preset.id, triggerRestart = true)
                                             testResult = "Применено: ${preset.title} — нажми ТЕСТ"
@@ -1039,10 +1041,9 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(CircleShape)
-                                .background(NothingColors.Surface)
+                                .background(NothingColors.Surface, CircleShape)
                                 .border(1.dp, NothingColors.Border, CircleShape)
-                                .clickable(enabled = !cloudState.isSyncing) {
+                                .tvClickable(shape = CircleShape, scaleOnFocus = 1.04f, enabled = !cloudState.isSyncing) {
                                     scope.launch {
                                         val res = com.nothingtube.app.data.DpiCloudUpdater.syncNow(context, force = true)
                                         testResult = res.getOrElse { it.message ?: "Ошибка обновления базы" }
@@ -1062,10 +1063,9 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(CircleShape)
-                                .background(NothingColors.Surface)
+                                .background(NothingColors.Surface, CircleShape)
                                 .border(1.dp, NothingColors.Red.copy(alpha = 0.7f), CircleShape)
-                                .clickable(enabled = !resettingBypass && !isHealing) {
+                                .tvClickable(shape = CircleShape, scaleOnFocus = 1.04f, enabled = !resettingBypass && !isHealing) {
                                     resettingBypass = true
                                     testResult = "Полный сброс и подбор обхода..."
                                     scope.launch {
@@ -1115,10 +1115,9 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
                     }
                     Box(
                         modifier = Modifier
-                            .clip(CircleShape)
-                            .background(NothingColors.Surface)
+                            .background(NothingColors.Surface, CircleShape)
                             .border(1.dp, NothingColors.Border, CircleShape)
-                            .clickable(enabled = !sendingDpiReport) {
+                            .tvClickable(shape = CircleShape, scaleOnFocus = 1.06f, enabled = !sendingDpiReport) {
                                 sendingDpiReport = true
                                 dpiReportStatus = "Отправка отчёта..."
                                 scope.launch {
@@ -1147,9 +1146,8 @@ fun DpiBypassSettingsDialog(onDismiss: () -> Unit) {
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(CircleShape)
-                        .background(NothingColors.Red)
-                        .clickable(onClick = onDismiss)
+                        .background(NothingColors.Red, CircleShape)
+                        .tvClickable(shape = CircleShape, scaleOnFocus = 1.03f, accentColor = Color.White) { onDismiss() }
                         .padding(vertical = 10.dp)
                 ) {
                     Text(
@@ -2826,6 +2824,12 @@ private fun DevSysTab(
     var newPassInput by remember { mutableStateOf("") }
     var savingCloudPass by remember { mutableStateOf(false) }
     var syncingProfile by remember { mutableStateOf(false) }
+    var showTgBotCfg by remember { mutableStateOf(false) }
+    var tgTokenInput by remember { mutableStateOf(com.nothingtube.app.data.DpiReportSender.getSavedEndpointOrToken(context)) }
+    var tgChatInput by remember { mutableStateOf(com.nothingtube.app.data.DpiReportSender.getSavedChatId(context)) }
+    var showTgTokenPlain by remember { mutableStateOf(false) }
+    var tgBusy by remember { mutableStateOf(false) }
+    var tgCfgTick by remember { mutableStateOf(0) }
 
     val rt = remember(memTick) { Runtime.getRuntime() }
     val heapUsed = remember(memTick) { (rt.totalMemory() - rt.freeMemory()).coerceAtLeast(1L) }
@@ -3066,6 +3070,149 @@ private fun DevSysTab(
             DevActionTile(if (showPassChange) "СКРЫТЬ" else "ПАРОЛЬ", NothingColors.Red, Modifier.weight(0.85f)) {
                 showPassChange = !showPassChange
             }
+        }
+
+        Column(
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(NothingColors.SurfaceElevated)
+                .border(1.dp, NothingColors.Border, RoundedCornerShape(16.dp))
+                .padding(12.dp)
+        ) {
+            val tgSummary = remember(tgCfgTick) { com.nothingtube.app.data.DpiReportSender.configStatusSummary(context) }
+            val tgConfigured = remember(tgCfgTick) { com.nothingtube.app.data.DpiReportSender.isConfiguredLocally(context) }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("TELEGRAM-БОТ И ОТЧЁТЫ", color = devAccent, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                Text(
+                    text = if (showTgBotCfg) "СКРЫТЬ" else "НАСТРОИТЬ",
+                    color = Color(0xFF34C759),
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 10.sp,
+                    modifier = Modifier.clickable {
+                        if (!showTgBotCfg) {
+                            tgTokenInput = com.nothingtube.app.data.DpiReportSender.getSavedEndpointOrToken(context)
+                            tgChatInput = com.nothingtube.app.data.DpiReportSender.getSavedChatId(context)
+                        }
+                        showTgBotCfg = !showTgBotCfg
+                    }
+                )
+            }
+            Text(
+                text = tgSummary,
+                color = if (tgConfigured) Color(0xFF34C759) else NothingColors.TextSecondary,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.sp
+            )
+            if (showTgBotCfg) {
+                androidx.compose.material3.OutlinedTextField(
+                    value = tgTokenInput,
+                    onValueChange = { tgTokenInput = it.replace('\r', ' ').replace('\n', ' ').take(256) },
+                    label = { Text("Bot Token или HTTPS Webhook", fontSize = 10.5.sp) },
+                    placeholder = { Text("Токен от @BotFather или https:// webhook", color = NothingColors.TextMuted, fontSize = 10.5.sp) },
+                    singleLine = true,
+                    visualTransformation = if (showTgTokenPlain) androidx.compose.ui.text.input.VisualTransformation.None else androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                    trailingIcon = {
+                        Text(
+                            text = if (showTgTokenPlain) "СКР" else "ПОК",
+                            color = NothingColors.TextSecondary,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 9.sp,
+                            modifier = Modifier.clickable { showTgTokenPlain = !showTgTokenPlain }.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = NothingColors.Surface,
+                        unfocusedContainerColor = NothingColors.Surface,
+                        focusedBorderColor = Color(0xFF34C759),
+                        unfocusedBorderColor = NothingColors.TextSecondary.copy(alpha = 0.55f),
+                        focusedLabelColor = Color(0xFF34C759),
+                        unfocusedLabelColor = NothingColors.TextSecondary,
+                        focusedTextColor = NothingColors.White,
+                        unfocusedTextColor = NothingColors.White,
+                        cursorColor = Color(0xFF34C759)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                androidx.compose.material3.OutlinedTextField(
+                    value = tgChatInput,
+                    onValueChange = { tgChatInput = it.replace('\r', ' ').replace('\n', ' ').take(64) },
+                    label = { Text("Chat ID (куда слать отчёты)", fontSize = 10.5.sp) },
+                    placeholder = { Text("Например: 123456789 или -100...", color = NothingColors.TextMuted, fontSize = 10.5.sp) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = NothingColors.Surface,
+                        unfocusedContainerColor = NothingColors.Surface,
+                        focusedBorderColor = Color(0xFF34C759),
+                        unfocusedBorderColor = NothingColors.TextSecondary.copy(alpha = 0.55f),
+                        focusedLabelColor = Color(0xFF34C759),
+                        unfocusedLabelColor = NothingColors.TextSecondary,
+                        focusedTextColor = NothingColors.White,
+                        unfocusedTextColor = NothingColors.White,
+                        cursorColor = Color(0xFF34C759)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    DevActionTile("ВСТАВИТЬ ТОКЕН", NothingColors.White, Modifier.weight(1f), enabled = !tgBusy) {
+                        tgTokenInput = clipboard.getText()?.text?.trim()?.replace('\r', ' ')?.replace('\n', ' ')?.take(256).orEmpty()
+                    }
+                    DevActionTile(if (tgBusy) "..." else "СОХРАНИТЬ", Color(0xFF34C759), Modifier.weight(1f), borderCol = Color(0xFF34C759).copy(alpha = 0.65f), enabled = !tgBusy) {
+                        tgBusy = true
+                        scope.launch {
+                            val r = com.nothingtube.app.data.DpiReportSender.saveTelegramConfigToCloud(context, tgTokenInput, tgChatInput)
+                            tgCfgTick++
+                            tgBusy = false
+                            if (r.isSuccess) com.nothingtube.app.data.NothingHaptics.confirm()
+                            onStatus(r.getOrElse { it.message ?: "Ошибка сохранения" }, r.isFailure)
+                        }
+                    }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                DevActionTile(if (tgBusy) "..." else "ТЕСТ БОТА", NothingColors.White, Modifier.weight(1f), enabled = !tgBusy) {
+                    tgBusy = true
+                    scope.launch {
+                        val r = com.nothingtube.app.data.DpiReportSender.sendTestBotMessage(context)
+                        tgBusy = false
+                        if (r.isSuccess) com.nothingtube.app.data.NothingHaptics.confirm()
+                        onStatus(r.getOrElse { it.message ?: "Ошибка теста" }, r.isFailure)
+                    }
+                }
+                DevActionTile(if (tgBusy) "..." else "ОТЧЁТЫ В ТГ", Color(0xFF34C759), Modifier.weight(1f), enabled = !tgBusy) {
+                    tgBusy = true
+                    scope.launch {
+                        val r = com.nothingtube.app.data.DpiReportSender.forwardCloudReportsToTelegram(context)
+                        tgBusy = false
+                        if (r.isSuccess) com.nothingtube.app.data.NothingHaptics.confirm()
+                        onStatus(r.getOrElse { it.message ?: "Ошибка пересылки" }, r.isFailure)
+                    }
+                }
+                DevActionTile(if (tgBusy) "..." else "СТАТ. В ТГ", Color(0xFF38BDF8), Modifier.weight(0.95f), enabled = !tgBusy) {
+                    tgBusy = true
+                    scope.launch {
+                        val r = com.nothingtube.app.data.DpiReportSender.sendLatestStableDownloadsToTelegram(context)
+                        tgBusy = false
+                        if (r.isSuccess) com.nothingtube.app.data.NothingHaptics.confirm()
+                        onStatus(r.getOrElse { it.message ?: "Ошибка статистики" }, r.isFailure)
+                    }
+                }
+            }
+            Text(
+                text = "Кнопка «Отчёт» у всех пользователей шлёт логи в Firebase (NT_BUGS) → Bug Watch Bot автоматически пересылает их в GitHub Issues и Telegram.",
+                color = NothingColors.TextMuted,
+                fontSize = 9.5.sp,
+                lineHeight = 13.sp
+            )
         }
 
         if (showPassChange) {

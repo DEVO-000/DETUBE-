@@ -191,6 +191,69 @@ object CrashBugTracker {
         )
     }
 
+    suspend fun submitUserReport(
+        tag: String,
+        message: String,
+        details: String = ""
+    ): Result<String> = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        val safeMsg = SecureStorage.redactSensitive(message).trim().ifBlank { "Отчёт пользователя" }.take(200)
+        val safeStack = SecureStorage.redactSensitive(details).take(3500)
+        val safeCrumbs = snapshotBreadcrumbs().map { SecureStorage.redactSensitive(it) }
+        val entry = BugReportEntry(
+            id = "ur_${System.currentTimeMillis()}_${(100..999).random()}",
+            timestampMs = System.currentTimeMillis(),
+            level = "USER_REPORT",
+            tag = tag.ifBlank { "User" }.take(32),
+            message = safeMsg,
+            stackTrace = safeStack,
+            breadcrumbs = safeCrumbs,
+            deviceInfo = buildDeviceInfo(),
+            synced = false
+        )
+        synchronized(reportsLock) {
+            val updated = (listOf(entry) + _reports.value).take(MAX_REPORTS)
+            _reports.value = updated
+            prefs?.edit()?.putString(KEY_REPORTS, encodeReports(updated))?.apply()
+        }
+        val fbOk = pushSingleToCloudBlocking(entry)
+        val tgOk = sendToDevTelegramIfConfigured(entry)
+        if (fbOk || tgOk) {
+            Result.success(entry.id)
+        } else {
+            Result.failure(IllegalStateException("Не удалось отправить отчёт — проверьте интернет"))
+        }
+    }
+
+    fun sendToDevTelegramIfConfigured(entry: BugReportEntry): Boolean {
+        val token = AppSettings.devTgBotToken.value.trim()
+        val chatId = AppSettings.devTgChatId.value.trim()
+        if (token.isBlank() || chatId.isBlank()) return false
+        return try {
+            val text = buildString {
+                appendLine("NothingTube [${entry.level}/${entry.tag}] (${entry.id})")
+                appendLine("Устройство: ${entry.deviceInfo}")
+                appendLine("Ошибка: ${entry.message}")
+                if (entry.stackTrace.isNotBlank()) {
+                    appendLine()
+                    append(entry.stackTrace.take(2600))
+                }
+            }.take(3800)
+            val payload = JSONObject().apply {
+                put("chat_id", chatId)
+                put("text", text)
+                put("disable_web_page_preview", true)
+            }
+            val req = Request.Builder()
+                .url("https://api.telegram.org/bot$token/sendMessage")
+                .post(payload.toString().toRequestBody(JSON_MEDIA))
+                .header("Content-Type", "application/json")
+                .build()
+            NetworkClient.probeHttpClient.newCall(req).execute().use { it.isSuccessful }
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
     fun setCloudSyncEnabled(enabled: Boolean) {
         _cloudSyncEnabled.value = enabled
         prefs?.edit()?.putBoolean(KEY_CLOUD_SYNC, enabled)?.apply()
@@ -259,39 +322,48 @@ object CrashBugTracker {
 
     private fun pushSingleToCloud(entry: BugReportEntry) {
         scope.launch {
-            try {
-                val safeMsg = SecureStorage.redactSensitive(entry.message).take(200)
-                val safeStack = SecureStorage.redactSensitive(entry.stackTrace).take(2500)
-                val safeCrumbs = entry.breadcrumbs.takeLast(15).map { SecureStorage.redactSensitive(it) }
-                val body = JSONObject().apply {
-                    put("id", entry.id)
-                    put("ts", entry.timestampMs)
-                    put("level", entry.level)
-                    put("tag", entry.tag)
-                    put("message", safeMsg)
-                    put("device", entry.deviceInfo)
-                    put("stack", safeStack)
-                    put("crumbs", JSONArray(safeCrumbs))
-                }
-                val req = Request.Builder()
-                    .url("$DB_BASE_URL/rooms/NT_BUGS/${entry.id}.json")
-                    .put(body.toString().toRequestBody(JSON_MEDIA))
-                    .header("Accept", "application/json")
-                    .header("Content-Type", "application/json")
-                    .build()
-                NetworkClient.probeHttpClient.newCall(req).execute().use { resp ->
-                    if (resp.isSuccessful) {
-                        synchronized(reportsLock) {
-                            _reports.update { cur ->
-                                val next = cur.map { if (it.id == entry.id) it.copy(synced = true) else it }
-                                prefs?.edit()?.putString(KEY_REPORTS, encodeReports(next))?.apply()
-                                next
-                            }
+            pushSingleToCloudBlocking(entry)
+            sendToDevTelegramIfConfigured(entry)
+        }
+    }
+
+    private fun pushSingleToCloudBlocking(entry: BugReportEntry): Boolean {
+        return try {
+            val safeMsg = SecureStorage.redactSensitive(entry.message).take(200)
+            val safeStack = SecureStorage.redactSensitive(entry.stackTrace).take(2500)
+            val safeCrumbs = entry.breadcrumbs.takeLast(15).map { SecureStorage.redactSensitive(it) }
+            val body = JSONObject().apply {
+                put("id", entry.id)
+                put("ts", entry.timestampMs)
+                put("level", entry.level)
+                put("tag", entry.tag)
+                put("message", safeMsg)
+                put("device", entry.deviceInfo)
+                put("stack", safeStack)
+                put("crumbs", JSONArray(safeCrumbs))
+            }
+            val req = Request.Builder()
+                .url("$DB_BASE_URL/rooms/NT_BUGS/${entry.id}.json")
+                .put(body.toString().toRequestBody(JSON_MEDIA))
+                .header("Accept", "application/json")
+                .header("Content-Type", "application/json")
+                .build()
+            NetworkClient.probeHttpClient.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    synchronized(reportsLock) {
+                        _reports.update { cur ->
+                            val next = cur.map { if (it.id == entry.id) it.copy(synced = true) else it }
+                            prefs?.edit()?.putString(KEY_REPORTS, encodeReports(next))?.apply()
+                            next
                         }
                     }
+                    true
+                } else {
+                    false
                 }
-            } catch (_: Throwable) {
             }
+        } catch (_: Throwable) {
+            false
         }
     }
 

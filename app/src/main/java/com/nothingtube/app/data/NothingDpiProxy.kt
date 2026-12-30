@@ -581,6 +581,10 @@ object NothingDpiProxy {
                 return@launch
             }
             if (_isVpnActive.value || activeMode != "native_byedpi") return@launch
+            if (VideoDownloadManager.hasActiveDownloads() && NativeByeDpiEngine.getRunningPort() > 0) {
+                NetworkClient.log("$reason: идёт офлайн-загрузка — пропуск смены порта ByeDPI")
+                return@launch
+            }
             NetworkClient.log("$reason: текущая стратегия не пробила сеть -> фоновый подбор")
             lastAutoHealAtMs.set(System.currentTimeMillis())
             val res = NativeByeDpiEngine.autoPickBestPreset(
@@ -630,6 +634,7 @@ object NothingDpiProxy {
 
     private fun onProxyConnectionFailure(host: String, immediate: Boolean = false) {
         if (activeMode != "native_byedpi" || _isVpnActive.value || loginBypassPaused) return
+        if (!immediate && VideoDownloadManager.hasActiveDownloads()) return
         if (!immediate && NativeByeDpiEngine.isStrategyLockedFresh()) return
         val fails = consecutiveFailures.incrementAndGet()
         val threshold = 6
@@ -647,7 +652,7 @@ object NothingDpiProxy {
         val ctx = appContext ?: return
         val curNet = _networkType.value
         val curPreset = NativeByeDpiEngine.activePresetId
-        if (curNet == "mobile") preferDohForTargets = true
+        preferDohForTargets = true
         NativeByeDpiEngine.recordPresetOutcome(curNet, curPreset, ok = false)
         autoScope.launch {
             if (_isVpnActive.value || activeMode != "native_byedpi") return@launch
