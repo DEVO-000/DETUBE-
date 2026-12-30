@@ -20,7 +20,7 @@ permissions:
 
 jobs:
   meta:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     outputs:
       tag: ${{ steps.info.outputs.tag }}
       is_prerelease: ${{ steps.info.outputs.is_prerelease }}
