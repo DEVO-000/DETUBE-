@@ -1721,7 +1721,7 @@ fun SettingsScreen(
                                 Text("Версия v$appVersion • GNU GPL v3.0", color = secondaryFg, fontSize = 13.sp)
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
-                                    text = "Свободный клиент YouTube для Android с обходом DPI, SponsorBlock, плавной сменой качества, фоновым звуком, докачкой и режимом «Смотреть вместе».",
+                                    text = "Свободный клиент YouTube в стиле Material 3 Expressive: Автопилот DPI и встроенный VPN (sing-box), нативные Shorts на ExoPlayer, плавное 4K, автоперевод RU/EN, офлайн-загрузки и «Смотреть вместе».",
                                     color = secondaryFg,
                                     fontSize = 13.sp,
                                     lineHeight = 19.sp
@@ -1749,6 +1749,33 @@ fun SettingsScreen(
                                 secondaryFg = secondaryFg,
                                 isLight = isLight
                             ) { page = "licenses" }
+                        }
+                    }
+                    item {
+                        GroupLabel("Что нового в v2.5.0", sectionAccent, isYtMode)
+                        AdaptiveGroupContainer(isYtMode, isLight) {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth().padding(16.dp)
+                            ) {
+                                val notes = listOf(
+                                    "• Редизайн Material 3 Expressive: новый док, пересобранные Настройки с закреплённым превью, сохранение скролла и 10 иконок приложения.",
+                                    "• Нативные Shorts на ExoPlayer — мгновенный запуск и предзагрузка без долгого WebView.",
+                                    "• Плавная смена качества (включая 4K) без сброса на 00:00, фикс чёрного экрана, свайпа яркости и фонового звука.",
+                                    "• Быстрый Автопилот DPI + встроенный VPN (sing-box) с поддержкой HWID-подписок и авто-выключением при выходе.",
+                                    "• Стабильная офлайн-загрузка видео на обходе DPI с докачкой и вырезкой рекламы.",
+                                    "• Автоперевод заголовков, описаний и комментариев (RU / EN), боковая панель комментариев в полном экране и WebView-мост публикации.",
+                                    "• Новые бейджи (минималистичная корона VIP с выбором цвета, статусы DEV и BETA) и фикс ложной ошибки подписи при OTA-обновлении."
+                                )
+                                notes.forEach { line ->
+                                    Text(
+                                        text = line,
+                                        color = secondaryFg,
+                                        fontSize = 12.5.sp,
+                                        lineHeight = 18.sp
+                                    )
+                                }
+                            }
                         }
                     }
                 }
