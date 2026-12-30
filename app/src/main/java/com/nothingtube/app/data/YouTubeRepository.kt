@@ -766,9 +766,9 @@ object YouTubeRepository {
                 (lastBackupWinAtMs > 0L && (System.currentTimeMillis() - lastBackupWinAtMs) < 300_000L)
         )
         val raceTimeoutMs = when {
-            forceRefresh -> if (isVpnNow) 5_500L else 11_500L
-            isVpnNow -> 3_600L
-            else -> 10_500L
+            forceRefresh -> if (isVpnNow) 7_000L else 13_500L
+            isVpnNow -> 5_000L
+            else -> 12_500L
         }
         var stage1Err: String? = null
         val innerFailedSignal = kotlinx.coroutines.CompletableDeferred<Unit>()

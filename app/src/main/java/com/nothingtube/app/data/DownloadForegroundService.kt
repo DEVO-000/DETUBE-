@@ -8,8 +8,10 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.nothingtube.app.MainActivity
@@ -25,12 +27,47 @@ class DownloadForegroundService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var observerJob: Job? = null
     private val notifiedFinishedIds = HashSet<String>()
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
         ensureChannels()
+        acquireLocks()
+    }
+
+    private fun acquireLocks() {
+        try {
+            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+            if (pm != null && wakeLock == null) {
+                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "NothingTube:DownloadLock").apply {
+                    setReferenceCounted(false)
+                    acquire(6L * 3600L * 1000L)
+                }
+            }
+        } catch (_: Throwable) {
+        }
+        try {
+            val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            if (wm != null && wifiLock == null) {
+                @Suppress("DEPRECATION")
+                val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) WifiManager.WIFI_MODE_FULL_HIGH_PERF else WifiManager.WIFI_MODE_FULL
+                wifiLock = wm.createWifiLock(mode, "NothingTube:DownloadWifi").apply {
+                    setReferenceCounted(false)
+                    acquire()
+                }
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun releaseLocks() {
+        try { if (wakeLock?.isHeld == true) wakeLock?.release() } catch (_: Throwable) {}
+        wakeLock = null
+        try { if (wifiLock?.isHeld == true) wifiLock?.release() } catch (_: Throwable) {}
+        wifiLock = null
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -94,7 +131,8 @@ class DownloadForegroundService : Service() {
                 }
             }
         }
-        return START_NOT_STICKY
+        acquireLocks()
+        return START_REDELIVER_INTENT
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {
@@ -108,6 +146,7 @@ class DownloadForegroundService : Service() {
     override fun onDestroy() {
         observerJob?.cancel()
         observerJob = null
+        releaseLocks()
         serviceScope.cancel()
         super.onDestroy()
     }

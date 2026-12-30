@@ -7,8 +7,12 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Версия релиза (например, v2.5.0-beta21)'
+        description: 'Версия релиза (например, v2.5.0)'
         required: true
+        type: string
+      notes:
+        description: 'Что нового в этом релизе (если пусто — соберётся из CHANGELOG / git)'
+        required: false
         type: string
 
 permissions:
@@ -147,14 +151,18 @@ jobs:
         env:
           RELEASE_TAG: ${{ needs.meta.outputs.tag }}
           IS_SIGNED: ${{ needs.meta.outputs.signed }}
+          MANUAL_NOTES: ${{ github.event.inputs.notes }}
         run: |
           python3 - <<'PY'
           import os, re, subprocess
           tag = os.environ['RELEASE_TAG'].strip()
           ver = tag.lstrip('vV')
+          manual = (os.environ.get('MANUAL_NOTES') or '').strip()
           notes = ''
+          if manual:
+              notes = '### Что нового\n' + manual
           base_ver = re.sub(r'(-[a-zA-Z0-9._-]+|[a-zA-Z]+)$', '', ver)
-          if os.path.exists('CHANGELOG.md'):
+          if not notes and os.path.exists('CHANGELOG.md'):
               text = open('CHANGELOG.md', encoding='utf-8', errors='replace').read()
               for cand in ([ver, base_ver] if base_ver and base_ver != ver else [ver]):
                   pattern = rf'(?ms)^## \[?v?{re.escape(cand)}\]?[^\n]*\n(.*?)(?=^## |\Z)'
@@ -164,8 +172,17 @@ jobs:
                       break
           if not notes:
               try:
-                  log = subprocess.check_output(['git', 'log', '-n', '10', '--pretty=format:- %s'], text=True).strip()
-                  notes = '### Изменения\n' + log
+                  tags = subprocess.check_output(['git', 'tag', '--sort=-creatordate'], text=True).splitlines()
+                  prev_tag = next((t for t in tags if t and t != tag), None)
+                  rng = f'{prev_tag}..HEAD' if prev_tag else '-n 12'
+                  cmd = ['git', 'log', '--no-merges', '--pretty=format:- %s']
+                  if prev_tag:
+                      cmd = ['git', 'log', rng, '--no-merges', '--pretty=format:- %s']
+                  else:
+                      cmd = ['git', 'log', '-n', '12', '--no-merges', '--pretty=format:- %s']
+                  log = subprocess.check_output(cmd, text=True).strip()
+                  header = f'### Изменения с {prev_tag}' if prev_tag else '### Изменения'
+                  notes = f'{header}\n{log}' if log else f'Обновление NothingTube {tag}'
               except Exception:
                   notes = f'Обновление NothingTube {tag}'
           notes += '\n\n### ⚠️ Какой файл скачивать\n- 📱 **Для телефона и планшета:** `NothingTube-' + tag + '.apk`\n- 📺 **ТОЛЬКО для телевизора (Android TV):** `TV-ONLY-NothingTube-' + tag + '.apk` *(на телефоне заблокировано)*'

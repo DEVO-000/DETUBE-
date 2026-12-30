@@ -336,7 +336,7 @@ object YouTubeAccountApi {
         }
     }
 
-    suspend fun fetchPlaylistItems(browseId: String, maxPages: Int = 3): List<VideoCardItem> = withTimeout(24_000L) {
+    suspend fun fetchPlaylistItems(browseId: String, maxPages: Int = 6): List<VideoCardItem> = withTimeout(32_000L) {
         withContext(Dispatchers.IO) {
             val out = ArrayList<VideoCardItem>()
             val seen = HashSet<String>()
@@ -1074,8 +1074,11 @@ object YouTubeAccountApi {
                 }
                 if (s.watchtimeUrl.startsWith("http") && positionSec >= 1f) {
                     val stSec = s.lastPosSec.coerceIn(0f, positionSec)
+                    val isNearEnd = safeLen > 15f && positionSec >= safeLen - 5f
+                    val finalFlag = if (isNearEnd) "1" else "0"
+                    val stateVal = if (isNearEnd) "paused" else "playing"
                     val sep = if (s.watchtimeUrl.contains("?")) "&" else "?"
-                    val wtFull = "${s.watchtimeUrl}${sep}cpn=${s.cpn}&ver=2&c=WEB&cver=$WEB_VERSION&hl=ru&cr=$reg&ns=yt&el=detailpage&state=playing&st=${String.format(java.util.Locale.US, "%.3f", stSec)}&et=${String.format(java.util.Locale.US, "%.3f", positionSec)}&cmt=${String.format(java.util.Locale.US, "%.3f", positionSec)}&rt=${String.format(java.util.Locale.US, "%.3f", rtSec)}&len=${String.format(java.util.Locale.US, "%.3f", safeLen)}&final=0"
+                    val wtFull = "${s.watchtimeUrl}${sep}cpn=${s.cpn}&ver=2&c=WEB&cver=$WEB_VERSION&hl=ru&cr=$reg&ns=yt&el=detailpage&state=$stateVal&st=${String.format(java.util.Locale.US, "%.3f", stSec)}&et=${String.format(java.util.Locale.US, "%.3f", positionSec)}&cmt=${String.format(java.util.Locale.US, "%.3f", positionSec)}&rt=${String.format(java.util.Locale.US, "%.3f", rtSec)}&len=${String.format(java.util.Locale.US, "%.3f", safeLen)}&final=$finalFlag"
                     fireStatGet(wtFull)
                     s.lastPosSec = positionSec
                     s.lastPingMs = System.currentTimeMillis()
