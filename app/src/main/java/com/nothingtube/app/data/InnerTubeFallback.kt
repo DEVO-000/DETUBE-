@@ -253,16 +253,18 @@ object InnerTubeFallback {
         }
         return try {
             val isGv = url.contains("googlevideo.com", ignoreCase = true)
-            val targetBytes = 20_480
+            val clen = FastStartByteCache.extractClen(url)
+            val targetBytes = if (clen > 0L) minOf(65_536L, clen).toInt().coerceAtLeast(18_432) else 65_536
             val reqUrl = if (!isHls && isGv && !url.contains("range=", ignoreCase = true)) {
                 val sep = if (url.contains("?")) "&" else "?"
                 "${url}${sep}range=0-${targetBytes - 1}"
             } else {
                 url
             }
+            val effectiveUa = resolveUserAgentForStreamUrl(url, userAgent)
             val b = Request.Builder()
                 .url(reqUrl)
-                .header("User-Agent", userAgent)
+                .header("User-Agent", effectiveUa)
                 .header("Accept", "*/*")
                 .get()
             if (!isHls && !isGv) {
@@ -318,19 +320,53 @@ object InnerTubeFallback {
     }
 
     suspend fun isStreamReachableFast(url: String, userAgent: String, isHls: Boolean, timeoutMs: Long = 1_600L): Boolean {
+        if (!isHls && FastStartByteCache.hasAtLeast(url, 16_384)) return true
         return try {
             val effectiveUa = resolveUserAgentForStreamUrl(url, userAgent)
+            val isGv = !isHls && url.contains("googlevideo.com", ignoreCase = true)
+            val clen = if (!isHls) FastStartByteCache.extractClen(url) else -1L
+            val targetBytes = if (clen > 0L) minOf(65_536L, clen).toInt().coerceAtLeast(1_024) else 65_536
+            val reqUrl = if (isGv && !url.contains("range=", ignoreCase = true)) {
+                val sep = if (url.contains("?")) "&" else "?"
+                "${url}${sep}range=0-${targetBytes - 1}"
+            } else {
+                url
+            }
             val b = Request.Builder()
-                .url(url)
+                .url(reqUrl)
                 .header("User-Agent", effectiveUa)
                 .header("Accept", "*/*")
                 .get()
-            if (!isHls) {
-                b.header("Range", "bytes=0-1023")
+            if (!isHls && !isGv) {
+                b.header("Range", "bytes=0-${targetBytes - 1}")
             }
+            val deadlineMs = System.currentTimeMillis() + timeoutMs
             withTimeoutOrNull(timeoutMs) {
                 NetworkClient.executeCancellable(NetworkClient.probeHttpClient, b.build()).use { resp ->
-                    resp.code == 200 || resp.code == 206
+                    val ok = resp.code == 200 || resp.code == 206
+                    if (ok && !isHls) {
+                        val body = resp.body
+                        if (body != null) {
+                            val out = java.io.ByteArrayOutputStream(targetBytes)
+                            val buf = ByteArray(8_192)
+                            val ins = body.byteStream()
+                            val readCapMs = minOf(deadlineMs - 180L, System.currentTimeMillis() + 900L)
+                            while (out.size() < targetBytes && System.currentTimeMillis() < readCapMs) {
+                                val toRead = minOf(buf.size, targetBytes - out.size())
+                                val n = ins.read(buf, 0, toRead)
+                                if (n <= 0) break
+                                out.write(buf, 0, n)
+                            }
+                            val bytes = out.toByteArray()
+                            if (bytes.size >= 8_192) {
+                                val cr = resp.header("Content-Range")
+                                val slash = cr?.lastIndexOf('/') ?: -1
+                                val totalLen = if (slash > 0) cr!!.substring(slash + 1).trim().toLongOrNull() ?: clen else clen
+                                FastStartByteCache.put(url, bytes, totalLen)
+                            }
+                        }
+                    }
+                    ok
                 }
             } == true
         } catch (ce: CancellationException) {
