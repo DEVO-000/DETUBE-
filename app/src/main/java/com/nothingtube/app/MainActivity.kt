@@ -1075,11 +1075,14 @@ private fun NothingTubeApp() {
     var lastHomeRefreshCont by remember(isLoggedIn) { mutableStateOf<String?>(null) }
     val shownFeedKeys = remember { HashSet<String>() }
     val dpiReconnectState by com.nothingtube.app.data.DpiAutoReconnect.state.collectAsState()
-    LaunchedEffect(dpiReconnectState.reconnectedNonce) {
-        if (dpiReconnectState.reconnectedNonce > 0 && (feedError != null || feedItems.isEmpty())) {
+    val activeDpiTitleNow by com.nothingtube.app.data.NativeByeDpiEngine.activePresetTitle.collectAsState()
+    LaunchedEffect(dpiReconnectState.reconnectedNonce, activeDpiTitleNow) {
+        if ((dpiReconnectState.reconnectedNonce > 0 || activeDpiTitleNow.isNotBlank()) && (feedError != null || feedItems.isEmpty())) {
             feedError = null
-            delay(220L)
-            feedRefreshNonce++
+            delay(250L)
+            if (feedItems.isEmpty() || feedError != null) {
+                feedRefreshNonce++
+            }
         }
     }
 

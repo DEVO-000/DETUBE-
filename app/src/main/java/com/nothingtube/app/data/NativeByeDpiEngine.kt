@@ -50,7 +50,7 @@ data class AutoPickResult(
 object NativeByeDpiEngine {
     private const val SCORE_PREFS = "nothingtube_dpi_scores_v1"
     private const val KEY_MIGRATION_VER = "_dpi_migration_ver"
-    private const val CURRENT_MIGRATION_VER = 6
+    private const val CURRENT_MIGRATION_VER = 7
     private val watchdogScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     @Volatile private var scorePrefs: SharedPreferences? = null
@@ -69,7 +69,7 @@ object NativeByeDpiEngine {
             if (savedVer < CURRENT_MIGRATION_VER) {
                 scoreCache.clear()
                 sp.edit().clear().putInt(KEY_MIGRATION_VER, CURRENT_MIGRATION_VER).apply()
-                val bestId = presets.first().id
+                val bestId = presets.firstOrNull { it.id == "pq_tls13_universal_2026" }?.id ?: presets.first().id
                 if (AppSettings.nativeDpiPresetWifi.value != "custom") {
                     AppSettings.setPresetForNetwork("wifi", bestId, triggerRestart = false)
                 }
@@ -561,11 +561,13 @@ object NativeByeDpiEngine {
         if (allNegative) {
             for (p in curList) scoreCache.remove("${netType}_${p.id}")
         }
+        val fastFirstIds = listOf("pq_tls13_universal_2026", "atomic_split_tls_deep", "weak_signal_4g_ultra", "atomic_disorder_tls", "universal_2026_cascade")
         val base = curList.sortedWith(
             compareByDescending<ByeDpiPreset> { getPresetScore(netType, it.id) }
-                .thenByDescending { it.id in cloudPresetIds }
+                .thenBy { val idx = fastFirstIds.indexOf(it.id); if (idx >= 0) idx else 100 }
                 .thenBy { if (netType == "mobile") it.mobilePriority else 5 }
-                .thenBy { it.args.any { a -> a.startsWith("-A") || a.startsWith("--auto") } }
+                .thenByDescending { it.id in cloudPresetIds }
+                .thenBy { it.args.count { a -> a.startsWith("-A") || a.startsWith("--auto") } }
         )
         val list = ArrayList<ByeDpiPreset>()
         val customRaw = AppSettings.nativeDpiCustomArgs.value.trim()
@@ -1047,14 +1049,14 @@ object NativeByeDpiEngine {
                                     return@async CandidateEval(preset, if (msg.isNotBlank()) "$code ($msg)" else code, null, null, null, false)
                                 }
                                 val autoCount = preset.args.count { it.startsWith("-A") || it.startsWith("--auto") }
-                                val tries = (autoCount + 1).coerceIn(1, 5)
-                                val ytRes = probeHttpsThroughSocks5(testPort, "www.youtube.com", ytIp, 3_600, tries)
+                                val tries = (autoCount + 1).coerceIn(1, 2)
+                                val ytRes = probeHttpsThroughSocks5(testPort, "www.youtube.com", ytIp, 2_200, tries)
                                 val imgRes = if (ytRes.ok) {
                                     probeHttpsThroughSocks5(
                                         proxyPort = testPort,
                                         host = "i.ytimg.com",
                                         resolvedIpv4 = imgIp,
-                                        timeoutMs = 4_600,
+                                        timeoutMs = 3_200,
                                         attempts = tries,
                                         path = "/vi/dQw4w9WgXcQ/sddefault.jpg",
                                         minPayloadBytes = 24_576
@@ -1063,12 +1065,12 @@ object NativeByeDpiEngine {
                                     null
                                 }
                                 val gvRes = if (imgRes?.ok == true) {
-                                    probeHttpsThroughSocks5(testPort, "manifest.googlevideo.com", gvIp, 4_400, tries)
+                                    probeHttpsThroughSocks5(testPort, "manifest.googlevideo.com", gvIp, 2_600, tries)
                                 } else {
                                     null
                                 }
                                 val nodeRes = if (gvRes?.ok == true && realMediaNode != null) {
-                                    probeHttpsThroughSocks5(testPort, realMediaNode, nodeIp, 4_600, tries)
+                                    probeHttpsThroughSocks5(testPort, realMediaNode, nodeIp, 2_800, tries)
                                 } else {
                                     gvRes
                                 }

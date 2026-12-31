@@ -1662,9 +1662,9 @@ fun NothingPlayerScreen(
     LaunchedEffect(initialVideo.url, directLoading, directDetails, useWebFallback, playFromLocal) {
         if (!playFromLocal && directLoading && directDetails == null && !useWebFallback && !videoId.isNullOrBlank()) {
             val fallbackDelayMs = when {
-                com.nothingtube.app.data.NothingDpiProxy.isAnyTunnelActive() -> 4_500L
-                isTvPlaybackMode -> 10_500L
-                else -> 6_800L
+                com.nothingtube.app.data.NothingDpiProxy.isAnyTunnelActive() -> 2_800L
+                isTvPlaybackMode -> 9_000L
+                else -> 4_800L
             }
             delay(fallbackDelayMs)
             if (directDetails == null && !useWebFallback) {

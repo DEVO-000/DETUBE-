@@ -211,9 +211,19 @@ object InnerTubeFallback {
             androidSdk = 32
         ),
         ClientProfile(
+            label = "TV_EMBED",
+            name = "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
+            version = "2.0",
+            clientId = "85",
+            userAgent = TIZEN_UA,
+            referer = "https://www.youtube.com/",
+            isEmbed = true,
+            supportsWebAuth = false
+        ),
+        ClientProfile(
             label = "MWEB_AUTH",
             name = "MWEB",
-            version = "2.20261201.00.00",
+            version = "2.20250311.03.00",
             clientId = "2",
             userAgent = IOS_MOBILE_SAFARI_UA,
             deviceMake = "Apple",
@@ -227,7 +237,7 @@ object InnerTubeFallback {
         ClientProfile(
             label = "TV_AUTH",
             name = "TVHTML5",
-            version = "7.20261201.13.00",
+            version = "7.20250312.16.00",
             clientId = "7",
             userAgent = TIZEN_UA,
             referer = "https://www.youtube.com/tv",
@@ -372,7 +382,7 @@ object InnerTubeFallback {
             val effectiveUa = resolveUserAgentForStreamUrl(url, userAgent)
             val isGv = !isHls && url.contains("googlevideo.com", ignoreCase = true)
             val clen = if (!isHls) FastStartByteCache.extractClen(url) else -1L
-            val targetBytes = if (clen > 0L) minOf(65_536L, clen).toInt().coerceAtLeast(1_024) else 65_536
+            val targetBytes = if (clen > 0L) minOf(24_576L, clen).toInt().coerceAtLeast(1_024) else 24_576
             val reqUrl = if (isGv && !url.contains("range=", ignoreCase = true)) {
                 val sep = if (url.contains("?")) "&" else "?"
                 "${url}${sep}range=0-${targetBytes - 1}"
@@ -397,7 +407,7 @@ object InnerTubeFallback {
                             val out = java.io.ByteArrayOutputStream(targetBytes)
                             val buf = ByteArray(8_192)
                             val ins = body.byteStream()
-                            val readCapMs = minOf(deadlineMs - 180L, System.currentTimeMillis() + 900L)
+                            val readCapMs = minOf(deadlineMs - 180L, System.currentTimeMillis() + 420L)
                             while (out.size() < targetBytes && System.currentTimeMillis() < readCapMs) {
                                 val toRead = minOf(buf.size, targetBytes - out.size())
                                 val n = ins.read(buf, 0, toRead)

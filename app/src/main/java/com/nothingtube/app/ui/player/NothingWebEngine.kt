@@ -238,16 +238,6 @@ object ActiveVideoWebHolder {
             cm.setAcceptCookie(true)
             cm.setAcceptThirdPartyCookies(this, true)
             val existingYtCookies = cm.getCookie("https://m.youtube.com") ?: ""
-            if (com.nothingtube.app.data.YouTubeAuthManager.isLoggedIn() && !existingYtCookies.contains("SAPISID=")) {
-                val authRaw = com.nothingtube.app.data.YouTubeAuthManager.getCookieString().orEmpty()
-                for (part in authRaw.split(';')) {
-                    val kv = part.trim()
-                    if (kv.contains('=')) {
-                        cm.setCookie("https://youtube.com", "$kv; Path=/; Domain=.youtube.com; Secure")
-                    }
-                }
-                try { cm.flush() } catch (_: Throwable) {}
-            }
             if (!existingYtCookies.contains("SOCS=")) {
                 cm.setCookie(
                     "https://youtube.com",
@@ -459,8 +449,21 @@ object ActiveVideoWebHolder {
                     super.onPageFinished(view, url)
                     val shortU = url?.substringAfter("://")?.substringBefore("?")?.take(48).orEmpty()
                     if (shortU.isNotBlank()) NetworkClient.log("WebView loaded: $shortU")
-                    injectPlayerJs(view)
                     val loadedVid = currentVideoId
+                    val isCookieBroken = url?.contains("CookieMismatch", ignoreCase = true) == true ||
+                        url?.contains("accounts.google.com", ignoreCase = true) == true
+                    if (isCookieBroken && !loadedVid.isNullOrBlank() && webView === view) {
+                        NetworkClient.log("WebView CookieMismatch -> мгновенный embed")
+                        try { CookieManager.getInstance().removeSessionCookies(null) } catch (_: Throwable) {}
+                        val startSnap = currentStartSec.toInt().coerceAtLeast(0)
+                        val startQ = if (startSnap >= 2) "&start=$startSnap" else ""
+                        view?.loadUrl(
+                            "https://www.youtube-nocookie.com/embed/$loadedVid?autoplay=1&mute=1&playsinline=1&enablejsapi=1&controls=0&rel=0&hl=ru$startQ",
+                            mapOf("Referer" to "https://www.youtube-nocookie.com/", "Accept-Language" to "ru-RU,ru;q=0.9")
+                        )
+                        return
+                    }
+                    injectPlayerJs(view)
                     val isEmbedPage = url?.contains("/embed/", ignoreCase = true) == true
                     if (!isEmbedPage && !loadedVid.isNullOrBlank()) {
                         val startSnap = currentStartSec.toInt().coerceAtLeast(0)
@@ -469,11 +472,11 @@ object ActiveVideoWebHolder {
                                 NetworkClient.log("WebView m.youtube не дал кадр -> переход на embed")
                                 val startQ = if (startSnap >= 2) "&start=$startSnap" else ""
                                 view?.loadUrl(
-                                    "https://www.youtube-nocookie.com/embed/$loadedVid?autoplay=1&playsinline=1&rel=0&hl=ru$startQ",
-                                    mapOf("Referer" to "https://www.youtube.com/", "Accept-Language" to "ru-RU,ru;q=0.9")
+                                    "https://www.youtube-nocookie.com/embed/$loadedVid?autoplay=1&mute=1&playsinline=1&enablejsapi=1&controls=0&rel=0&hl=ru$startQ",
+                                    mapOf("Referer" to "https://www.youtube-nocookie.com/", "Accept-Language" to "ru-RU,ru;q=0.9")
                                 )
                             }
-                        }, 6_500L)
+                        }, 4_200L)
                     }
                 }
             }
@@ -976,10 +979,10 @@ private fun parseWebExtractedStreams(jsonStr: String, ua: String): List<VideoQua
 private const val SAFE_MOBILE_CSS =
     "html,body,ytm-app,#app,ytm-watch,.page-container{background:#000!important;background-color:#000!important;overflow:hidden!important;margin:0!important;padding:0!important;width:100%!important;height:100%!important;min-width:0!important;max-width:100%!important;}" +
     "body *{visibility:hidden!important;}" +
-    "header,ytm-mobile-topbar-renderer,.mobile-topbar-header,#header-bar,ytm-watch-below-the-player,ytm-single-column-watch-next-results-renderer,ytm-item-section-renderer,ytm-pivot-bar-renderer,.watch-below-the-player,ytm-slim-video-metadata-section-renderer,.slim-video-information-renderer,ytm-companion-slot-renderer,ytm-dialog,tp-yt-paper-dialog,tp-yt-iron-overlay-backdrop,ytm-engagement-panel-section-list-renderer,.ytp-popup,.ytp-panel,.ytp-cards-teaser,.ytp-suggested-action,.player-controls-top,.player-controls-bottom,.player-controls-middle,.player-controls-content,.player-controls-background,.player-controls-background-container,#player-control-overlay,.player-control-overlay,.ytm-player-controls-overlay,.ytp-chrome-top,.ytp-chrome-bottom,.ytp-gradient-top,.ytp-gradient-bottom,.ytp-unmute,.ytp-cued-thumbnail-overlay,.ytp-bezel,.ytp-spinner,.ytp-watermark,.ytp-youtube-button,.ytp-title,.ytp-title-channel,.ytp-pause-overlay,.ytp-pause-overlay-container,.ytp-ce-element,.ytp-endscreen-content,.ytp-ad-overlay-container,.ytp-ad-module,.ytp-ad-message-container,.ytp-large-play-button,.ytp-progress-bar-container,.ytp-time-display,.ytm-autonav-overlay,ytm-custom-control,ytm-progress-bar,.page-load-progress-bar,.ytm-bottom-sheet-overlay,.ytm-mealbar-promo-renderer{display:none!important;opacity:0!important;visibility:hidden!important;pointer-events:none!important;}" +
+    "header,ytm-mobile-topbar-renderer,.mobile-topbar-header,#header-bar,ytm-watch-below-the-player,ytm-single-column-watch-next-results-renderer,ytm-item-section-renderer,ytm-pivot-bar-renderer,.watch-below-the-player,ytm-slim-video-metadata-section-renderer,.slim-video-information-renderer,ytm-companion-slot-renderer,ytm-dialog,tp-yt-paper-dialog,tp-yt-iron-overlay-backdrop,ytm-engagement-panel-section-list-renderer,.ytp-popup,.ytp-panel,.ytp-cards-teaser,.ytp-suggested-action,.player-controls-top,.player-controls-bottom,.player-controls-middle,.player-controls-content,.player-controls-background,.player-controls-background-container,#player-control-overlay,.player-control-overlay,.ytm-player-controls-overlay,.ytp-chrome-top,.ytp-chrome-bottom,.ytp-gradient-top,.ytp-gradient-bottom,.ytp-unmute,.ytp-cued-thumbnail-overlay,.ytp-bezel,.ytp-spinner,.ytp-watermark,.ytp-youtube-button,.ytp-title,.ytp-title-channel,.ytp-pause-overlay,.ytp-pause-overlay-container,.ytp-ce-element,.ytp-endscreen-content,.ytp-ad-overlay-container,.ytp-ad-module,.ytp-ad-message-container,.ytp-progress-bar-container,.ytp-time-display,.ytm-autonav-overlay,ytm-custom-control,ytm-progress-bar,.page-load-progress-bar,.ytm-bottom-sheet-overlay,.ytm-mealbar-promo-renderer{display:none!important;opacity:0!important;visibility:hidden!important;pointer-events:none!important;}" +
     "#player-container-id,.player-container,#player,#movie_player,.html5-video-player,.html5-video-container{visibility:visible!important;position:fixed!important;top:0!important;left:0!important;right:0!important;bottom:0!important;width:100%!important;height:100%!important;max-width:100%!important;max-height:100%!important;min-width:0!important;min-height:0!important;margin:0!important;padding:0!important;background:#000!important;transform:none!important;contain:none!important;z-index:2147483640!important;}" +
     "video,video.html5-main-video{visibility:visible!important;opacity:1!important;position:fixed!important;top:0!important;left:0!important;right:0!important;bottom:0!important;width:100%!important;height:100%!important;max-width:100%!important;max-height:100%!important;min-width:0!important;min-height:0!important;object-fit:contain!important;background:#000!important;transform:none!important;z-index:2147483642!important;}" +
-    "html.nt-cover video,html.nt-cover video.html5-main-video{object-fit:cover!important;}" +
+    "html.nt-cover video,html.nt-cover video.html5-main-video{object-fit:cover!important;}.ytp-large-play-button{opacity:0!important;}" +
     ".ytp-caption-window-container,.ytp-caption-window-container *,.caption-window,.caption-window *,.captions-text,.ytp-caption-segment{visibility:visible!important;z-index:2147483645!important;}" +
     "html.nt-hide-cc .ytp-caption-window-container,html.nt-hide-cc .ytp-caption-window-container *,html.nt-hide-cc .caption-window,html.nt-hide-cc .caption-window *,html.nt-hide-cc .captions-text,html.nt-hide-cc .ytp-caption-segment,html.nt-pip-hide-cc .ytp-caption-window-container,html.nt-pip-hide-cc .ytp-caption-window-container *,html.nt-pip-hide-cc .caption-window,html.nt-pip-hide-cc .caption-window *,html.nt-pip-hide-cc .captions-text,html.nt-pip-hide-cc .ytp-caption-segment,html.nt-mini-hide-cc .ytp-caption-window-container,html.nt-mini-hide-cc .ytp-caption-window-container *,html.nt-mini-hide-cc .caption-window,html.nt-mini-hide-cc .caption-window *,html.nt-mini-hide-cc .captions-text,html.nt-mini-hide-cc .ytp-caption-segment,html.nt-custom-cc .ytp-caption-window-container,html.nt-custom-cc .ytp-caption-window-container *,html.nt-custom-cc .caption-window,html.nt-custom-cc .caption-window *{display:none!important;opacity:0!important;visibility:hidden!important;}" +
     ".ytp-caption-segment{font-family:monospace!important;background:rgba(0,0,0,0.82)!important;color:#fff!important;border-radius:6px!important;padding:2px 6px!important;}" +
