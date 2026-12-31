@@ -322,7 +322,7 @@ private class YouTubeChunkedDataSource(
     private fun openNextChunk(): Boolean {
         closeChunk()
         if (currentPos >= endPos) return false
-        val onDpi = !com.nothingtube.app.data.NothingDpiProxy.isVpnActive.value && AppSettings.dpiBypassMode.value != "off"
+        val onDpi = com.nothingtube.app.data.NothingDpiProxy.isByeDpiOnlyActive()
         val step = if (onDpi) {
             when (chunkIndex) {
                 0 -> 256L * 1024L
@@ -1662,9 +1662,9 @@ fun NothingPlayerScreen(
     LaunchedEffect(initialVideo.url, directLoading, directDetails, useWebFallback, playFromLocal) {
         if (!playFromLocal && directLoading && directDetails == null && !useWebFallback && !videoId.isNullOrBlank()) {
             val fallbackDelayMs = when {
-                com.nothingtube.app.data.NothingDpiProxy.isVpnActive.value -> 2_800L
+                com.nothingtube.app.data.NothingDpiProxy.isAnyTunnelActive() -> 4_500L
                 isTvPlaybackMode -> 10_500L
-                else -> 6_200L
+                else -> 6_800L
             }
             delay(fallbackDelayMs)
             if (directDetails == null && !useWebFallback) {
@@ -2438,11 +2438,11 @@ fun NothingPlayerScreen(
     }
     LaunchedEffect(showLoadingPoster, initialVideo.url, streamReloadNonce) {
         if (showLoadingPoster) {
-            val waitLimitMs = if (com.nothingtube.app.data.NothingDpiProxy.isVpnActive.value) 15_000L else 22_000L
+            val waitLimitMs = if (com.nothingtube.app.data.NothingDpiProxy.isAnyTunnelActive()) 18_000L else 22_000L
             delay(waitLimitMs)
             if (!isVideoReady && !everRenderedFrame) {
                 loadTimedOut = true
-                if (!com.nothingtube.app.data.NothingDpiProxy.isVpnActive.value && AppSettings.dpiBypassMode.value != "off") {
+                if (com.nothingtube.app.data.NothingDpiProxy.isByeDpiOnlyActive()) {
                     com.nothingtube.app.data.NothingDpiProxy.reportVideoPlaybackStall()
                 }
             }
@@ -4738,6 +4738,7 @@ fun NothingPlayerScreen(
                                     text = when {
                                         dpiHealingNow -> dpiHealStatusNow ?: "Проверяем стратегии обхода..."
                                         dpiReportMsg != null -> dpiReportMsg!!
+                                        !directError.isNullOrBlank() -> directError!!.take(120)
                                         else -> "Возможно, это платный фильм (DRM) или сбой обхода"
                                     },
                                     color = when {
