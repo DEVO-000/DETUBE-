@@ -135,7 +135,7 @@ internal fun LiquidVideoDescriptionSheet(
                         addStyle(
                             style = SpanStyle(
                                 color = accent,
-                                fontFamily = FontFamily.Monospace,
+                                fontFamily = NothingColors.MonoFont,
                                 fontWeight = FontWeight.Bold
                             ),
                             start = timeStart,

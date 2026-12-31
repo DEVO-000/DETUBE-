@@ -4,8 +4,10 @@ import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -77,6 +79,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -85,7 +88,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -1043,6 +1049,14 @@ internal fun PlayerQuickMoreSheet(
         isLight -> Color.White
         else -> Color(0xFF1C1D20)
     }
+    val dismissThresholdPx = with(LocalDensity.current) { 86.dp.toPx() }
+    var dragPx by remember { mutableFloatStateOf(0f) }
+    var draggingHandle by remember { mutableStateOf(false) }
+    val animDragY by animateFloatAsState(
+        targetValue = dragPx,
+        animationSpec = if (draggingHandle) tween(0) else spring(dampingRatio = 0.80f, stiffness = 420f),
+        label = "moreSheetDragY"
+    )
     Box(
         contentAlignment = Alignment.BottomCenter,
         modifier = Modifier
@@ -1065,23 +1079,54 @@ internal fun PlayerQuickMoreSheet(
                 .fillMaxWidth()
                 .widthIn(max = 540.dp)
                 .heightIn(max = sheetMaxH)
+                .graphicsLayer { translationY = animDragY }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     onClick = {}
                 )
         ) {
-            Column(modifier = Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 10.dp)) {
-                Box(
+            Column(modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 10.dp)) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
-                        .align(Alignment.CenterHorizontally)
-                        .padding(bottom = 6.dp)
-                        .width(42.dp)
-                        .height(4.dp)
-                        .clip(CircleShape)
-                        .background(if (isLight) Color(0xFFBEBECA) else Color(0x4DFFFFFF))
-                        .clickable(onClick = onDismiss)
-                )
+                        .fillMaxWidth()
+                        .pointerInput(dismissThresholdPx) {
+                            detectVerticalDragGestures(
+                                onDragStart = { draggingHandle = true },
+                                onDragEnd = {
+                                    draggingHandle = false
+                                    if (dragPx >= dismissThresholdPx) {
+                                        NothingHaptics.tick()
+                                        onDismiss()
+                                    } else dragPx = 0f
+                                },
+                                onDragCancel = { draggingHandle = false; dragPx = 0f }
+                            ) { change, dragAmount ->
+                                change.consume()
+                                dragPx = (dragPx + dragAmount).coerceAtLeast(0f)
+                            }
+                        }
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                                NothingHaptics.tick()
+                                onDismiss()
+                            }
+                            .padding(top = 4.dp, bottom = 8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(44.dp)
+                                .height(4.5.dp)
+                                .clip(CircleShape)
+                                .background(if (draggingHandle) NothingColors.Red else if (isLight) Color(0xFFBEBECA) else Color(0x4DFFFFFF))
+                        )
+                    }
+                }
                 if (!isYtMore) Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -1288,6 +1333,14 @@ internal fun PlaybackQueueOverlaySheet(
     val sheetBorder = androidx.compose.ui.graphics.Brush.verticalGradient(
         listOf(accent.copy(alpha = 0.55f), if (isLight) NothingColors.Border else Color(0x1EFFFFFF))
     )
+    val qThresholdPx = with(LocalDensity.current) { 86.dp.toPx() }
+    var qDragPx by remember { mutableFloatStateOf(0f) }
+    var qDragging by remember { mutableStateOf(false) }
+    val qAnimY by animateFloatAsState(
+        targetValue = qDragPx,
+        animationSpec = if (qDragging) tween(0) else spring(dampingRatio = 0.80f, stiffness = 420f),
+        label = "queueSheetDragY"
+    )
     Box(
         contentAlignment = Alignment.BottomCenter,
         modifier = Modifier
@@ -1309,13 +1362,42 @@ internal fun PlaybackQueueOverlaySheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(max = 460.dp)
+                .graphicsLayer { translationY = qAnimY }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     onClick = {}
                 )
         ) {
-            Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
+            Column(modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 14.dp)) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .pointerInput(qThresholdPx) {
+                            detectVerticalDragGestures(
+                                onDragStart = { qDragging = true },
+                                onDragEnd = {
+                                    qDragging = false
+                                    if (qDragPx >= qThresholdPx) {
+                                        NothingHaptics.tick()
+                                        onDismiss()
+                                    } else qDragPx = 0f
+                                },
+                                onDragCancel = { qDragging = false; qDragPx = 0f }
+                            ) { change, dragAmount ->
+                                change.consume()
+                                qDragPx = (qDragPx + dragAmount).coerceAtLeast(0f)
+                            }
+                        }
+                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                            NothingHaptics.tick()
+                            onDismiss()
+                        }
+                        .padding(top = 2.dp, bottom = 8.dp)
+                ) {
+                    Box(modifier = Modifier.width(42.dp).height(4.dp).clip(CircleShape).background(if (qDragging) accent else if (isLight) Color(0xFFBEBECA) else Color(0x4DFFFFFF)))
+                }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,

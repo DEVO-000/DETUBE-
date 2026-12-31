@@ -308,10 +308,10 @@ internal fun PlayerAmbientGlowBackdrop(
                         alpha = glowAlpha,
                         filterQuality = FilterQuality.High
                     )
-                    val edgeFadeW = (sideW * (1.15f - safeReach * 0.65f)).coerceIn(8f, sideW)
+                    val edgeFadeW = (sideW * (0.95f - safeReach * 0.55f)).coerceIn(6f, sideW)
                     drawRect(
                         brush = Brush.horizontalGradient(
-                            colors = listOf(Color.Black.copy(alpha = 0.72f), Color.Transparent),
+                            colors = listOf(Color.Black.copy(alpha = 0.26f), Color.Transparent),
                             startX = 0f,
                             endX = edgeFadeW
                         ),
@@ -320,7 +320,7 @@ internal fun PlayerAmbientGlowBackdrop(
                     )
                     drawRect(
                         brush = Brush.horizontalGradient(
-                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f)),
+                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.26f)),
                             startX = w - edgeFadeW,
                             endX = w
                         ),
@@ -361,10 +361,10 @@ internal fun PlayerAmbientGlowBackdrop(
                         alpha = glowAlpha,
                         filterQuality = FilterQuality.High
                     )
-                    val edgeFadeH = (barH * (1.15f - safeReach * 0.65f)).coerceIn(8f, barH)
+                    val edgeFadeH = (barH * (0.95f - safeReach * 0.55f)).coerceIn(6f, barH)
                     drawRect(
                         brush = Brush.verticalGradient(
-                            colors = listOf(Color.Black.copy(alpha = 0.72f), Color.Transparent),
+                            colors = listOf(Color.Black.copy(alpha = 0.26f), Color.Transparent),
                             startY = 0f,
                             endY = edgeFadeH
                         ),
@@ -373,7 +373,7 @@ internal fun PlayerAmbientGlowBackdrop(
                     )
                     drawRect(
                         brush = Brush.verticalGradient(
-                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f)),
+                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.26f)),
                             startY = h - edgeFadeH,
                             endY = h
                         ),

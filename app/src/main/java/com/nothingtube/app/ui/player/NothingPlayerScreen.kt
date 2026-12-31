@@ -986,7 +986,7 @@ private fun CompactMiniPlayerOverlay(
                                 .clickable(onClick = onCycleSpeed)
                                 .padding(horizontal = 6.dp, vertical = 3.dp)
                         ) {
-                            Text(rateText, color = Color.White, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 8.sp)
+                            Text(rateText, color = Color.White, fontFamily = NothingColors.MonoFont, fontWeight = FontWeight.Bold, fontSize = 8.sp)
                         }
                     }
                     Box(
@@ -1203,6 +1203,8 @@ fun NothingPlayerScreen(
     var effectiveStartSec by remember(initialVideo.url) { mutableStateOf(initialStartSec) }
     var savedResumePosMs by remember(initialVideo.url) { mutableStateOf((initialStartSec * 1000f).toLong().coerceAtLeast(0L)) }
     var appInForeground by remember { mutableStateOf(true) }
+    var blockedInBackground by remember { mutableStateOf(false) }
+    var wasPlayingBeforeStop by remember { mutableStateOf(false) }
     var pendingTransportReload by remember(initialVideo.url) { mutableStateOf(false) }
     var seekHoldUntilMs by remember(initialVideo.url) { mutableStateOf(0L) }
     var exoIsPlaying by remember(initialVideo.url) { mutableStateOf(false) }
@@ -1579,7 +1581,20 @@ fun NothingPlayerScreen(
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (isPlaying && blockedInBackground) {
+                    exoPlayer.playWhenReady = false
+                    exoPlayer.pause()
+                    exoIsPlaying = false
+                    return
+                }
                 exoIsPlaying = isPlaying
+            }
+
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (playWhenReady && blockedInBackground) {
+                    exoPlayer.playWhenReady = false
+                    exoPlayer.pause()
+                }
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -1782,7 +1797,7 @@ fun NothingPlayerScreen(
                 if (resumeMs > 500L) exoPlayer.seekTo(resumeMs)
                 exoPlayer.setPlaybackSpeed(playbackRate)
                 exoPlayer.volume = if (exoMuted) 0f else 1f
-                val allowPlayNow = appInForeground || inPip || isRoadMode || appCfg.backgroundPlaybackEnabled
+                val allowPlayNow = !blockedInBackground && (appInForeground || inPip || isRoadMode || (appCfg.backgroundPlaybackEnabled && wasPlayingBeforeStop))
                 exoPlayer.playWhenReady = allowPlayNow
                 if (hasOfflineCopy) {
                     NetworkClient.log("Офлайн-режим: открыт локальный файл ${file.name}")
@@ -2009,7 +2024,7 @@ fun NothingPlayerScreen(
         } else {
             maxOf((effectiveStartSec * 1000f).toLong().coerceAtLeast(0L), savedResumePosMs)
         }
-        val allowAutoPlay = appInForeground || inPip || isRoadMode || appCfg.backgroundPlaybackEnabled
+        val allowAutoPlay = !blockedInBackground && (appInForeground || inPip || isRoadMode || (appCfg.backgroundPlaybackEnabled && wasPlayingBeforeStop))
         val keepPlaying = if (sameVideo) (exoPlayer.playWhenReady && allowAutoPlay) else allowAutoPlay
         if (!sameVideo) {
             exoReady = false
@@ -2089,6 +2104,7 @@ fun NothingPlayerScreen(
         try {
             val tsBuilder = exoPlayer.trackSelectionParameters.buildUpon()
                 .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false)
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, sub == null)
                 .setPreferredAudioLanguage("ru")
             if (!hlsMaster.isNullOrBlank()) {
                 if (hlsTargetHeight > 0) {
@@ -2555,8 +2571,8 @@ fun NothingPlayerScreen(
         val pk = heatmapPeaks[digestPeakIndex]
         if (usingExo) {
             exoPlayer.seekTo((pk.startSec * 1000f).toLong())
-            if (!exoPlayer.isPlaying) exoPlayer.play()
-        } else {
+            if (!exoPlayer.isPlaying && !blockedInBackground) exoPlayer.play()
+        } else if (!blockedInBackground) {
             webController.seekTo(pk.startSec)
         }
         var rem = 18
@@ -2829,9 +2845,10 @@ fun NothingPlayerScreen(
         }
     }
 
-    LaunchedEffect(inPip, isRoadMode, appCfg.pipEnabled, appCfg.backgroundPlaybackEnabled, appCfg.screenOffPlaybackEnabled, isMinimized, usingWeb, usingExo) {
+    LaunchedEffect(inPip, isRoadMode, appCfg.pipEnabled, appCfg.backgroundPlaybackEnabled, appCfg.screenOffPlaybackEnabled, isMinimized, usingWeb, usingExo, blockedInBackground, appInForeground) {
         if (usingWeb) {
-            webController.setBackgroundAudioMode(isRoadMode || inPip || appCfg.backgroundPlaybackEnabled || appCfg.screenOffPlaybackEnabled || (appCfg.pipEnabled && !isMinimized))
+            val allowWebBg = isRoadMode || inPip || (!blockedInBackground && (appCfg.backgroundPlaybackEnabled || appCfg.screenOffPlaybackEnabled || (appCfg.pipEnabled && !isMinimized && appInForeground)))
+            webController.setBackgroundAudioMode(allowWebBg)
             webController.setPipMode(inPip)
         }
         if (inPip) {
@@ -2975,7 +2992,6 @@ fun NothingPlayerScreen(
     val curVideoUrlState by rememberUpdatedState(initialVideo.url)
     val curIsLocalFileState by rememberUpdatedState(isLocalFile)
     val curOfflineFileState by rememberUpdatedState(offlineLocalFile)
-    var wasPlayingBeforeStop by remember { mutableStateOf(false) }
     DisposableEffect(context) {
         val lifecycleHandler = Handler(Looper.getMainLooper())
         var pendingStopRunnable: Runnable? = null
@@ -3044,6 +3060,7 @@ fun NothingPlayerScreen(
         }
 
         fun enterBackgroundAudioMode() {
+            blockedInBackground = false
             startBgAudioService()
             if (curUsingExo) {
                 if (!videoTrackSuspended) {
@@ -3079,9 +3096,11 @@ fun NothingPlayerScreen(
         }
 
         fun pauseForStop() {
+            blockedInBackground = true
             cancelPendingStop()
             restoreVideoTrackIfNeeded()
             if (curUsingExo) {
+                exoPlayer.playWhenReady = false
                 exoPlayer.pause()
             } else if (curUsingWeb) {
                 webController.setBackgroundAudioMode(false)
@@ -3170,7 +3189,7 @@ fun NothingPlayerScreen(
                     }
                     com.nothingtube.app.data.AppSessionCache.saveActiveVideo(context, latestHistoryVideo, exactSec, curIsMinimized)
                     if (!curRoadMode) {
-                        val playingBefore = curPlayingState || (curUsingExo && exoPlayer.playWhenReady)
+                        val playingBefore = (curUsingExo && exoPlayer.isPlaying) || (curUsingWeb && curPlayingState)
                         wasPlayingBeforeStop = playingBefore
                         val offOrLocked = isScreenOffOrLocked()
                         when {
@@ -3200,6 +3219,7 @@ fun NothingPlayerScreen(
                     }
                 }
                 Lifecycle.Event.ON_RESUME -> {
+                    blockedInBackground = false
                     appInForeground = true
                     screenOffFlag = false
                     cancelPendingStop()
@@ -3925,12 +3945,13 @@ fun NothingPlayerScreen(
                     1f
                 }
 
-                if (isFullscreen && !isZoomFill && !compactMini && !inPip && appCfg.ambilightEnabled) {
-                    val liveRatio = when {
-                        usingExo && exoLiveWidth > 0 && exoLiveHeight > 0 -> exoLiveWidth.toFloat() / exoLiveHeight.toFloat()
-                        usingWeb && webState.actualWidth > 0 && webState.actualHeight > 0 -> webState.actualWidth.toFloat() / webState.actualHeight.toFloat()
-                        else -> 16f / 9f
-                    }
+                val liveRatio = when {
+                    usingExo && exoLiveWidth > 0 && exoLiveHeight > 0 -> (exoLiveWidth.toFloat() / exoLiveHeight.toFloat()).coerceIn(0.45f, 2.5f)
+                    usingWeb && webState.actualWidth > 0 && webState.actualHeight > 0 -> (webState.actualWidth.toFloat() / webState.actualHeight.toFloat()).coerceIn(0.45f, 2.5f)
+                    else -> 16f / 9f
+                }
+                val showFsAmbient = isFullscreen && !isZoomFill && !compactMini && !inPip && appCfg.ambilightEnabled
+                if (showFsAmbient) {
                     PlayerAmbientGlowBackdrop(
                         thumbnailUrl = initialVideo.thumbnailUrl,
                         isPlaying = currentlyPlaying,
@@ -3949,12 +3970,33 @@ fun NothingPlayerScreen(
                     )
                 }
 
+                val mediaSurfaceModifier = if (showFsAmbient) {
+                    Modifier
+                        .align(Alignment.Center)
+                        .aspectRatio(liveRatio, matchHeightConstraintsFirst = boxAspect > liveRatio)
+                } else {
+                    Modifier.fillMaxSize()
+                }
+                val curSubFontStyle by com.nothingtube.app.data.UiStyleExtras.appFontStyle.collectAsState()
+                val curSubFontPath by com.nothingtube.app.data.UiStyleExtras.customFontPath.collectAsState()
+                val subTypeface = remember(curSubFontStyle, curSubFontPath) {
+                    when {
+                        curSubFontStyle == "custom" && curSubFontPath.isNotBlank() -> try {
+                            val f = File(curSubFontPath)
+                            if (f.exists() && f.length() > 64L) Typeface.createFromFile(f) else Typeface.SANS_SERIF
+                        } catch (_: Throwable) { Typeface.SANS_SERIF }
+                        curSubFontStyle == "serif" -> Typeface.SERIF
+                        curSubFontStyle == "mono" -> Typeface.MONOSPACE
+                        else -> Typeface.SANS_SERIF
+                    }
+                }
+
                 if (showLoadingPoster && !initialVideo.thumbnailUrl.isNullOrBlank()) {
                     AsyncImage(
                         model = initialVideo.thumbnailUrl,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
+                        modifier = mediaSurfaceModifier
                     )
                 }
                 if (!usingWeb) {
@@ -3973,16 +4015,21 @@ fun NothingPlayerScreen(
                                 descendantFocusability = android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
                                 setKeepContentOnPlayerReset(true)
                                 setShutterBackgroundColor(AndroidColor.TRANSPARENT)
-                                subtitleView?.setStyle(
-                                    CaptionStyleCompat(
-                                        AndroidColor.WHITE,
-                                        AndroidColor.argb(215, 0, 0, 0),
-                                        AndroidColor.TRANSPARENT,
-                                        CaptionStyleCompat.EDGE_TYPE_NONE,
-                                        AndroidColor.TRANSPARENT,
-                                        Typeface.MONOSPACE
+                                subtitleView?.let { sv ->
+                                    sv.setApplyEmbeddedStyles(false)
+                                    sv.setApplyEmbeddedFontSizes(false)
+                                    sv.setBottomPaddingFraction(0.08f)
+                                    sv.setStyle(
+                                        CaptionStyleCompat(
+                                            AndroidColor.WHITE,
+                                            AndroidColor.argb(190, 0, 0, 0),
+                                            AndroidColor.TRANSPARENT,
+                                            CaptionStyleCompat.EDGE_TYPE_NONE,
+                                            AndroidColor.TRANSPARENT,
+                                            subTypeface
+                                        )
                                     )
-                                )
+                                }
                             }
                         },
                         update = { view ->
@@ -3999,7 +4046,20 @@ fun NothingPlayerScreen(
                                 view.requestLayout()
                             }
                             view.subtitleView?.let { sv ->
-                                sv.visibility = if (inPip || compactMini) android.view.View.GONE else android.view.View.VISIBLE
+                                sv.setApplyEmbeddedStyles(false)
+                                sv.setApplyEmbeddedFontSizes(false)
+                                sv.setBottomPaddingFraction(0.08f)
+                                sv.setStyle(
+                                    CaptionStyleCompat(
+                                        AndroidColor.WHITE,
+                                        AndroidColor.argb(190, 0, 0, 0),
+                                        AndroidColor.TRANSPARENT,
+                                        CaptionStyleCompat.EDGE_TYPE_NONE,
+                                        AndroidColor.TRANSPARENT,
+                                        subTypeface
+                                    )
+                                )
+                                sv.visibility = if (inPip || compactMini || selectedDirectSubtitle == null) android.view.View.GONE else android.view.View.VISIBLE
                                 sv.setFixedTextSize(
                                     TypedValue.COMPLEX_UNIT_SP,
                                     appCfg.subtitleSizeSp.toFloat()
@@ -4016,7 +4076,7 @@ fun NothingPlayerScreen(
                             view.player = null
                             if (playerViewRef === view) playerViewRef = null
                         },
-                        modifier = Modifier.fillMaxSize()
+                        modifier = mediaSurfaceModifier
                     )
                 } else if (usingWeb && !(loadTimedOut && showLoadingPoster)) {
                     NothingVideoSurface(
@@ -4028,6 +4088,10 @@ fun NothingPlayerScreen(
                         subtitleAlign = appCfg.subtitleAlign,
                         controller = webController,
                         onStateUpdate = { incoming ->
+                            if (blockedInBackground && incoming.isPlaying) {
+                                webController.setBackgroundAudioMode(false)
+                                webController.pauseForBackground()
+                            }
                             val nowEl = android.os.SystemClock.elapsedRealtime()
                             val prev = webState
                             val keepDur = if ((incoming.isAd || (webHadReady && incoming.durationSec <= 0f)) && prev.durationSec > 1f) prev.durationSec else incoming.durationSec
@@ -4051,7 +4115,7 @@ fun NothingPlayerScreen(
                             if (isAudio && sniffedAudioUrl == null) sniffedAudioUrl = url
                             if (!isAudio && sniffedVideoUrl == null) sniffedVideoUrl = url
                         },
-                        modifier = Modifier.fillMaxSize()
+                        modifier = mediaSurfaceModifier
                     )
                 }
 

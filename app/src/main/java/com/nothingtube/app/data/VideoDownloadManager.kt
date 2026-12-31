@@ -158,7 +158,7 @@ object VideoDownloadManager {
         NetworkClient.okHttpClient.newBuilder()
             .dispatcher(dlDisp)
             .connectionPool(ConnectionPool(10, 5, TimeUnit.MINUTES))
-            .protocols(listOf(Protocol.HTTP_1_1))
+            .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
             .retryOnConnectionFailure(true)
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(45, TimeUnit.SECONDS)
@@ -1126,7 +1126,7 @@ object VideoDownloadManager {
                         } else {
                             YouTubeRepository.loadDownloadQualities(targetUrl, forceRefresh = true)
                         }
-                        freshDetails = YouTubeRepository.getCachedStream(targetUrl)
+                        freshDetails = directFast ?: YouTubeRepository.getCachedStream(targetUrl)
                         val freshQ = if (isAudioOnly) {
                             freshList.firstOrNull { it.height <= 1 }
                         } else {
@@ -1161,6 +1161,44 @@ object VideoDownloadManager {
                         throw ce
                     } catch (e: Throwable) {
                         lastErr = e
+                    }
+
+                    if (!recovered) {
+                        try {
+                            tmpTs.delete()
+                            outFile.delete()
+                            updateTask(ActiveDownloadTask(taskId, cleanTitle, quality.label, 3, "Подбор другого узла YouTube..."))
+                            val altList = YouTubeRepository.loadDownloadQualities("https://www.youtube.com/watch?v=$videoId", forceRefresh = true)
+                            if (freshDetails == null) freshDetails = YouTubeRepository.getCachedStream("https://www.youtube.com/watch?v=$videoId")
+                            val altQ = if (isAudioOnly) {
+                                altList.firstOrNull { it.height <= 1 }
+                            } else {
+                                altList
+                                    .filter { it.height >= 144 && !it.isHls && it.videoUrl != curResumeRec.videoUrl }
+                                    .minByOrNull { kotlin.math.abs(it.height - quality.height) }
+                                    ?: altList.firstOrNull { it.height >= 144 && it.videoUrl != curResumeRec.videoUrl }
+                            }
+                            if (altQ != null) {
+                                tmpVideo.delete()
+                                tmpAudio.delete()
+                                curResumeRec = curResumeRec.copy(
+                                    videoUrl = altQ.videoUrl,
+                                    audioUrl = altQ.audioUrl,
+                                    isVideoOnly = altQ.isVideoOnly,
+                                    isHls = altQ.isHls,
+                                    userAgent = altQ.userAgent,
+                                    videoTotalBytes = -1L,
+                                    audioTotalBytes = -1L
+                                )
+                                saveResumeRecord(curResumeRec)
+                                executeQuality(altQ, altQ.userAgent, ruAudioPair, forceSeq = true)
+                                recovered = true
+                            }
+                        } catch (ce: CancellationException) {
+                            throw ce
+                        } catch (e: Throwable) {
+                            lastErr = e
+                        }
                     }
 
                     if (!recovered && !isAudioOnly) {
@@ -1322,11 +1360,12 @@ object VideoDownloadManager {
     private fun buildMediaRequest(
         url: String,
         userAgent: String,
-        rangeHeader: String? = null
+        rangeHeader: String? = null,
+        forceHeaderRange: Boolean = false
     ): Request {
         var targetUrl = url
         var applyHeader = rangeHeader
-        if (!rangeHeader.isNullOrBlank() && rangeHeader.startsWith("bytes=") &&
+        if (!forceHeaderRange && !rangeHeader.isNullOrBlank() && rangeHeader.startsWith("bytes=") &&
             url.contains("googlevideo.com", ignoreCase = true) &&
             !url.contains("&range=", ignoreCase = true) &&
             !url.contains("?range=", ignoreCase = true)
@@ -1400,7 +1439,7 @@ object VideoDownloadManager {
         } catch (seqErr: Throwable) {
             checkCancelled(taskId)
             val low = (seqErr.message ?: "").lowercase(Locale.US)
-            if (low.contains("403") || low.contains("416") || low.contains("reset")) {
+            if (low.contains("403") || low.contains("416") || low.contains("503") || low.contains("reset")) {
                 dest.delete()
                 doDownloadDirectGet(taskId, url, userAgent, dest, onProgress)
             } else {
@@ -1543,6 +1582,7 @@ object VideoDownloadManager {
         if (totalLength > 0L) onTotalLengthKnown?.invoke(totalLength)
         var lastReported = -1
         var adaptiveDpiStep = DPI_CHUNK_BYTES
+        var forceHeaderRange = false
         FileOutputStream(dest).use { output ->
             while (true) {
                 checkCancelled(taskId)
@@ -1557,7 +1597,7 @@ object VideoDownloadManager {
                     checkCancelled(taskId)
                     val rangeStart = downloaded
                     if (rangeStart > endByte) break
-                    val call = newTrackedCall(taskId, buildMediaRequest(url, userAgent, "bytes=$rangeStart-$endByte"))
+                    val call = newTrackedCall(taskId, buildMediaRequest(url, userAgent, "bytes=$rangeStart-$endByte", forceHeaderRange = forceHeaderRange))
                     try {
                         call.execute().use { resp ->
                             if (resp.code == 416 && downloaded > 0L) {
@@ -1609,11 +1649,14 @@ object VideoDownloadManager {
                     } catch (t: Throwable) {
                         chunkErr = t
                         val lowM = (t.message ?: "").lowercase(Locale.US)
+                        if (lowM.contains("http 503")) {
+                            forceHeaderRange = !forceHeaderRange
+                        }
                         if (isDpi && adaptiveDpiStep > 384L * 1024L) {
                             adaptiveDpiStep = 384L * 1024L
                         }
-                        if (lowM.contains("http 403") || lowM.contains("http 410") || (lowM.contains("http 503") && attempt >= 2) || attempt >= 4) throw t
-                        try { Thread.sleep(380L * attempt) } catch (_: InterruptedException) {}
+                        if (lowM.contains("http 403") || lowM.contains("http 410") || (lowM.contains("http 503") && attempt >= 3) || attempt >= 4) throw t
+                        try { Thread.sleep(520L * attempt) } catch (_: InterruptedException) {}
                     } finally {
                         untrackCall(taskId, call)
                     }

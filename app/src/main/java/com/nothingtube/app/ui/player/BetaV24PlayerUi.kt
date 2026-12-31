@@ -3,7 +3,11 @@ package com.nothingtube.app.ui.player
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -51,6 +55,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -59,6 +64,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -93,7 +101,7 @@ private suspend fun loadTranscriptWithFallback(
     if (primary.isNotEmpty()) return@withContext primary
 
     fun decodeEntities(s: String): String = s
-        .replace(Regex("<[^>]+>"), "")
+        .replace(Regex("<[^>]+>"), " ")
         .replace("&amp;", "&")
         .replace("&lt;", "<")
         .replace("&gt;", ">")
@@ -104,8 +112,44 @@ private suspend fun loadTranscriptWithFallback(
         .replace(Regex("\\s+"), " ")
         .trim()
 
+    fun parseTimeToSec(raw: String): Float? {
+        val t = raw.trim().replace(',', '.')
+        if (t.isEmpty()) return null
+        if (t.endsWith("ms", true)) return t.dropLast(2).toFloatOrNull()?.div(1000f)
+        if (t.endsWith("s", true)) return t.dropLast(1).toFloatOrNull()
+        val parts = t.split(":")
+        return when (parts.size) {
+            3 -> {
+                val h = parts[0].toFloatOrNull() ?: return null
+                val m = parts[1].toFloatOrNull() ?: return null
+                val s = parts[2].toFloatOrNull() ?: return null
+                h * 3600f + m * 60f + s
+            }
+            2 -> {
+                val m = parts[0].toFloatOrNull() ?: return null
+                val s = parts[1].toFloatOrNull() ?: return null
+                m * 60f + s
+            }
+            else -> t.toFloatOrNull()
+        }
+    }
+
+    fun dedupCues(src: List<LocalTranscriptLine>): List<LocalTranscriptLine> {
+        if (src.size <= 1) return src
+        val out = ArrayList<LocalTranscriptLine>(src.size)
+        var prevTxt = ""
+        for (line in src) {
+            val t = line.text.trim()
+            if (t.isBlank()) continue
+            if (t.equals(prevTxt, ignoreCase = true)) continue
+            out.add(LocalTranscriptLine(line.startSec, t))
+            prevTxt = t
+        }
+        return out
+    }
+
     fun parseBody(raw: String): List<LocalTranscriptLine> {
-        val trimmed = raw.trim()
+        val trimmed = raw.trim().removePrefix("\uFEFF")
         if (trimmed.isEmpty()) return emptyList()
         val out = ArrayList<LocalTranscriptLine>()
         if (trimmed.startsWith("{")) {
@@ -126,35 +170,92 @@ private suspend fun loadTranscriptWithFallback(
                     }
                 }
             } catch (_: Throwable) {}
-            if (out.isNotEmpty()) return out
+            if (out.isNotEmpty()) return dedupCues(out)
         }
-        // XML srv1 (<text start="...">) и srv3 (<p t="..."><s>...</s></p>)
-        Regex("<text[^>]*start=\\x22([0-9.]+)\\x22[^>]*>([\\s\\S]*?)</text>", RegexOption.IGNORE_CASE)
+        // WebVTT и SRT (00:01:23.450 --> 00:01:26.100)
+        if (trimmed.contains("-->")) {
+            val lines = trimmed.lines()
+            var i = 0
+            while (i < lines.size) {
+                val l = lines[i].trim()
+                if (l.contains("-->")) {
+                    val startTok = l.substringBefore("-->").trim().substringAfterLast(' ')
+                    val sec = parseTimeToSec(startTok)
+                    val sb = StringBuilder()
+                    i++
+                    while (i < lines.size) {
+                        val nextL = lines[i].trim()
+                        if (nextL.isEmpty() || nextL.contains("-->")) break
+                        if (sb.isNotEmpty()) sb.append(' ')
+                        sb.append(nextL)
+                        i++
+                    }
+                    val txt = decodeEntities(sb.toString())
+                    if (sec != null && txt.isNotBlank()) {
+                        out.add(LocalTranscriptLine(sec, txt))
+                    }
+                } else {
+                    i++
+                }
+            }
+            if (out.isNotEmpty()) return dedupCues(out)
+        }
+        // XML srv1 (<text start="...">)
+        Regex("<text[^>]*start=[\"']([0-9.]+)[\"'][^>]*>([\\s\\S]*?)</text>", RegexOption.IGNORE_CASE)
             .findAll(trimmed).forEach { m ->
                 val sec = m.groupValues[1].toFloatOrNull() ?: 0f
                 val txt = decodeEntities(m.groupValues[2])
                 if (txt.isNotBlank()) out.add(LocalTranscriptLine(sec, txt))
             }
-        if (out.isNotEmpty()) return out
-        Regex("<p[^>]*\\bt=\\x22([0-9]+)\\x22[^>]*>([\\s\\S]*?)</p>", RegexOption.IGNORE_CASE)
+        if (out.isNotEmpty()) return dedupCues(out)
+        // XML srv3 (<p t="...">)
+        Regex("<p[^>]*\\bt=[\"']([0-9]+)[\"'][^>]*>([\\s\\S]*?)</p>", RegexOption.IGNORE_CASE)
             .findAll(trimmed).forEach { m ->
                 val ms = m.groupValues[1].toLongOrNull() ?: 0L
                 val txt = decodeEntities(m.groupValues[2])
                 if (txt.isNotBlank()) out.add(LocalTranscriptLine(ms / 1000f, txt))
             }
-        return out
+        if (out.isNotEmpty()) return dedupCues(out)
+        // TTML (<p begin="00:00:12.340">)
+        Regex("<p[^>]*\\bbegin=[\"']([^\"']+)[\"'][^>]*>([\\s\\S]*?)</p>", RegexOption.IGNORE_CASE)
+            .findAll(trimmed).forEach { m ->
+                val sec = parseTimeToSec(m.groupValues[1]) ?: 0f
+                val txt = decodeEntities(m.groupValues[2])
+                if (txt.isNotBlank()) out.add(LocalTranscriptLine(sec, txt))
+            }
+        return dedupCues(out)
     }
 
+    fun replaceFmt(url: String, fmt: String): String {
+        val fmtRegex = Regex("([?&])fmt=[^&]*", RegexOption.IGNORE_CASE)
+        return if (fmtRegex.containsMatchIn(url)) {
+            fmtRegex.replace(url, "$1fmt=$fmt")
+        } else {
+            val sep = if (url.contains("?")) "&" else "?"
+            "${url}${sep}fmt=$fmt"
+        }
+    }
+
+    val authCookie = com.nothingtube.app.data.YouTubeAuthManager.getCookieString()
     fun fetchUrl(url: String): List<LocalTranscriptLine> {
-        val candidates = if (url.contains("fmt=")) listOf(url) else listOf("$url&fmt=json3", url)
+        val clean = url.trim()
+        if (clean.isBlank()) return emptyList()
+        val candidates = linkedSetOf(
+            replaceFmt(clean, "json3"),
+            clean,
+            replaceFmt(clean, "vtt"),
+            replaceFmt(clean, "srv3")
+        )
         for (u in candidates) {
             try {
-                val req = okhttp3.Request.Builder()
+                val rb = okhttp3.Request.Builder()
                     .url(u)
                     .header("User-Agent", com.nothingtube.app.data.NetworkClient.USER_AGENT)
+                    .header("Accept-Language", "ru-RU,ru;q=0.9,en;q=0.8")
+                    .header("Referer", "https://www.youtube.com/")
                     .get()
-                    .build()
-                com.nothingtube.app.data.NetworkClient.okHttpClient.newCall(req).execute().use { r ->
+                if (!authCookie.isNullOrBlank()) rb.header("Cookie", authCookie)
+                com.nothingtube.app.data.NetworkClient.okHttpClient.newCall(rb.build()).execute().use { r ->
                     if (r.isSuccessful) {
                         val parsed = parseBody(r.body?.string().orEmpty())
                         if (parsed.isNotEmpty()) return parsed
@@ -178,30 +279,43 @@ private suspend fun loadTranscriptWithFallback(
     val vid = videoId?.trim().orEmpty()
     if (vid.length != 11) return@withContext emptyList()
 
-    // 2. Запрашиваем captionTracks через InnerTube player (ANDROID -> WEB)
+    // 2. Запрашиваем captionTracks через актуальные клиенты InnerTube (IOS -> ANDROID_VR -> WEB -> MWEB)
+    data class CapClient(val name: String, val ver: String, val id: String, val ua: String, val endpoint: String, val withAuth: Boolean)
     val clients = listOf(
-        Triple("ANDROID", "19.29.37", "com.google.android.youtube/19.29.37 (Linux; U; Android 14) gzip"),
-        Triple("WEB", "2.20251201.00.00", com.nothingtube.app.data.NetworkClient.USER_AGENT)
+        CapClient("IOS", "20.14.2", "5", "com.google.ios.youtube/20.14.2 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)", "https://youtubei.googleapis.com/youtubei/v1/player?prettyPrint=false", false),
+        CapClient("ANDROID_VR", "1.60.19", "28", "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip", "https://youtubei.googleapis.com/youtubei/v1/player?prettyPrint=false", false),
+        CapClient("WEB", "2.20250311.03.00", "1", com.nothingtube.app.data.NetworkClient.USER_AGENT, "https://www.youtube.com/youtubei/v1/player?prettyPrint=false", true),
+        CapClient("MWEB", "2.20250311.03.00", "2", "Mozilla/5.0 (iPhone; CPU iPhone OS 18_3_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3.1 Mobile/15E148 Safari/604.1", "https://m.youtube.com/youtubei/v1/player?prettyPrint=false", true)
     )
     val jsonMedia = "application/json; charset=utf-8".toMediaType()
-    for ((cName, cVer, ua) in clients) {
+    for (cl in clients) {
         try {
             val bodyObj = org.json.JSONObject().apply {
                 put("videoId", vid)
                 put("context", org.json.JSONObject().put("client", org.json.JSONObject().apply {
-                    put("clientName", cName)
-                    put("clientVersion", cVer)
+                    put("clientName", cl.name)
+                    put("clientVersion", cl.ver)
                     put("hl", "ru")
                     put("gl", "RU")
                 }))
             }
-            val req = okhttp3.Request.Builder()
-                .url("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+            val rb = okhttp3.Request.Builder()
+                .url(cl.endpoint)
                 .post(bodyObj.toString().toRequestBody(jsonMedia))
-                .header("User-Agent", ua)
+                .header("User-Agent", cl.ua)
                 .header("Content-Type", "application/json")
-                .build()
-            val raw = com.nothingtube.app.data.NetworkClient.okHttpClient.newCall(req).execute().use { r ->
+                .header("X-YouTube-Client-Name", cl.id)
+                .header("X-YouTube-Client-Version", cl.ver)
+            if (cl.withAuth && !authCookie.isNullOrBlank()) {
+                val origin = if (cl.name == "MWEB") "https://m.youtube.com" else "https://www.youtube.com"
+                rb.header("Origin", origin)
+                rb.header("Cookie", authCookie)
+                com.nothingtube.app.data.YouTubeAuthManager.buildSapisidHash(origin)?.let { h ->
+                    rb.header("Authorization", h)
+                    rb.header("X-Origin", origin)
+                }
+            }
+            val raw = com.nothingtube.app.data.NetworkClient.okHttpClient.newCall(rb.build()).execute().use { r ->
                 if (r.isSuccessful) r.body?.string().orEmpty() else ""
             }
             if (raw.startsWith("{")) {
@@ -240,6 +354,7 @@ private suspend fun loadTranscriptWithFallback(
     for (u in listOf(
         "https://www.youtube.com/api/timedtext?v=$vid&lang=ru&fmt=json3",
         "https://www.youtube.com/api/timedtext?v=$vid&lang=ru&kind=asr&fmt=json3",
+        "https://www.youtube.com/api/timedtext?v=$vid&lang=ru&fmt=vtt",
         "https://www.youtube.com/api/timedtext?v=$vid&lang=en&fmt=json3",
         "https://www.youtube.com/api/timedtext?v=$vid&lang=en&kind=asr&fmt=json3"
     )) {
@@ -283,6 +398,14 @@ internal fun TranscriptSearchSheet(
         if (q.isBlank()) cues.take(80)
         else cues.filter { it.text.contains(q, ignoreCase = true) }.take(120)
     }
+    val dismissThresholdPx = with(LocalDensity.current) { 86.dp.toPx() }
+    var dragPx by remember { mutableFloatStateOf(0f) }
+    var draggingHandle by remember { mutableStateOf(false) }
+    val animDragY by animateFloatAsState(
+        targetValue = dragPx,
+        animationSpec = if (draggingHandle) tween(0) else spring(dampingRatio = 0.80f, stiffness = 420f),
+        label = "trSheetDragY"
+    )
 
     Box(
         contentAlignment = if (isFullscreen) Alignment.Center else Alignment.BottomCenter,
@@ -302,10 +425,39 @@ internal fun TranscriptSearchSheet(
                 .fillMaxWidth()
                 .widthIn(max = 520.dp)
                 .heightIn(max = if (isFullscreen) 340.dp else 520.dp)
+                .graphicsLayer { translationY = animDragY }
                 .then(if (isYtMode && !isFullscreen) Modifier.navigationBarsPadding() else Modifier)
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {})
         ) {
-            Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
+            Column(modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 14.dp)) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .pointerInput(dismissThresholdPx) {
+                            detectVerticalDragGestures(
+                                onDragStart = { draggingHandle = true },
+                                onDragEnd = {
+                                    draggingHandle = false
+                                    if (dragPx >= dismissThresholdPx) {
+                                        NothingHaptics.tick()
+                                        onDismiss()
+                                    } else dragPx = 0f
+                                },
+                                onDragCancel = { draggingHandle = false; dragPx = 0f }
+                            ) { change, dragAmount ->
+                                change.consume()
+                                dragPx = (dragPx + dragAmount).coerceAtLeast(0f)
+                            }
+                        }
+                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                            NothingHaptics.tick()
+                            onDismiss()
+                        }
+                        .padding(top = 2.dp, bottom = 8.dp)
+                ) {
+                    Box(modifier = Modifier.width(42.dp).height(4.dp).clip(CircleShape).background(if (isLight) Color(0xFFBEBECA) else Color(0x4DFFFFFF)))
+                }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -461,6 +613,14 @@ internal fun HeatmapPeaksSheet(
     val sheetFill = if (isLight) NothingColors.Surface else Color(0xF5111118)
     val sheetBorder = Brush.verticalGradient(listOf(accent.copy(alpha = 0.55f), if (isLight) NothingColors.Border else Color(0x22FFFFFF)))
 
+    val hmThresholdPx = with(LocalDensity.current) { 86.dp.toPx() }
+    var hmDragPx by remember { mutableFloatStateOf(0f) }
+    var hmDragging by remember { mutableStateOf(false) }
+    val hmAnimY by animateFloatAsState(
+        targetValue = hmDragPx,
+        animationSpec = if (hmDragging) tween(0) else spring(dampingRatio = 0.80f, stiffness = 420f),
+        label = "hmSheetDragY"
+    )
     Box(
         contentAlignment = if (isFullscreen) Alignment.Center else Alignment.BottomCenter,
         modifier = Modifier
@@ -480,9 +640,38 @@ internal fun HeatmapPeaksSheet(
                 .fillMaxWidth()
                 .widthIn(max = 460.dp)
                 .heightIn(max = if (isFullscreen) 330.dp else 460.dp)
+                .graphicsLayer { translationY = hmAnimY }
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {})
         ) {
-            Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
+            Column(modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 14.dp)) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .pointerInput(hmThresholdPx) {
+                            detectVerticalDragGestures(
+                                onDragStart = { hmDragging = true },
+                                onDragEnd = {
+                                    hmDragging = false
+                                    if (hmDragPx >= hmThresholdPx) {
+                                        NothingHaptics.tick()
+                                        onDismiss()
+                                    } else hmDragPx = 0f
+                                },
+                                onDragCancel = { hmDragging = false; hmDragPx = 0f }
+                            ) { change, dragAmount ->
+                                change.consume()
+                                hmDragPx = (hmDragPx + dragAmount).coerceAtLeast(0f)
+                            }
+                        }
+                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                            NothingHaptics.tick()
+                            onDismiss()
+                        }
+                        .padding(top = 2.dp, bottom = 8.dp)
+                ) {
+                    Box(modifier = Modifier.width(42.dp).height(4.dp).clip(CircleShape).background(if (isLight) Color(0xFFBEBECA) else Color(0x4DFFFFFF)))
+                }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,

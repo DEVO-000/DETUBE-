@@ -41,6 +41,9 @@ object NothingColors {
     var buttonColorMode by mutableStateOf("interface")
     var customButtonColor by mutableStateOf(Color(0xFFD71921))
     var accentIconsEnabled by mutableStateOf(false)
+    var appFontFamily by mutableStateOf<FontFamily>(FontFamily.SansSerif)
+    var overrideMonoFont by mutableStateOf(false)
+    val MonoFont: FontFamily get() = if (overrideMonoFont) appFontFamily else FontFamily.Monospace
 
     val Black: Color get() = if (isLightTheme) Color(0xFFF3F3F0) else Color(0xFF111214)
     val Surface: Color get() = if (isLightTheme) Color(0xFFFFFFFF) else Color(0xFF1C1D20)
@@ -265,6 +268,13 @@ fun NothingTubeTheme(content: @Composable () -> Unit) {
         fontStyle == "serif" -> FontFamily.Serif
         fontStyle == "mono" -> FontFamily.Monospace
         else -> FontFamily.SansSerif
+    }
+    val shouldOverrideMono = (fontStyle == "custom" && customFontFamily != null) || fontStyle == "serif"
+    if (NothingColors.appFontFamily != activeFamily) {
+        NothingColors.appFontFamily = activeFamily
+    }
+    if (NothingColors.overrideMonoFont != shouldOverrideMono) {
+        NothingColors.overrideMonoFont = shouldOverrideMono
     }
     val activeTypography = remember(activeFamily) { buildNothingTypography(activeFamily) }
 
