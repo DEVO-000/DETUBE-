@@ -1,14 +1,31 @@
 # DETUBE+ — обновления
 
-Публичный канал обновлений приложения **DETUBE+** (`app.tubebox`). Приложение при запуске (не чаще раза в 6 часов) читает [`update.json`](update.json) отсюда (raw.githubusercontent.com) или с зеркала jsDelivr и предлагает скачать новую версию из раздела Releases.
+Публичный канал обновлений приложения **DETUBE+** (`app.tubebox`). Приложение проверяет обновления при запуске и при возвращении в приложение (не чаще раза в 30 минут), читая [`update.json`](update.json) отсюда (raw.githubusercontent.com) или с зеркала jsDelivr. Когда выходит новая версия, окно обновления появляется в приложении само; также приходит уведомление, а в меню есть пункт «Проверить обновления».
 
 ```json
-{"versionCode": 54, "versionName": "1.12.0", "apkUrl": "https://github.com/DEVO-000/DETUBE-/releases/download/v1.12.0/DETUBE-v1.12.0.apk", "notes": "...", "sha256": "..."}
+{"versionCode": 65, "versionName": "1.17.0", "apkUrl": "https://github.com/DEVO-000/DETUBE-/releases/download/v1.17.0/DETUBE-v1.17.0-full.apk", "notes": "...", "sha256": "..."}
 ```
 
-Как выпустить новую версию:
-1. Собрать APK, посчитать `sha256sum`.
-2. Создать релиз с тегом `vX.Y.Z` и прикрепить `DETUBE-vX.Y.Z.apk`.
-3. Обновить `update.json` (versionCode, versionName, apkUrl, notes, sha256) в ветке `main`.
+`apkUrl` ведёт на `-full.apk` (64- и 32-битные библиотеки) — он подходит любому устройству.
+
+## Как выпустить новую версию
+
+1. Изменить код, поднять `versionCode` и `versionName` в манифесте.
+2. Подписать APK ключом **detube2026** (см. ниже) — только он устанавливается поверх 1.17.0 и новее.
+3. Посчитать `sha256sum`, создать релиз с тегом `vX.Y.Z`, прикрепить `DETUBE-vX.Y.Z.apk` и `DETUBE-vX.Y.Z-full.apk`.
+4. Обновить `update.json` (versionCode, versionName, apkUrl, notes, sha256 полной версии) в ветке `main` — после этого обновление придёт во все установленные приложения.
 
 Бесплатно: GitHub Releases и raw-файлы не тарифицируются. Токен в приложении не хранится — репозиторий должен быть публичным.
+
+## Ключ подписи
+
+Все версии начиная с 1.17.0 подписаны ключом из хранилища `detube2026.jks` (псевдоним `detube`, пароль хранилища и ключа — `detube2026`). Отпечаток сертификата SHA-256: `4d6578cf36865ead8e6252cf366831943db88019b6b73e8dbe2a7f280850a732`.
+
+Копия хранилища лежит в закрытом репозитории `DEVO-000/detube-signing` — его нельзя публиковать публично: кто имеет этот ключ, тот может выпускать обновления, которые Android примет поверх установленного приложения. Версии 1.16.0 и старше подписаны другими ключами, поэтому на 1.17.0 они обновляются только после удаления приложения.
+
+Команда подписи:
+
+```
+apksigner sign --ks detube2026.jks --ks-pass pass:detube2026 --ks-key-alias detube --key-pass pass:detube2026 \
+  --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true --out app-signed.apk app-aligned.apk
+```
