@@ -35,6 +35,7 @@ data class ParsedVpnBundle(
 
 object VpnKeyParser {
     private const val MAX_URLTEST_NODES = 45
+    private const val MAX_PARSED_NODES = 250
     private val allowedSsMethods = setOf(
         "2022-blake3-aes-128-gcm",
         "2022-blake3-aes-256-gcm",
@@ -46,7 +47,7 @@ object VpnKeyParser {
         "xchacha20-ietf-poly1305"
     )
     private val safeHexRegex = Regex("^[0-9a-fA-F]{0,16}$")
-    private val supportedSchemeRegex = Regex("^(?i)(vless|vmess|hy2|hysteria2|ss|trojan)://")
+    private val supportedSchemeRegex = Regex("^(?i)(vless|vmess|hy2|hysteria2|ss|trojan|tuic|anytls)://")
 
     fun isSubscriptionUrl(raw: String): Boolean {
         val t = raw.trim()
@@ -67,7 +68,9 @@ object VpnKeyParser {
             "hy2", "hysteria2" -> parseHysteria2(clean, allowInsecureTls)
             "ss" -> parseShadowsocks(clean)
             "trojan" -> parseTrojan(clean, allowInsecureTls)
-            else -> Result.failure(IllegalArgumentException("Поддерживаются vless://, vmess://, hy2://, hysteria2://, ss://, trojan://"))
+            "tuic" -> parseTuic(clean, allowInsecureTls)
+            "anytls" -> parseAnyTls(clean, allowInsecureTls)
+            else -> Result.failure(IllegalArgumentException("Поддерживаются vless://, vmess://, hy2://, hysteria2://, ss://, trojan://, tuic://, anytls://"))
         }
     }
 
@@ -97,7 +100,7 @@ object VpnKeyParser {
             total++
             val res = parse(line, allowInsecureTls)
             res.onSuccess { p ->
-                if (parsed.size < MAX_URLTEST_NODES) parsed.add(p)
+                if (parsed.size < MAX_PARSED_NODES) parsed.add(p)
             }.onFailure { err ->
                 skipped++
                 if (firstErr == null) firstErr = err.message
@@ -120,20 +123,20 @@ object VpnKeyParser {
         socksUser: String,
         socksPass: String
     ): String {
-        val safeProfiles = profiles.take(MAX_URLTEST_NODES)
-        require(safeProfiles.isNotEmpty()) { "Нет валидных узлов VPN" }
+        require(profiles.isNotEmpty()) { "Нет валидных узлов VPN" }
 
         val outbounds = JSONArray()
         val finalTag: String
 
-        if (safeProfiles.size == 1 || selectedIndex in safeProfiles.indices) {
-            val chosen = if (selectedIndex in safeProfiles.indices) safeProfiles[selectedIndex] else safeProfiles.first()
+        if (profiles.size == 1 || selectedIndex in profiles.indices) {
+            val chosen = if (selectedIndex in profiles.indices) profiles[selectedIndex] else profiles.first()
             val copy = JSONObject(chosen.outboundJson.toString()).put("tag", "proxy")
             outbounds.put(copy)
             finalTag = "proxy"
         } else {
+            val urlTestProfiles = profiles.take(MAX_URLTEST_NODES)
             val nodeTags = JSONArray()
-            safeProfiles.forEachIndexed { idx, p ->
+            urlTestProfiles.forEachIndexed { idx, p ->
                 val tag = "node_$idx"
                 nodeTags.put(tag)
                 val copy = JSONObject(p.outboundJson.toString()).put("tag", tag)
@@ -159,8 +162,25 @@ object VpnKeyParser {
             })
         }
 
+        val dnsStrategy = when (CustomProxyEngine.ipStrategy.value) {
+            "ipv6" -> "prefer_ipv6"
+            "ipv4" -> "ipv4_only"
+            else -> "prefer_ipv4"
+        }
+
         val root = JSONObject().apply {
             put("log", JSONObject().put("level", "warn"))
+            put("certificate", JSONObject().put("store", "mozilla"))
+            put("dns", JSONObject().apply {
+                put("servers", JSONArray().put(JSONObject().apply {
+                    put("type", "udp")
+                    put("tag", "dns-bootstrap")
+                    put("server", "77.88.8.8")
+                    put("server_port", 53)
+                }))
+                put("final", "dns-bootstrap")
+                put("strategy", dnsStrategy)
+            })
             put("inbounds", JSONArray().put(JSONObject().apply {
                 put("type", "socks")
                 put("tag", "socks-in")
@@ -173,11 +193,21 @@ object VpnKeyParser {
             }))
             put("outbounds", outbounds)
             put("route", JSONObject().apply {
+                put("default_domain_resolver", "dns-bootstrap")
                 put("final", finalTag)
                 put("rules", rules)
             })
         }
         return root.toString()
+    }
+
+    private fun applyTlsFragment(tlsObj: JSONObject, q: Map<String, String>) {
+        if (q["record_fragment"] != "0" && q["fragment"] != "0") {
+            tlsObj.put("record_fragment", true)
+        }
+        if (q["fragment"] == "1" || q["tls_fragment"] == "1") {
+            tlsObj.put("fragment", true)
+        }
     }
 
     private data class SplitUriParts(
@@ -276,13 +306,15 @@ object VpnKeyParser {
             }
             "tls" -> {
                 val alpnArr = parseAlpnArray(q["alpn"])
-                outbound.put("tls", JSONObject().apply {
+                val tlsObj = JSONObject().apply {
                     put("enabled", true)
                     put("server_name", sni)
                     put("insecure", allowInsecureTls)
                     if (alpnArr != null) put("alpn", alpnArr)
                     put("utls", JSONObject().put("enabled", true).put("fingerprint", fp))
-                })
+                }
+                applyTlsFragment(tlsObj, q)
+                outbound.put("tls", tlsObj)
             }
         }
 
@@ -328,13 +360,15 @@ object VpnKeyParser {
                 put("alter_id", aid.coerceAtLeast(0))
                 if (tls == "tls") {
                     val alpnArr = parseAlpnArray(o.optString("alpn", ""))
-                    put("tls", JSONObject().apply {
+                    val tlsObj = JSONObject().apply {
                         put("enabled", true)
                         put("server_name", sni)
                         put("insecure", allowInsecureTls)
                         if (alpnArr != null) put("alpn", alpnArr)
                         put("utls", JSONObject().put("enabled", true).put("fingerprint", fp))
-                    })
+                    }
+                    applyTlsFragment(tlsObj, emptyMap())
+                    put("tls", tlsObj)
                 }
             }
             val qMap = mapOf(
@@ -369,7 +403,10 @@ object VpnKeyParser {
                 val portsArr = JSONArray()
                 mportRaw.split(',').forEach { seg ->
                     val s = seg.trim().replace('-', ':')
-                    if (Regex("^\\d{1,5}(:\\d{1,5})?$").matches(s)) portsArr.put(s)
+                    when {
+                        Regex("^\\d{1,5}:\\d{1,5}$").matches(s) -> portsArr.put(s)
+                        Regex("^\\d{1,5}$").matches(s) -> portsArr.put("$s:$s")
+                    }
                 }
                 if (portsArr.length() > 0) put("server_ports", portsArr) else put("server_port", parts.port)
             } else {
@@ -390,6 +427,78 @@ object VpnKeyParser {
         return Result.success(ParsedVpnProfile("Hysteria2", parts.host, parts.port, parts.remark, outbound, reqInsecure))
     }
 
+    private fun parseTuic(raw: String, allowInsecureTls: Boolean): Result<ParsedVpnProfile> {
+        val parts = splitGenericUri(raw, defaultPort = 443).getOrElse {
+            return Result.failure(IllegalArgumentException("TUIC: ${it.message}"))
+        }
+        val colon = parts.userInfo.indexOf(':')
+        val uuid = (if (colon >= 0) parts.userInfo.substring(0, colon) else parts.userInfo).trim()
+        val password = if (colon >= 0) parts.userInfo.substring(colon + 1) else ""
+        if (uuid.length !in 8..64) return Result.failure(IllegalArgumentException("TUIC: некорректный UUID"))
+        val q = parts.query
+        val sni = q["sni"]?.trim()?.ifBlank { parts.host } ?: parts.host
+        val cc = q["congestion_control"]?.trim()?.lowercase(Locale.US)
+            ?.takeIf { it in setOf("cubic", "new_reno", "bbr") } ?: "bbr"
+        val udpMode = q["udp_relay_mode"]?.trim()?.lowercase(Locale.US)
+            ?.takeIf { it in setOf("native", "quic") } ?: "native"
+        val zeroRtt = q["reduce_rtt"] == "1" || q["zero_rtt_handshake"] == "1" || q["zero_rtt"] == "1"
+        val reqInsecure = q["allow_insecure"] == "1" || q["allowinsecure"] == "1" || q["insecure"] == "1"
+        val alpnArr = parseAlpnArray(q["alpn"]) ?: JSONArray().put("h3")
+
+        val outbound = JSONObject().apply {
+            put("type", "tuic")
+            put("tag", "proxy")
+            put("server", parts.host)
+            put("server_port", parts.port)
+            put("uuid", uuid)
+            put("password", password)
+            put("congestion_control", cc)
+            put("udp_relay_mode", udpMode)
+            put("zero_rtt_handshake", zeroRtt)
+            put("heartbeat", "10s")
+            put("tls", JSONObject().apply {
+                put("enabled", true)
+                put("server_name", sni)
+                put("insecure", allowInsecureTls)
+                put("alpn", alpnArr)
+            })
+        }
+        return Result.success(ParsedVpnProfile("TUIC", parts.host, parts.port, parts.remark, outbound, reqInsecure))
+    }
+
+    private fun parseAnyTls(raw: String, allowInsecureTls: Boolean): Result<ParsedVpnProfile> {
+        val parts = splitGenericUri(raw, defaultPort = 443).getOrElse {
+            return Result.failure(IllegalArgumentException("AnyTLS: ${it.message}"))
+        }
+        if (parts.userInfo.isBlank()) return Result.failure(IllegalArgumentException("AnyTLS: отсутствует пароль"))
+        val q = parts.query
+        val sni = q["sni"]?.trim()?.ifBlank { parts.host } ?: parts.host
+        val fp = q["fp"]?.trim().orEmpty().ifBlank { "chrome" }
+        val reqInsecure = q["insecure"] == "1" || q["allowinsecure"] == "1"
+        val alpnArr = parseAlpnArray(q["alpn"])
+        val tlsObj = JSONObject().apply {
+            put("enabled", true)
+            put("server_name", sni)
+            put("insecure", allowInsecureTls)
+            if (alpnArr != null) put("alpn", alpnArr)
+            put("utls", JSONObject().put("enabled", true).put("fingerprint", fp))
+        }
+        applyTlsFragment(tlsObj, q)
+
+        val outbound = JSONObject().apply {
+            put("type", "anytls")
+            put("tag", "proxy")
+            put("server", parts.host)
+            put("server_port", parts.port)
+            put("password", parts.userInfo)
+            put("idle_session_check_interval", "30s")
+            put("idle_session_timeout", "30s")
+            put("min_idle_session", 0)
+            put("tls", tlsObj)
+        }
+        return Result.success(ParsedVpnProfile("AnyTLS", parts.host, parts.port, parts.remark, outbound, reqInsecure))
+    }
+
     private fun parseTrojan(raw: String, allowInsecureTls: Boolean): Result<ParsedVpnProfile> {
         val parts = splitGenericUri(raw, defaultPort = 443).getOrElse {
             return Result.failure(IllegalArgumentException("Trojan: ${it.message}"))
@@ -403,6 +512,15 @@ object VpnKeyParser {
             return Result.failure(IllegalArgumentException("Trojan транспорт $transport не поддерживается"))
         }
         val reqInsecure = q["allowinsecure"] == "1" || q["insecure"] == "1"
+        val alpnArr = parseAlpnArray(q["alpn"])
+        val tlsObj = JSONObject().apply {
+            put("enabled", true)
+            put("server_name", sni)
+            put("insecure", allowInsecureTls)
+            if (alpnArr != null) put("alpn", alpnArr)
+            put("utls", JSONObject().put("enabled", true).put("fingerprint", fp))
+        }
+        applyTlsFragment(tlsObj, q)
 
         val outbound = JSONObject().apply {
             put("type", "trojan")
@@ -410,14 +528,7 @@ object VpnKeyParser {
             put("server", parts.host)
             put("server_port", parts.port)
             put("password", parts.userInfo)
-            val alpnArr = parseAlpnArray(q["alpn"])
-            put("tls", JSONObject().apply {
-                put("enabled", true)
-                put("server_name", sni)
-                put("insecure", allowInsecureTls)
-                if (alpnArr != null) put("alpn", alpnArr)
-                put("utls", JSONObject().put("enabled", true).put("fingerprint", fp))
-            })
+            put("tls", tlsObj)
         }
         applyTransport(outbound, transport, q, sni)
         return Result.success(ParsedVpnProfile("Trojan", parts.host, parts.port, parts.remark, outbound, reqInsecure))
@@ -441,7 +552,8 @@ object VpnKeyParser {
             val atIdx = beforeQuery.lastIndexOf('@')
             val userInfoRaw = beforeQuery.substring(0, atIdx)
             val hostPort = beforeQuery.substring(atIdx + 1).substringBefore('/').trim()
-            val decodedUserInfo = if (userInfoRaw.contains(':')) decodePart(userInfoRaw) else decodeBase64Flexible(userInfoRaw)
+            val urlDecodedUser = decodePart(userInfoRaw)
+            val decodedUserInfo = if (urlDecodedUser.contains(':')) urlDecodedUser else decodeBase64Flexible(urlDecodedUser)
             val colon = decodedUserInfo.indexOf(':')
             if (colon <= 0) return Result.failure(IllegalArgumentException("Shadowsocks: неверный метод/пароль"))
             method = decodedUserInfo.substring(0, colon).trim().lowercase(Locale.US)
@@ -450,7 +562,7 @@ object VpnKeyParser {
             host = hp.first
             port = hp.second
         } else {
-            val decoded = decodeBase64Flexible(beforeQuery)
+            val decoded = decodeBase64Flexible(decodePart(beforeQuery))
             val atIdx = decoded.lastIndexOf('@')
             if (atIdx <= 0) return Result.failure(IllegalArgumentException("Shadowsocks: некорректный Base64"))
             val left = decoded.substring(0, atIdx)
@@ -511,11 +623,24 @@ object VpnKeyParser {
         when (transport) {
             "ws" -> {
                 val rawPath = q["path"]?.ifBlank { "/" } ?: "/"
-                val edMatch = Regex("[?&]ed=(\\d+)").find(rawPath)
-                val maxEarlyData = edMatch?.groupValues?.get(1)?.toIntOrNull() ?: 0
-                val cleanPath = if (edMatch != null) {
-                    rawPath.replace(Regex("[?&]ed=\\d+"), "").ifBlank { "/" }
-                } else rawPath
+                val qMark = rawPath.indexOf('?')
+                var maxEarlyData = 0
+                val cleanPath = if (qMark >= 0) {
+                    val basePath = rawPath.substring(0, qMark).ifBlank { "/" }
+                    val kept = rawPath.substring(qMark + 1).split('&').filter { part ->
+                        val eq = part.indexOf('=')
+                        val k = (if (eq > 0) part.substring(0, eq) else part).lowercase(Locale.US)
+                        if (k == "ed" && eq > 0) {
+                            maxEarlyData = part.substring(eq + 1).toIntOrNull() ?: 0
+                            false
+                        } else {
+                            part.isNotBlank()
+                        }
+                    }
+                    if (kept.isEmpty()) basePath else "$basePath?${kept.joinToString("&")}"
+                } else {
+                    rawPath
+                }
                 val wsHost = q["host"]?.ifBlank { defaultHost } ?: defaultHost
                 outbound.put("transport", JSONObject().apply {
                     put("type", "ws")
@@ -534,6 +659,15 @@ object VpnKeyParser {
                     put("type", "httpupgrade")
                     put("path", path)
                     if (h.isNotBlank()) put("host", h)
+                })
+            }
+            "http", "h2" -> {
+                val path = q["path"]?.ifBlank { "/" } ?: "/"
+                val h = q["host"]?.ifBlank { defaultHost } ?: defaultHost
+                outbound.put("transport", JSONObject().apply {
+                    put("type", "http")
+                    put("path", path)
+                    if (h.isNotBlank()) put("host", JSONArray().put(h))
                 })
             }
             "grpc" -> {

@@ -88,9 +88,36 @@
           "$other": { ".validate": false }
         }
       },
+      "NT_INVITES": {
+        ".read": true,
+        "$code": {
+          ".write": "!newData.exists() || (newData.hasChildren(['code', 'createdAt']) && newData.child('code').isString() && newData.child('createdAt').isNumber())",
+          ".validate": "$code.matches(/^[A-Z0-9]{6,12}$/)",
+          "code": { ".validate": "newData.isString() && newData.val() == $code" },
+          "badge": { ".validate": "newData.isString() && newData.val().length <= 24" },
+          "color": { ".validate": "newData.isString() && newData.val().length <= 16" },
+          "beta": { ".validate": "newData.isBoolean()" },
+          "maxUses": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 500" },
+          "usedCount": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1000" },
+          "note": { ".validate": "newData.isString() && newData.val().length <= 40" },
+          "usedBy": { ".validate": "newData.isString() && newData.val().length <= 160" },
+          "createdAt": { ".validate": "newData.isNumber()" },
+          "$other": { ".validate": false }
+        }
+      },
+      "NT_BROADCAST": {
+        ".read": true,
+        ".write": "!newData.exists() || (newData.hasChildren(['id', 'title', 'body', 'kind', 'ts']) && newData.child('id').isString() && newData.child('ts').isNumber())",
+        "id": { ".validate": "newData.isString() && newData.val().length <= 48" },
+        "title": { ".validate": "newData.isString() && newData.val().length <= 60" },
+        "body": { ".validate": "newData.isString() && newData.val().length <= 260" },
+        "kind": { ".validate": "newData.isString() && (newData.val() == 'info' || newData.val() == 'update' || newData.val() == 'warn')" },
+        "ts": { ".validate": "newData.isNumber()" },
+        "$other": { ".validate": false }
+      },
       "$roomId": {
-        ".read": "$roomId != 'NT_CONFIG' && $roomId != 'NT_DEV_CFG' && $roomId != 'NT_DPI_REPORTS' && $roomId != 'NT_TV_PAIR' && $roomId != 'NT_BUGS' && $roomId != 'NT_BADGES' && $roomId != 'NT_USER_ACL' && $roomId.matches(/^[A-Za-z0-9_]{6,24}$/)",
-        ".write": "$roomId != 'NT_CONFIG' && $roomId != 'NT_DEV_CFG' && $roomId != 'NT_DPI_REPORTS' && $roomId != 'NT_TV_PAIR' && $roomId != 'NT_BUGS' && $roomId != 'NT_BADGES' && $roomId != 'NT_USER_ACL' && $roomId.matches(/^[A-Za-z0-9_]{6,24}$/)"
+        ".read": "$roomId != 'NT_CONFIG' && $roomId != 'NT_DEV_CFG' && $roomId != 'NT_DPI_REPORTS' && $roomId != 'NT_TV_PAIR' && $roomId != 'NT_BUGS' && $roomId != 'NT_BADGES' && $roomId != 'NT_USER_ACL' && $roomId != 'NT_INVITES' && $roomId != 'NT_BROADCAST' && $roomId.matches(/^[A-Za-z0-9_]{6,24}$/)",
+        ".write": "$roomId != 'NT_CONFIG' && $roomId != 'NT_DEV_CFG' && $roomId != 'NT_DPI_REPORTS' && $roomId != 'NT_TV_PAIR' && $roomId != 'NT_BUGS' && $roomId != 'NT_BADGES' && $roomId != 'NT_USER_ACL' && $roomId != 'NT_INVITES' && $roomId != 'NT_BROADCAST' && $roomId.matches(/^[A-Za-z0-9_]{6,24}$/)"
       }
     }
   }

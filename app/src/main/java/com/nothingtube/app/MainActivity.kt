@@ -3382,14 +3382,6 @@ private fun NothingTubeApp() {
                                                 )
                                             }
                                         } else {
-                                            LaunchedEffect(extraFeedStep, feedContinuation, feedNextPage) {
-                                                if (!feedLoading && !feedLoadingMore && !extraFeedLoading && feedContinuation.isNullOrBlank() && feedNextPage == null) {
-                                                    delay(350L)
-                                                    if (!feedLoading && !feedLoadingMore && !extraFeedLoading) {
-                                                        extraFeedStep++
-                                                    }
-                                                }
-                                            }
                                             Spacer(modifier = Modifier.height(16.dp))
                                         }
                                     }

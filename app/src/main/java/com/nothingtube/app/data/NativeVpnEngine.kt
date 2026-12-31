@@ -59,21 +59,28 @@ object NativeVpnEngine {
         return sb.toString().trim().take(64).ifBlank { fallback }
     }
 
+    private fun buildHwidHeaders(context: Context): Map<String, String> {
+        if (!CustomProxyEngine.sendHwidEnabled.value) return emptyMap()
+        val hwid = sanitizeHeaderAscii(CustomProxyEngine.getEffectiveHwid(context), "0000000000000000")
+        val osVer = sanitizeHeaderAscii(android.os.Build.VERSION.RELEASE.orEmpty(), "14")
+        val model = sanitizeHeaderAscii("${android.os.Build.MANUFACTURER.orEmpty()} ${android.os.Build.MODEL.orEmpty()}", "Android")
+        return mapOf(
+            "x-hwid" to hwid,
+            "x-device-os" to "Android",
+            "x-ver-os" to osVer,
+            "x-device-model" to model,
+            "x-app-version" to "2.5.1"
+        )
+    }
+
     private fun buildSubRequest(context: Context, url: String, ua: String): Request {
         val rb = Request.Builder()
             .url(url)
             .header("User-Agent", ua)
             .header("Accept", "text/plain, application/json, */*")
             .get()
-        if (CustomProxyEngine.sendHwidEnabled.value) {
-            val hwid = sanitizeHeaderAscii(CustomProxyEngine.getEffectiveHwid(context), "0000000000000000")
-            val osVer = sanitizeHeaderAscii(android.os.Build.VERSION.RELEASE.orEmpty(), "14")
-            val model = sanitizeHeaderAscii("${android.os.Build.MANUFACTURER.orEmpty()} ${android.os.Build.MODEL.orEmpty()}", "Android")
-            rb.header("x-hwid", hwid)
-            rb.header("x-device-os", "Android")
-            rb.header("x-ver-os", osVer)
-            rb.header("x-device-model", model)
-            rb.header("x-app-version", "2.5.0")
+        for ((k, v) in buildHwidHeaders(context)) {
+            rb.header(k, v)
         }
         return rb.build()
     }
@@ -154,7 +161,7 @@ object NativeVpnEngine {
         if (!url.startsWith("https://", ignoreCase = true)) {
             return@withContext Result.failure(IllegalArgumentException("Разрешены только https:// подписки"))
         }
-        val uas = listOf("Happ/2.5.0/android", "v2rayNG/1.9.30", "HiddifyNext/2.5.7", "sing-box/1.11.14")
+        val uas = listOf("Happ/2.5.0/android", "v2rayNG/1.9.30", "HiddifyNext/2.5.7", "sing-box/1.12.14")
         var lastErr: Throwable? = null
 
         for (ua in uas) {
@@ -166,6 +173,17 @@ object NativeVpnEngine {
             }
             if (!directBody.isNullOrBlank() && !looksLikeHtml(directBody)) {
                 return@withContext Result.success(directBody)
+            }
+            if (getRunningPort() > 0) {
+                val vpnBody = try {
+                    fetchSubViaActiveVpn(context, url, ua)
+                } catch (t: Throwable) {
+                    lastErr = t
+                    null
+                }
+                if (!vpnBody.isNullOrBlank() && !looksLikeHtml(vpnBody)) {
+                    return@withContext Result.success(vpnBody)
+                }
             }
             if (!NothingDpiProxy.isVpnActive.value) {
                 val dpiBody = try {
@@ -180,6 +198,24 @@ object NativeVpnEngine {
             }
         }
         Result.failure(IllegalStateException(lastErr?.message ?: "Сервер подписки вернул пустой ответ или HTML-страницу"))
+    }
+
+    private fun fetchSubViaActiveVpn(context: Context, url: String, ua: String): String {
+        val port = getRunningPort()
+        val u = sessionUser
+        val pw = sessionPass
+        if (port <= 0 || u.isEmpty() || pw.isEmpty()) throw IllegalStateException("Встроенный VPN не запущен")
+        val (code, body) = Socks5TlsClient.executeOverTunnel(
+            tunnelOpener = { h, p, t -> CustomProxyEngine.openSocks5Tunnel("127.0.0.1", port, u, pw, h, p, t) },
+            method = "GET",
+            url = url,
+            accept = "text/plain, application/json, */*",
+            userAgent = ua,
+            maxResponseBytes = MAX_SUB_BYTES,
+            extraHeaders = buildHwidHeaders(context)
+        )
+        if (code !in 200..299) throw IllegalStateException("HTTP $code (VPN)")
+        return body.trimStart { it == '\uFEFF' || it.isWhitespace() }.trim()
     }
 
     private fun looksLikeHtml(raw: String): Boolean {
@@ -236,9 +272,10 @@ object NativeVpnEngine {
                     proxyPort = port,
                     method = "GET",
                     url = url,
-                    accept = "text/plain, */*",
+                    accept = "text/plain, application/json, */*",
                     userAgent = ua,
-                    maxResponseBytes = MAX_SUB_BYTES
+                    maxResponseBytes = MAX_SUB_BYTES,
+                    extraHeaders = buildHwidHeaders(context)
                 )
                 if (code !in 200..299) throw IllegalStateException("HTTP $code (ByeDPI)")
                 body.trimStart { it == '\uFEFF' || it.isWhitespace() }.trim()
@@ -261,9 +298,6 @@ object NativeVpnEngine {
         ) {
             return activePort
         }
-        stop()
-        lastError = null
-        synchronized(recentLogs) { recentLogs.clear() }
         val bin = resolveBinary(appCtx) ?: run {
             lastError = "Модуль sing-box (libsingbox.so) недоступен в этой сборке"
             return 0
@@ -273,6 +307,9 @@ object NativeVpnEngine {
             lastError = bundle.firstError ?: "Некорректный VPN-ключ"
             return 0
         }
+        stop()
+        lastError = null
+        synchronized(recentLogs) { recentLogs.clear() }
         val port = allocateFreePort()
         if (port <= 0) {
             lastError = "Не удалось выделить локальный порт"

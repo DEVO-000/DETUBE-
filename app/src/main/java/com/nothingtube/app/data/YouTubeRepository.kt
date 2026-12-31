@@ -756,7 +756,7 @@ object YouTubeRepository {
             }
         }
         ensureInitialized()
-        val isVpnNow = NothingDpiProxy.isVpnActive.value
+        val isVpnNow = NothingDpiProxy.isAnyTunnelActive()
         val preferBackupNow = !forceRefresh && (
             InnerTubeFallback.shouldPreferBackupNow() ||
                 (lastBackupWinAtMs > 0L && (System.currentTimeMillis() - lastBackupWinAtMs) < 300_000L)
@@ -789,8 +789,8 @@ object YouTubeRepository {
                     try {
                         val waitMs = when {
                             preferBackupNow -> 0L
-                            isVpnNow -> 120L
-                            else -> 320L
+                            isVpnNow -> 350L
+                            else -> 1_500L
                         }
                         if (waitMs > 0L) withTimeoutOrNull(waitMs) { innerFailedSignal.await() }
                         val res = raceBackupProviders(videoUrl)
@@ -1024,7 +1024,12 @@ object YouTubeRepository {
         if (sample != null) {
             val ok = skipProbe || DevModeManager.skipStreamProbe.value || (
                 InnerTubeFallback.isStreamReachableFast(sample.videoUrl, sample.userAgent, sample.isHls, 2_200L) &&
-                (sample.audioUrl.isNullOrBlank() || InnerTubeFallback.isStreamReachableFast(sample.audioUrl, sample.userAgent, sample.isHls, 2_200L))
+                (sample.audioUrl.isNullOrBlank() || InnerTubeFallback.isStreamReachableFast(
+                    sample.audioUrl,
+                    InnerTubeFallback.resolveUserAgentForStreamUrl(sample.audioUrl, sample.userAgent),
+                    sample.isHls,
+                    2_200L
+                ))
             )
             if (ok) {
                 NetworkClient.log("NewPipe: OK (${rawNp.qualities.size} кач.)")

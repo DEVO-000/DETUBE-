@@ -198,6 +198,14 @@ object NothingDpiProxy {
 
     fun currentNetType(): String = _networkType.value
 
+    fun isAnyTunnelActive(): Boolean {
+        return _isVpnActive.value || activeMode == "custom_vpn" || activeMode == "custom_proxy"
+    }
+
+    fun isByeDpiOnlyActive(): Boolean {
+        return activeMode == "native_byedpi" && !_isVpnActive.value && !loginBypassPaused
+    }
+
     fun networkLabel(netType: String = _networkType.value): String = when (netType) {
         "mobile" -> "4G / 5G"
         "wifi" -> "Wi-Fi"
@@ -281,6 +289,10 @@ object NothingDpiProxy {
 
     fun onAppBackgrounded() {
         if (activeMode == "custom_vpn" && NativeVpnEngine.getRunningPort() > 0) {
+            if (VideoDownloadManager.hasActiveDownloads()) {
+                NetworkClient.log("Свой VPN оставлен активным (идёт фоновая загрузка)")
+                return
+            }
             autoScope.launch {
                 NativeVpnEngine.stop()
                 NetworkClient.log("Свой VPN автоматически выключен (выход из приложения)")
@@ -899,7 +911,9 @@ object NothingDpiProxy {
                 val colon = target.lastIndexOf(':')
                 val host = if (colon > 0) target.substring(0, colon).trim('[', ']') else target
                 val port = if (colon > 0) target.substring(colon + 1).toIntOrNull() ?: 443 else 443
-                if ((port != 443 && port != 80) || isBlockedTargetHost(host)) {
+                val allowExtendedPorts = (activeMode == "custom_proxy" || activeMode == "custom_vpn") && CustomProxyEngine.routeAllTraffic.value
+                val portAllowed = if (allowExtendedPorts) port in 1..65535 else (port == 443 || port == 80)
+                if (!portAllowed || isBlockedTargetHost(host)) {
                     cOut.write("HTTP/1.1 403 Forbidden\r\n\r\n".toByteArray())
                     cOut.flush()
                     return
@@ -945,9 +959,14 @@ object NothingDpiProxy {
                         isVideoHost -> 45_000
                         else -> 38_000
                     }
+                    val downTimedOut = java.util.concurrent.atomic.AtomicBoolean(false)
                     val tDown = pool.submit<Long> {
-                        val down = pipeStreams(rIn, cOut, pipeBufSize, remote, firstByteTimeout, ongoingTimeout, null)
+                        val down = pipeStreams(rIn, cOut, pipeBufSize, remote, firstByteTimeout, ongoingTimeout, downTimedOut)
                         try { client.shutdownOutput() } catch (_: Throwable) {}
+                        if (downTimedOut.get() || down == 0L) {
+                            try { client.close() } catch (_: Throwable) {}
+                            try { remote.close() } catch (_: Throwable) {}
+                        }
                         down
                     }
                     val bytesUp = pipeStreams(cIn, rOut, pipeBufSize, null, 0)
@@ -957,7 +976,7 @@ object NothingDpiProxy {
                     if (isTarget) {
                         if (bytesDown > 0L) {
                             onProxyConnectionSuccess()
-                        } else if (bytesUp > 40L && !isVideoHost) {
+                        } else if (bytesUp > 40L && (downTimedOut.get() || !isVideoHost)) {
                             onProxyConnectionFailure(host, immediate = false)
                         }
                     }
@@ -966,7 +985,9 @@ object NothingDpiProxy {
                 val uri = try { URI(parts[1]) } catch (_: Throwable) { null }
                 val host = uri?.host ?: extractHostHeader(headerStr) ?: return
                 val port = if (uri != null && uri.port > 0) uri.port else 80
-                if ((port != 80 && port != 443) || isBlockedTargetHost(host)) return
+                val allowExtHttp = (activeMode == "custom_proxy" || activeMode == "custom_vpn") && CustomProxyEngine.routeAllTraffic.value
+                val httpPortOk = if (allowExtHttp) port in 1..65535 else (port == 80 || port == 443)
+                if (!httpPortOk || isBlockedTargetHost(host)) return
                 val upstreamConn = connectUpstream(host, port, false) ?: return
                 upstreamConn.socket.use { remote ->
                     remote.tcpNoDelay = true
@@ -1019,14 +1040,30 @@ object NothingDpiProxy {
         okhttp3.OkHttpClient.Builder()
             .proxy(Proxy.NO_PROXY)
             .connectionPool(okhttp3.ConnectionPool(8, 3, java.util.concurrent.TimeUnit.MINUTES))
-            .connectTimeout(1_000L, java.util.concurrent.TimeUnit.MILLISECONDS)
-            .readTimeout(1_100L, java.util.concurrent.TimeUnit.MILLISECONDS)
-            .callTimeout(1_400L, java.util.concurrent.TimeUnit.MILLISECONDS)
+            .connectTimeout(1_800L, java.util.concurrent.TimeUnit.MILLISECONDS)
+            .readTimeout(2_000L, java.util.concurrent.TimeUnit.MILLISECONDS)
+            .callTimeout(2_600L, java.util.concurrent.TimeUnit.MILLISECONDS)
             .retryOnConnectionFailure(false)
             .build()
     }
     @Volatile private var preferredDohIdx: Int = 0
     private val deadDohUntilMs = LongArray(4)
+
+    private fun parseDohAnswerIp(raw: String, ansCode: Int): InetAddress? {
+        if (!raw.startsWith("{")) return null
+        val answers = org.json.JSONObject(raw).optJSONArray("Answer") ?: return null
+        for (i in 0 until answers.length()) {
+            val item = answers.optJSONObject(i) ?: continue
+            if (item.optInt("type", 0) == ansCode) {
+                val ip = item.optString("data", "").trim()
+                if (ip.isNotBlank()) {
+                    val parsed = InetAddress.getByName(ip)
+                    if (!isBogusIpv4(parsed)) return parsed
+                }
+            }
+        }
+        return null
+    }
 
     private fun resolveViaDoh(host: String): InetAddress? {
         if (!strictHostRegex.matches(host)) return null
@@ -1053,28 +1090,47 @@ object NothingDpiProxy {
                         .build()
                     dohHttpClient.newCall(req).execute().use { resp ->
                         if (!resp.isSuccessful) {
-                            deadDohUntilMs[idx] = System.currentTimeMillis() + 180_000L
+                            deadDohUntilMs[idx] = System.currentTimeMillis() + 45_000L
                             return@use
                         }
-                        val raw = resp.body?.string().orEmpty()
-                        if (!raw.startsWith("{")) return@use
-                        val answers = org.json.JSONObject(raw).optJSONArray("Answer") ?: return@use
-                        for (i in 0 until answers.length()) {
-                            val item = answers.optJSONObject(i) ?: continue
-                            if (item.optInt("type", 0) == ansCode) {
-                                val ip = item.optString("data", "").trim()
-                                if (ip.isNotBlank()) {
-                                    val parsed = InetAddress.getByName(ip)
-                                    if (!isBogusIpv4(parsed)) {
-                                        preferredDohIdx = idx
-                                        return parsed
-                                    }
-                                }
-                            }
+                        val parsed = parseDohAnswerIp(resp.body?.string().orEmpty(), ansCode)
+                        if (parsed != null) {
+                            preferredDohIdx = idx
+                            return parsed
                         }
                     }
                 } catch (_: Throwable) {
-                    deadDohUntilMs[idx] = System.currentTimeMillis() + 240_000L
+                    deadDohUntilMs[idx] = System.currentTimeMillis() + 45_000L
+                }
+            }
+        }
+        val vpnPort = NativeVpnEngine.getRunningPort()
+        val byePort = if (vpnPort <= 0) NativeByeDpiEngine.getRunningPort() else 0
+        if (vpnPort > 0 || byePort > 0) {
+            val opener: (String, Int, Int) -> Socket = if (vpnPort > 0) {
+                { h, p, t -> CustomProxyEngine.openSocks5Tunnel("127.0.0.1", vpnPort, NativeVpnEngine.sessionUser, NativeVpnEngine.sessionPass, h, p, t) }
+            } else {
+                { h, p, t -> NativeByeDpiEngine.openSocks5Tunnel(byePort, h, p, InetAddress.getByName(h), t) }
+            }
+            for ((qType, ansCode) in qTypes) {
+                for (tpl in listOf(templates[0], templates[2])) {
+                    try {
+                        val ep = String.format(Locale.US, tpl, host, qType)
+                        val (code, body) = Socks5TlsClient.executeOverTunnel(
+                            tunnelOpener = opener,
+                            method = "GET",
+                            url = ep,
+                            accept = "application/dns-json",
+                            connectTimeoutMs = 2_400,
+                            readTimeoutMs = 2_600,
+                            maxResponseBytes = 64 * 1024
+                        )
+                        if (code in 200..299) {
+                            val parsed = parseDohAnswerIp(body, ansCode)
+                            if (parsed != null) return parsed
+                        }
+                    } catch (_: Throwable) {
+                    }
                 }
             }
         }

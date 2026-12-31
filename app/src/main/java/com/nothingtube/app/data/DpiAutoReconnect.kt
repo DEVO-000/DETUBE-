@@ -61,9 +61,9 @@ object DpiAutoReconnect {
     }
 
     fun onYouTubeNetworkFailure(error: Throwable) {
-        if (NothingDpiProxy.isVpnActive.value) return
-        if (AppSettings.dpiBypassMode.value == "off") return
-        if (NothingDpiProxy.effectiveMode.value != "native_byedpi") return
+        if (!NothingDpiProxy.isByeDpiOnlyActive()) return
+        if (VideoDownloadManager.hasActiveDownloads()) return
+        if (NativeByeDpiEngine.isHealing.value) return
         val isSslOrReset = error is SSLException ||
             error is SocketException ||
             error is EOFException ||
@@ -74,12 +74,13 @@ object DpiAutoReconnect {
         if (!isSslOrReset) return
 
         val fails = consecutiveFailures.incrementAndGet()
-        val threshold = if (error is SSLException || error.cause is SSLException) 1 else 2
+        val threshold = if (NativeByeDpiEngine.isStrategyLockedFresh()) 6 else 3
         if (fails < threshold) return
 
         val now = System.currentTimeMillis()
-        if (now - lastAttemptMs.get() < 15_000L) return
-        triggerReconnect(forceRotate = error is SSLException || error.cause is SSLException)
+        if (now - lastAttemptMs.get() < 45_000L) return
+        consecutiveFailures.set(0)
+        triggerReconnect(forceRotate = false)
     }
 
     fun forceReconnectAndSwitchAsync() {
@@ -113,6 +114,10 @@ object DpiAutoReconnect {
                 )
 
                 if (!forceRotate) {
+                    if (VideoDownloadManager.hasActiveDownloads() && NativeByeDpiEngine.getRunningPort() > 0) {
+                        _state.value = _state.value.copy(isReconnecting = false)
+                        return@launch
+                    }
                     if (NativeByeDpiEngine.getRunningPort() <= 0) {
                         NativeByeDpiEngine.hotSwap(ctx, curPresetId)
                         delay(350L)

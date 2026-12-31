@@ -50,7 +50,7 @@ data class AutoPickResult(
 object NativeByeDpiEngine {
     private const val SCORE_PREFS = "nothingtube_dpi_scores_v1"
     private const val KEY_MIGRATION_VER = "_dpi_migration_ver"
-    private const val CURRENT_MIGRATION_VER = 4
+    private const val CURRENT_MIGRATION_VER = 5
     private val watchdogScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     @Volatile private var scorePrefs: SharedPreferences? = null
@@ -102,7 +102,10 @@ object NativeByeDpiEngine {
             if (AppSettings.nativeDpiPresetMobile.value != "custom") {
                 AppSettings.setPresetForNetwork("mobile", topId, triggerRestart = false)
             }
-            if (!NothingDpiProxy.isVpnActive.value && AppSettings.dpiBypassMode.value != "off") {
+            val needByeDpi = NothingDpiProxy.isByeDpiOnlyActive() ||
+                (CustomProxyEngine.hybridModeEnabled.value && !NothingDpiProxy.isVpnActive.value &&
+                    (NothingDpiProxy.effectiveMode.value == "custom_vpn" || NothingDpiProxy.effectiveMode.value == "custom_proxy"))
+            if (needByeDpi) {
                 hotSwap(appCtx, topId)
                 NetworkClient.evictAllConnections(prewarm = false)
                 YouTubeRepository.clearStreamCache()
@@ -111,7 +114,10 @@ object NativeByeDpiEngine {
     }
 
     fun ensureAliveAsync(context: Context) {
-        if (NothingDpiProxy.isVpnActive.value || AppSettings.dpiBypassMode.value == "off") return
+        val shouldRun = NothingDpiProxy.isByeDpiOnlyActive() ||
+            (CustomProxyEngine.hybridModeEnabled.value && !NothingDpiProxy.isVpnActive.value &&
+                (NothingDpiProxy.effectiveMode.value == "custom_vpn" || NothingDpiProxy.effectiveMode.value == "custom_proxy"))
+        if (!shouldRun) return
         val appCtx = context.applicationContext
         watchdogScope.launch {
             val p = activePort
@@ -128,7 +134,10 @@ object NativeByeDpiEngine {
             } else {
                 false
             }
-            if (!portReachable && !NothingDpiProxy.isVpnActive.value && AppSettings.dpiBypassMode.value != "off") {
+            val stillNeed = NothingDpiProxy.isByeDpiOnlyActive() ||
+                (CustomProxyEngine.hybridModeEnabled.value && !NothingDpiProxy.isVpnActive.value &&
+                    (NothingDpiProxy.effectiveMode.value == "custom_vpn" || NothingDpiProxy.effectiveMode.value == "custom_proxy"))
+            if (!portReachable && stillNeed) {
                 NetworkClient.log("ByeDPI сторож: ядро выгружено в фоне — перезапуск")
                 stop()
                 val netType = NothingDpiProxy.currentNetType()
@@ -188,8 +197,22 @@ object NativeByeDpiEngine {
         ByeDpiPreset(
             id = "universal_2026_cascade",
             title = "Универсал 2026 (Все сети)",
-            desc = "Чистый TLSRec+Split SNI -> Disorder -> OOB -> DisOOB (работает на любых ядрах и 4G)",
-            args = listOf("-r1+s", "-s1+s", "-s3+s", "-a1", "-At,r,s", "-d1", "-r1+s", "-s1+s", "-a1", "-At,r,s", "-o1", "-r1+s", "-s2+s", "-a1", "-At,r,s", "-q1+s", "-r-5+se", "-s-1+se", "-a1"),
+            desc = "TLSRec+Split SNI -> Disorder -> OOB -> DisOOB -> Fake ya.ru TTL4",
+            args = listOf("-r1+s", "-s1+s", "-s3+s", "-a1", "-At,r,s", "-d1", "-r1+s", "-s1+s", "-a1", "-At,r,s", "-o1", "-r1+s", "-s2+s", "-a1", "-At,r,s", "-q1+s", "-r-5+se", "-s-1+se", "-a1", "-At,r,s", "-f-1", "-t4", "-n", "ya.ru", "-r1+s", "-s1+s", "-d1", "-a1"),
+            mobilePriority = 1
+        ),
+        ByeDpiPreset(
+            id = "whitelist_sni_cascade_2026",
+            title = "Белый SNI Каскад (РФ)",
+            desc = "Фейки с белыми SNI (ya.ru / vk.com / gosuslugi.ru / ozon.ru) + лесенка TTL 4/5/7/3 + Disorder",
+            args = listOf("-f-1", "-t4", "-n", "ya.ru", "-r1+s", "-s1+s", "-d1", "-a1", "-At,r,s", "-f-1", "-t5", "-n", "vk.com", "-r1+s", "-s2+s", "-d1", "-a1", "-At,r,s", "-f-1", "-t7", "-n", "gosuslugi.ru", "-r1+s", "-s1+s", "-d1", "-a1", "-At,r,s", "-f-1", "-t3", "-n", "ozon.ru", "-r1+s", "-s1+s", "-a1"),
+            mobilePriority = 1
+        ),
+        ByeDpiPreset(
+            id = "whitelist_sni_max_2026",
+            title = "Белый SNI Max/Rutube + OOB",
+            desc = "Фейк max.ru TTL5 -> rutube.ru TTL9 -> Fake MD5 + OOB конец SNI (против жёсткого ТСПУ)",
+            args = listOf("-f-1", "-t5", "-n", "max.ru", "-o1", "-r1+s", "-s1+s", "-a1", "-At,r,s", "-f-1", "-t9", "-n", "rutube.ru", "-d1", "-r1+s", "-s2+s", "-a1", "-At,r,s", "-f-1", "-S", "-n", "ya.ru", "-d1", "-r-5+se", "-s-1+se", "-a1"),
             mobilePriority = 1
         ),
         ByeDpiPreset(
@@ -449,7 +472,7 @@ object NativeByeDpiEngine {
         return sanitizeArgs(out)
     }
 
-    private val safeBareFlagRegex = Regex("^(?:-S|-a[0-9]{1,2}|-A[a-z,]{1,12}|-t[0-9]{1,3}|-(?:s|d|o|q|f|r)-?[0-9]{1,4}(?:\\+[a-z]{1,4})?)$")
+    private val safeBareFlagRegex = Regex("^(?:-S|-a[0-9]{1,2}|-A[a-z,]{1,16}|-t[0-9]{1,3}|-g[0-9]{1,3}|-T[0-9]{1,3}|-b[0-9]{3,6}|-M[a-z,]{1,8}|-K[a-z,]{1,8}|-e[a-zA-Z0-9]|-O-?[0-9]{1,4}(?:\\+[a-z]{1,4})?|-(?:s|d|o|q|f|r)-?[0-9]{1,4}(?::[0-9]{1,3}:[0-9]{1,3})?(?:\\+[a-z]{1,4})?)$")
     private val safeSniHostRegex = Regex("^[a-zA-Z0-9][a-zA-Z0-9.-]{1,100}[a-zA-Z0-9]$")
 
     fun sanitizeArgs(rawArgs: List<String>): List<String> {
@@ -617,7 +640,7 @@ object NativeByeDpiEngine {
         if (port <= 0) return
         val preset = activePresetId?.let { findPreset(it) }
         val autoCount = preset?.args?.count { it.startsWith("-A") || it.startsWith("--auto") } ?: 0
-        val tries = if (autoCount > 0) (autoCount + 1).coerceAtMost(3) else 1
+        val tries = if (autoCount > 0) (autoCount + 1).coerceAtMost(5) else 1
         val hosts = listOf("www.youtube.com", "youtubei.googleapis.com", "manifest.googlevideo.com")
         val latch = java.util.concurrent.CountDownLatch(hosts.size)
         val ytOk = AtomicBoolean(false)
@@ -847,7 +870,7 @@ object NativeByeDpiEngine {
             timeoutMs = 5_200,
             attempts = 2,
             path = "/vi/dQw4w9WgXcQ/sddefault.jpg",
-            minPayloadBytes = 17_408
+            minPayloadBytes = 20_480
         )
         if (!img.ok) return false
         val gv = probeHttpsThroughSocks5(port, "manifest.googlevideo.com", gvIp, 4_400, 2)
@@ -982,11 +1005,7 @@ object NativeByeDpiEngine {
                                     return@async CandidateEval(preset, if (msg.isNotBlank()) "$code ($msg)" else code, null, null, null, false)
                                 }
                                 val autoCount = preset.args.count { it.startsWith("-A") || it.startsWith("--auto") }
-                                val tries = when {
-                                    autoCount >= 2 -> 3
-                                    autoCount == 1 -> 2
-                                    else -> 1
-                                }
+                                val tries = (autoCount + 1).coerceIn(1, 5)
                                 val ytRes = probeHttpsThroughSocks5(testPort, "www.youtube.com", ytIp, 4_200, tries)
                                 val imgRes = if (ytRes.ok) {
                                     probeHttpsThroughSocks5(
@@ -996,7 +1015,7 @@ object NativeByeDpiEngine {
                                         timeoutMs = 5_200,
                                         attempts = tries,
                                         path = "/vi/dQw4w9WgXcQ/sddefault.jpg",
-                                        minPayloadBytes = 17_408
+                                        minPayloadBytes = 20_480
                                     )
                                 } else {
                                     null

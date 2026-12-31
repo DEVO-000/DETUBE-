@@ -86,13 +86,13 @@ jobs:
           path: |
             app/build/generated/byedpiJniLibs
             app/build/generated/singboxJniLibs
-          key: native-libs-v1-${{ runner.os }}-${{ hashFiles('scripts/build_byedpi.sh', 'scripts/build_singbox.sh') }}
+          key: native-libs-v2-${{ runner.os }}-${{ hashFiles('scripts/build_byedpi.sh', 'scripts/build_singbox.sh') }}
 
-      - name: Set up Go 1.23 (sing-box)
+      - name: Set up Go 1.24 (sing-box)
         if: steps.native-cache.outputs.cache-hit != 'true'
         uses: actions/setup-go@v5
         with:
-          go-version: '1.23'
+          go-version: '1.24'
 
       - name: Decode signing keystore (if configured)
         if: needs.meta.outputs.signed == 'true'

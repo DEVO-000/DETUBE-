@@ -125,12 +125,19 @@ object NetworkClient {
                     val isCanceled = chain.call().isCanceled() ||
                         (t is java.io.IOException && t.message?.contains("canceled", ignoreCase = true) == true)
                     if (isCanceled) throw t
+                    val reqPath = req.url.encodedPath
+                    val isSafeYoutubeiPost = req.method.equals("POST", ignoreCase = true) &&
+                        req.body?.isOneShot() == false &&
+                        (reqPath.startsWith("/youtubei/v1/player") ||
+                            reqPath.startsWith("/youtubei/v1/browse") ||
+                            reqPath.startsWith("/youtubei/v1/next") ||
+                            reqPath.startsWith("/youtubei/v1/search") ||
+                            reqPath.startsWith("/youtubei/v1/reel/"))
                     val canRetryNet = !isInternalProbe &&
                         isBypassHost &&
                         !chain.call().isCanceled() &&
-                        !NothingDpiProxy.isVpnActive.value &&
-                        AppSettings.dpiBypassMode.value != "off" &&
-                        req.method.equals("GET", ignoreCase = true) &&
+                        NothingDpiProxy.isByeDpiOnlyActive() &&
+                        (req.method.equals("GET", ignoreCase = true) || isSafeYoutubeiPost) &&
                         (t is javax.net.ssl.SSLException || t is java.net.SocketException || t is java.io.EOFException || t is java.net.SocketTimeoutException)
                     if (canRetryNet) {
                         try {
@@ -289,6 +296,7 @@ object NetworkClient {
                         val req = Request.Builder()
                             .url(target)
                             .header("User-Agent", USER_AGENT)
+                            .header(DpiAutoReconnect.INTERNAL_PROBE_HEADER, "1")
                             .get()
                             .build()
                         okHttpClient.newCall(req).execute().close()

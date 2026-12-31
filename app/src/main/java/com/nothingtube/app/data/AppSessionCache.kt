@@ -510,7 +510,6 @@ object DevModeManager {
 
     private val _pendingInviteCode = MutableStateFlow<String?>(null)
     val pendingInviteCode: StateFlow<String?> = _pendingInviteCode.asStateFlow()
-    private val BUILTIN_PASS_SHIFTED = intArrayOf(1094, 1093, 1089, 1079, 57, 57, 63, 55, 55)
 
     data class UserAclEntry(
         val key: String,
@@ -576,8 +575,7 @@ object DevModeManager {
             val unlockedHash = SecureStorage.decrypt(sp.getString(KEY_UNLOCKED_HASH, null)).trim()
             val unlockedAt = sp.getLong(KEY_UNLOCKED_AT_MS, 0L)
             val sessionFresh = unlockedAt > 0L && (System.currentTimeMillis() - unlockedAt) < SESSION_TTL_MS
-            val isBuiltinSession = unlockedHash == "builtin_v15"
-            _isUnlocked.value = sessionFresh && (isBuiltinSession || (isStrongPbkdf2Hash(storedPin) && constantTimeEquals(unlockedHash, storedPin)))
+            _isUnlocked.value = sessionFresh && isStrongPbkdf2Hash(storedPin) && constantTimeEquals(unlockedHash, storedPin)
             if (!_isUnlocked.value && unlockedHash.isNotBlank()) {
                 sp.edit().remove(KEY_UNLOCKED_HASH).remove(KEY_UNLOCKED_AT_MS).apply()
             }
@@ -591,9 +589,6 @@ object DevModeManager {
         }
         syncCloudPasswordAsync()
     }
-
-    private fun builtinDevPassword(): String =
-        String(CharArray(BUILTIN_PASS_SHIFTED.size) { (BUILTIN_PASS_SHIFTED[it] - 7).toChar() })
 
     fun normalizeTarget(raw: String): String {
         val clean = raw.trim().lowercase(Locale.ROOT).removePrefix("@").trim()
@@ -1163,7 +1158,11 @@ object DevModeManager {
         }
     }
 
-    fun isPasswordConfigured(): Boolean = true
+    fun isPasswordConfigured(): Boolean {
+        val stored = SecureStorage.decrypt(prefs?.getString(KEY_PIN_HASH, null)).trim()
+            .ifBlank { BuildConfig.DEV_PIN_HASH.trim() }
+        return isStrongPbkdf2Hash(stored)
+    }
 
     fun checkSessionTimeout() {
         val sp = prefs ?: return
@@ -1205,7 +1204,7 @@ object DevModeManager {
                             val sp = prefs
                             val prevUnlocked = SecureStorage.decrypt(sp?.getString(KEY_UNLOCKED_HASH, null)).trim()
                             sp?.edit()?.putString(KEY_PIN_HASH, SecureStorage.encrypt(remoteHash))?.apply()
-                            if (prevUnlocked.isNotBlank() && prevUnlocked != "builtin_v15" && !constantTimeEquals(prevUnlocked, remoteHash)) {
+                            if (prevUnlocked.isNotBlank() && !constantTimeEquals(prevUnlocked, remoteHash)) {
                                 sp?.edit()?.remove(KEY_UNLOCKED_HASH)?.remove(KEY_UNLOCKED_AT_MS)?.apply()
                                 _isUnlocked.value = false
                             }
@@ -1253,16 +1252,11 @@ object DevModeManager {
         val stored = SecureStorage.decrypt(sp?.getString(KEY_PIN_HASH, null)).trim()
             .ifBlank { BuildConfig.DEV_PIN_HASH.trim() }
         val clean = input.trim()
-        val expected = builtinDevPassword()
-        val okBuiltin = clean.isNotEmpty() && (
-            constantTimeEquals(clean, expected) ||
-            constantTimeEquals(clean.lowercase(Locale.ROOT), expected)
-        )
-        val ok = okBuiltin || (isStrongPbkdf2Hash(stored) && verifyAgainstStored(clean, stored))
+        val ok = clean.isNotEmpty() && isStrongPbkdf2Hash(stored) && verifyAgainstStored(clean, stored)
         if (ok) {
             _isUnlocked.value = true
             sp?.edit()
-                ?.putString(KEY_UNLOCKED_HASH, SecureStorage.encrypt(if (okBuiltin) "builtin_v15" else stored))
+                ?.putString(KEY_UNLOCKED_HASH, SecureStorage.encrypt(stored))
                 ?.putLong(KEY_UNLOCKED_AT_MS, System.currentTimeMillis())
                 ?.apply()
             writeLockState(0, 0L, 0)

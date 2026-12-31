@@ -1,12 +1,26 @@
 {
-  "rev": 3,
-  "updated": "2026-12-27",
+  "rev": 4,
+  "updated": "2026-12-31",
   "presets": [
     {
       "id": "universal_2026_cascade",
       "title": "Универсал 2026 (Все сети)",
-      "desc": "Чистый TLSRec+Split SNI -> Disorder -> OOB -> DisOOB (работает на любых ядрах и 4G)",
-      "args": ["-r1+s", "-s1+s", "-s3+s", "-a1", "-At,r,s", "-d1", "-r1+s", "-s1+s", "-a1", "-At,r,s", "-o1", "-r1+s", "-s2+s", "-a1", "-At,r,s", "-q1+s", "-r-5+se", "-s-1+se", "-a1"],
+      "desc": "TLSRec+Split SNI -> Disorder -> OOB -> DisOOB -> Fake ya.ru TTL4",
+      "args": ["-r1+s", "-s1+s", "-s3+s", "-a1", "-At,r,s", "-d1", "-r1+s", "-s1+s", "-a1", "-At,r,s", "-o1", "-r1+s", "-s2+s", "-a1", "-At,r,s", "-q1+s", "-r-5+se", "-s-1+se", "-a1", "-At,r,s", "-f-1", "-t4", "-n", "ya.ru", "-r1+s", "-s1+s", "-d1", "-a1"],
+      "mobilePriority": 1
+    },
+    {
+      "id": "whitelist_sni_cascade_2026",
+      "title": "Белый SNI Каскад (РФ)",
+      "desc": "Фейки с белыми SNI (ya.ru / vk.com / gosuslugi.ru / ozon.ru) + лесенка TTL 4/5/7/3 + Disorder",
+      "args": ["-f-1", "-t4", "-n", "ya.ru", "-r1+s", "-s1+s", "-d1", "-a1", "-At,r,s", "-f-1", "-t5", "-n", "vk.com", "-r1+s", "-s2+s", "-d1", "-a1", "-At,r,s", "-f-1", "-t7", "-n", "gosuslugi.ru", "-r1+s", "-s1+s", "-d1", "-a1", "-At,r,s", "-f-1", "-t3", "-n", "ozon.ru", "-r1+s", "-s1+s", "-a1"],
+      "mobilePriority": 1
+    },
+    {
+      "id": "whitelist_sni_max_2026",
+      "title": "Белый SNI Max/Rutube + OOB",
+      "desc": "Фейк max.ru TTL5 -> rutube.ru TTL9 -> Fake MD5 + OOB конец SNI (против жёсткого ТСПУ)",
+      "args": ["-f-1", "-t5", "-n", "max.ru", "-o1", "-r1+s", "-s1+s", "-a1", "-At,r,s", "-f-1", "-t9", "-n", "rutube.ru", "-d1", "-r1+s", "-s2+s", "-a1", "-At,r,s", "-f-1", "-S", "-n", "ya.ru", "-d1", "-r-5+se", "-s-1+se", "-a1"],
       "mobilePriority": 1
     },
     {

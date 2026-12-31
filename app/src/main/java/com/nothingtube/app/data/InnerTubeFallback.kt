@@ -241,17 +241,15 @@ object InnerTubeFallback {
     }
 
     private suspend fun probeStreamErrorSuspend(url: String, userAgent: String, isHls: Boolean): String? {
-        if (NothingDpiProxy.isVpnActive.value) return null
+        if (NothingDpiProxy.isAnyTunnelActive()) return null
         if (!isHls && FastStartByteCache.hasAtLeast(url, 18_432)) return null
         val hostKey = try { URI(url).host.orEmpty() } catch (_: Throwable) { "" }
         val now = System.currentTimeMillis()
-        if (hostKey.isNotBlank()) {
-            val verifiedAt = verifiedMediaHosts[hostKey]
-            if (verifiedAt != null && now - verifiedAt < 600_000L) return null
-        }
+        val hostFresh = hostKey.isNotBlank() && (verifiedMediaHosts[hostKey]?.let { now - it < 600_000L } == true)
         val curPreset = NativeByeDpiEngine.activePresetId
-        if (!curPreset.isNullOrBlank() && curPreset == lastDpiPresetVerifiedId && (now - lastDpiPresetVerifiedAtMs) < 900_000L) {
-            return null
+        val presetFresh = !curPreset.isNullOrBlank() && curPreset == lastDpiPresetVerifiedId && (now - lastDpiPresetVerifiedAtMs) < 900_000L
+        if (hostFresh || presetFresh) {
+            return if (isStreamReachableFast(url, userAgent, isHls, 1_800L)) null else "Stream HTTP 403/timeout"
         }
         return try {
             val isGv = url.contains("googlevideo.com", ignoreCase = true)
@@ -321,9 +319,10 @@ object InnerTubeFallback {
 
     suspend fun isStreamReachableFast(url: String, userAgent: String, isHls: Boolean, timeoutMs: Long = 1_600L): Boolean {
         return try {
+            val effectiveUa = resolveUserAgentForStreamUrl(url, userAgent)
             val b = Request.Builder()
                 .url(url)
-                .header("User-Agent", userAgent)
+                .header("User-Agent", effectiveUa)
                 .header("Accept", "*/*")
                 .get()
             if (!isHls) {
@@ -641,7 +640,7 @@ object InnerTubeFallback {
         val videoId = extractVideoId(videoUrl)
             ?: throw IllegalStateException("Не удалось определить ID видео")
 
-        val isVpn = NothingDpiProxy.isVpnActive.value
+        val isVpn = NothingDpiProxy.isAnyTunnelActive()
         val loggedIn = YouTubeAuthManager.isLoggedIn()
         val rawProfiles = profiles.filter { !it.supportsWebAuth || loggedIn }
         val skipAnon = !forDownload && isBotCheckActive()
@@ -798,7 +797,7 @@ object InnerTubeFallback {
             if (!sample.isHls && !isStreamReachableFast(sample.videoUrl, sample.userAgent, false, 2_200L)) {
                 throw IllegalStateException("Stream HTTP 403")
             }
-        } else if (!DevModeManager.skipStreamProbe.value && !NothingDpiProxy.isVpnActive.value) {
+        } else if (!DevModeManager.skipStreamProbe.value && !NothingDpiProxy.isAnyTunnelActive()) {
             val sample = parsed.qualities.firstOrNull { !it.isHls && it.height in 360..1080 } ?: parsed.qualities.first()
             val err = probeStreamErrorSuspend(sample.videoUrl, sample.userAgent, sample.isHls)
             if (err != null) {
@@ -1021,14 +1020,19 @@ object InnerTubeFallback {
         }
 
         if (!rawHlsUrl.isNullOrBlank() && qualityMap.keys.none { it >= 480 }) {
-            val hlsTimeoutMs = if (forDownload) 4_000L else 2_200L
+            val hlsTimeoutMs = when {
+                forDownload -> 4_500L
+                NothingDpiProxy.isAnyTunnelActive() -> 2_400L
+                else -> 3_600L
+            }
             val hlsQualities = withTimeoutOrNull(hlsTimeoutMs) { parseMasterHlsQualities(rawHlsUrl, ua) }.orEmpty()
-            verifiedHlsUrl = rawHlsUrl
             if (hlsQualities.isNotEmpty()) {
+                verifiedHlsUrl = rawHlsUrl
                 for (hq in hlsQualities) {
                     if (!qualityMap.containsKey(hq.height)) { qualityMap[hq.height] = hq }
                 }
-            } else if (qualityMap.keys.none { it >= 480 }) {
+            } else if (qualityMap.keys.none { it >= 480 } && isStreamReachableFast(rawHlsUrl, ua, true, 1_800L)) {
+                verifiedHlsUrl = rawHlsUrl
                 qualityMap[720] = VideoQualityOption(
                     label = "720P",
                     height = 720,

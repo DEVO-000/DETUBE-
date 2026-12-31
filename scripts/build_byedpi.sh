@@ -83,6 +83,7 @@ if command -v git >/dev/null 2>&1; then
     echo "[byedpi] ERROR: Commit mismatch ($ACTUAL_COMMIT != $BYEDPI_COMMIT)" >&2
     exit 1
   fi
+  rm -rf "$SRC_DIR/.git"
 else
   echo "[byedpi] Downloading archive $BYEDPI_COMMIT..."
   curl -sSfL --retry 3 -o "$WORK/byedpi.tar.gz" "https://github.com/hufrea/byedpi/archive/$BYEDPI_COMMIT.tar.gz"

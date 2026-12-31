@@ -145,6 +145,8 @@ object InvidiousFallback {
                 } catch (ce: CancellationException) {
                     throw ce
                 } catch (t: Throwable) {
+                    deadInstancesUntilMs[base] = System.currentTimeMillis() + 300_000L
+                    if (lastWorkingInstance == base) lastWorkingInstance = null
                     errors.add("$host: ${t.javaClass.simpleName}")
                     ch.trySend(null)
                 }
@@ -247,15 +249,40 @@ object InvidiousFallback {
         val sortedVideos = videoAdaptive.sortedWith(compareByDescending<VideoCand> { it.h }.thenByDescending { it.codecScore })
         val sampleVideoDirect = sortedVideos.firstOrNull { it.h in 360..1080 }?.url ?: sortedVideos.firstOrNull()?.url
 
-        // Быстрая отменяемая проверка (1.6с): прямые ссылки Invidious привязаны к IP сервера (403) — при отказе сразу прокси local=true
+        // Быстрая отменяемая проверка (1.6с): прямые ссылки Invidious привязаны к IP сервера (403) — при отказе проверяем прокси local=true
+        val sampleDirectUa = sampleVideoDirect?.let { InnerTubeFallback.resolveUserAgentForStreamUrl(it, ua) } ?: ua
         val directBothOk = !forceProxy &&
             !bestAudioDirect.isNullOrBlank() &&
             !sampleVideoDirect.isNullOrBlank() &&
-            InnerTubeFallback.isStreamReachableFast(sampleVideoDirect, ua, false, 1_600L)
+            InnerTubeFallback.isStreamReachableFast(sampleVideoDirect, sampleDirectUa, false, 1_600L)
 
         val proxyAudioUrl = bestAudioItag?.let { "$base/latest_version?id=$videoId&itag=$it&local=true" }
         val resolvedAudioUrl = if (directBothOk) bestAudioDirect else proxyAudioUrl
         val useProxy = !directBothOk
+        if (useProxy) {
+            val sampleProxyUrl = sortedVideos.firstOrNull { it.h in 360..1080 && it.itag.isNotBlank() }
+                ?.let { "$base/latest_version?id=$videoId&itag=${it.itag}&local=true" }
+                ?: proxyAudioUrl
+            if (!sampleProxyUrl.isNullOrBlank() && !InnerTubeFallback.isStreamReachableFast(sampleProxyUrl, ua, false, 1_800L)) {
+                deadInstancesUntilMs[base] = System.currentTimeMillis() + 600_000L
+                if (lastWorkingInstance == base) lastWorkingInstance = null
+                return StreamDetails(
+                    url = videoUrl,
+                    title = title,
+                    channel = author,
+                    avatarUrl = null,
+                    metaText = meta,
+                    hlsUrl = null,
+                    streamUserAgent = ua,
+                    qualities = emptyList(),
+                    subtitles = emptyList(),
+                    related = emptyList(),
+                    description = description,
+                    channelUrl = channelUrl,
+                    likeCount = json.optLong("likeCount", -1L)
+                )
+            }
+        }
 
         val qualityMap = LinkedHashMap<Int, VideoQualityOption>()
 

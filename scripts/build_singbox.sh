@@ -2,7 +2,7 @@
 set -euo pipefail
 
 OUT_DIR="${1:-app/build/generated/singboxJniLibs}"
-SINGBOX_TAG="v1.11.14"
+SINGBOX_TAG="v1.12.14"
 SINGBOX_REPO="https://github.com/SagerNet/sing-box.git"
 ABIS="arm64-v8a armeabi-v7a x86_64"
 STRICT_CI="${CI:-${GITHUB_ACTIONS:-${REQUIRE_SINGBOX:-}}}"

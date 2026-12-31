@@ -370,8 +370,18 @@ object CustomProxyEngine {
         if (bundle.profiles.isEmpty()) {
             return Result.failure(IllegalArgumentException(bundle.firstError ?: "Не найдено ни одного рабочего VPN-ключа"))
         }
+        val prevSelected = parsedVpnNodes.getOrNull(_selectedVpnNodeIndex.value)
+        val preservedIdx = if (prevSelected != null) {
+            bundle.profiles.indexOfFirst {
+                it.server == prevSelected.server && it.port == prevSelected.port && it.remark == prevSelected.remark
+            }.takeIf { it >= 0 }
+                ?: bundle.profiles.indexOfFirst { it.server == prevSelected.server && it.port == prevSelected.port }.takeIf { it >= 0 }
+                ?: -1
+        } else {
+            -1
+        }
         val encPayload = SecureStorage.encryptStrict(clean).getOrElse { return Result.failure(it) }
-        val ed = prefs?.edit()?.putString(KEY_VPN_KEY_ENC, encPayload)?.putInt(KEY_VPN_NODE_INDEX, -1)
+        val ed = prefs?.edit()?.putString(KEY_VPN_KEY_ENC, encPayload)?.putInt(KEY_VPN_NODE_INDEX, preservedIdx)
         if (!sourceSubUrl.isNullOrBlank() && sourceSubUrl.startsWith("https://", true)) {
             val encSub = SecureStorage.encryptStrict(sourceSubUrl.trim()).getOrElse { return Result.failure(it) }
             ed?.putString(KEY_VPN_SUB_URL_ENC, encSub)
@@ -383,7 +393,7 @@ object CustomProxyEngine {
             _hasSubscriptionUrl.value = false
         }
         ed?.apply()
-        _selectedVpnNodeIndex.value = -1
+        _selectedVpnNodeIndex.value = preservedIdx
         reloadParsedVpnNodes(clean)
         return Result.success(bundle)
     }
@@ -407,7 +417,11 @@ object CustomProxyEngine {
     private fun buildCanonicalUri(cfg: CustomProxyConfig): String {
         val scheme = cfg.type.name.lowercase(Locale.US)
         val hostPart = if (cfg.host.contains(':')) "[${cfg.host}]" else cfg.host
-        val creds = if (cfg.username.isNotBlank()) "${cfg.username}:${cfg.password}@" else ""
+        val creds = if (cfg.username.isNotBlank() || cfg.password.isNotBlank()) {
+            val u = java.net.URLEncoder.encode(cfg.username, "UTF-8").replace("+", "%20")
+            val p = java.net.URLEncoder.encode(cfg.password, "UTF-8").replace("+", "%20")
+            "$u:$p@"
+        } else ""
         return "$scheme://$creds$hostPart:${cfg.port}"
     }
 
@@ -632,7 +646,9 @@ object CustomProxyEngine {
                 (factory.createSocket(rawSock, cfg.host, cfg.port, true) as SSLSocket).apply {
                     soTimeout = timeoutMs
                     val params = sslParameters
-                    params.serverNames = listOf(SNIHostName(cfg.host))
+                    if (!ipv4LiteralRegex.matches(cfg.host) && !cfg.host.contains(':')) {
+                        params.serverNames = listOf(SNIHostName(cfg.host))
+                    }
                     params.endpointIdentificationAlgorithm = "HTTPS"
                     sslParameters = params
                     startHandshake()
@@ -747,13 +763,15 @@ object CustomProxyEngine {
                 sslParameters = params
                 startHandshake()
             }
-            val body = "{\"videoId\":\"dQw4w9WgXcQ\",\"context\":{\"client\":{\"clientName\":\"ANDROID_VR\",\"clientVersion\":\"1.65.10\",\"hl\":\"ru\",\"gl\":\"US\"}}}"
+            val body = "{\"videoId\":\"dQw4w9WgXcQ\",\"context\":{\"client\":{\"clientName\":\"IOS\",\"clientVersion\":\"20.14.2\",\"deviceMake\":\"Apple\",\"deviceModel\":\"iPhone16,2\",\"osName\":\"iPhone\",\"osVersion\":\"18.3.2.22D82\",\"hl\":\"ru\",\"gl\":\"US\"}}}"
             val bodyBytes = body.toByteArray(Charsets.UTF_8)
             val req = "POST /youtubei/v1/player?prettyPrint=false HTTP/1.1\r\n" +
                 "Host: $host\r\n" +
                 "Content-Type: application/json\r\n" +
                 "Content-Length: ${bodyBytes.size}\r\n" +
-                "User-Agent: com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L)\r\n" +
+                "User-Agent: com.google.ios.youtube/20.14.2 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)\r\n" +
+                "X-YouTube-Client-Name: 5\r\n" +
+                "X-YouTube-Client-Version: 20.14.2\r\n" +
                 "Accept-Encoding: identity\r\n" +
                 "Connection: close\r\n\r\n"
             ssl.outputStream.write(req.toByteArray(Charsets.ISO_8859_1))

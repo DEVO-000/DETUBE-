@@ -132,11 +132,16 @@ object VideoDownloadManager {
     private val cancelledIds = Collections.synchronizedSet(HashSet<String>())
     private val cyrillicRegex = Regex("[А-Яа-яЁё]")
     private val clenQueryRegex = Regex("[?&]clen=(\\d+)")
+    private val itagQueryRegex = Regex("[?&]itag=(\\d+)")
 
     fun hasActiveDownloads(): Boolean = activeJobs.isNotEmpty()
 
     private fun extractClenFromUrl(url: String): Long {
         return clenQueryRegex.find(url)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: -1L
+    }
+
+    private fun extractItagFromUrl(url: String): String? {
+        return itagQueryRegex.find(url)?.groupValues?.getOrNull(1)
     }
 
     private fun usesQueryRangeParam(url: String): Boolean {
@@ -833,7 +838,7 @@ object VideoDownloadManager {
                             mergeCutRangesUs(SponsorBlockApi.fetchSegments(videoId))
                         }
                         val ruDef = async(Dispatchers.IO) {
-                            if (needRuDub) InnerTubeFallback.fetchRussianAudioStream(videoId) else null
+                            if (preferRussianDub) InnerTubeFallback.fetchRussianAudioStream(videoId) else null
                         }
                         sbDef.await() to ruDef.await()
                     }
@@ -1131,12 +1136,22 @@ object VideoDownloadManager {
                                 ?: freshList.firstOrNull { it.height >= 144 }
                         }
                         if (freshQ != null) {
+                            val prevVItag = extractItagFromUrl(curResumeRec.videoUrl)
+                            val newVItag = extractItagFromUrl(freshQ.videoUrl)
+                            val vItagChanged = prevVItag != null && newVItag != null && prevVItag != newVItag
+                            if (vItagChanged) tmpVideo.delete()
+                            val prevAItag = curResumeRec.audioUrl?.let { extractItagFromUrl(it) }
+                            val newAItag = freshQ.audioUrl?.let { extractItagFromUrl(it) }
+                            val aItagChanged = prevAItag != null && newAItag != null && prevAItag != newAItag
+                            if (aItagChanged) tmpAudio.delete()
                             curResumeRec = curResumeRec.copy(
                                 videoUrl = freshQ.videoUrl,
                                 audioUrl = freshQ.audioUrl,
                                 isVideoOnly = freshQ.isVideoOnly,
                                 isHls = freshQ.isHls,
-                                userAgent = freshQ.userAgent
+                                userAgent = freshQ.userAgent,
+                                videoTotalBytes = if (vItagChanged) -1L else curResumeRec.videoTotalBytes,
+                                audioTotalBytes = if (aItagChanged) -1L else curResumeRec.audioTotalBytes
                             )
                             saveResumeRecord(curResumeRec)
                             executeQuality(freshQ, freshQ.userAgent, ruAudioPair, forceSeq = true)
@@ -1357,7 +1372,7 @@ object VideoDownloadManager {
         onTotalLengthKnown: ((Long) -> Unit)? = null,
         onProgress: (Int) -> Unit
     ) {
-        val isDpiNow = !NothingDpiProxy.isVpnActive.value && AppSettings.dpiBypassMode.value != "off"
+        val isDpiNow = NothingDpiProxy.isByeDpiOnlyActive()
         if (dest.exists() && dest.length() > 0L) {
             val resumedOk = doDownloadResumableSequential(taskId, url, userAgent, dest, expectedTotalBytes, onTotalLengthKnown, onProgress)
             if (resumedOk) return
@@ -1427,7 +1442,7 @@ object VideoDownloadManager {
         FileOutputStream(dest, true).use { output ->
             while (true) {
                 checkCancelled(taskId)
-                val stepBytes = if (!NothingDpiProxy.isVpnActive.value && AppSettings.dpiBypassMode.value != "off") DPI_CHUNK_BYTES else SEQ_CHUNK_BYTES
+                val stepBytes = if (NothingDpiProxy.isByeDpiOnlyActive()) DPI_CHUNK_BYTES else SEQ_CHUNK_BYTES
                 val endByte = if (totalLength > 0L) minOf(downloaded + stepBytes - 1L, totalLength - 1L) else downloaded + stepBytes - 1L
                 if (endByte < downloaded) break
                 val requestedLen = (endByte - downloaded + 1L).coerceAtLeast(1L)
@@ -1531,7 +1546,7 @@ object VideoDownloadManager {
         FileOutputStream(dest).use { output ->
             while (true) {
                 checkCancelled(taskId)
-                val isDpi = !NothingDpiProxy.isVpnActive.value && AppSettings.dpiBypassMode.value != "off"
+                val isDpi = NothingDpiProxy.isByeDpiOnlyActive()
                 val stepBytes = if (isDpi) adaptiveDpiStep else SEQ_CHUNK_BYTES
                 val endByte = if (totalLength > 0L) minOf(downloaded + stepBytes - 1L, totalLength - 1L) else downloaded + stepBytes - 1L
                 val requestedLen = (endByte - downloaded + 1L).coerceAtLeast(1L)
@@ -1610,6 +1625,9 @@ object VideoDownloadManager {
             }
         }
         if (dest.length() == 0L) throw IllegalStateException("Загружен пустой файл")
+        if (totalLength > 0L && dest.length() < totalLength) {
+            throw IllegalStateException("Неполный файл (${dest.length()} / $totalLength)")
+        }
     }
 
     private fun doDownloadDirectGet(
@@ -1661,7 +1679,7 @@ object VideoDownloadManager {
         onTotalLengthKnown: ((Long) -> Unit)? = null,
         onProgress: (Int) -> Unit
     ) {
-        val isDpiActive = !NothingDpiProxy.isVpnActive.value && AppSettings.dpiBypassMode.value != "off"
+        val isDpiActive = NothingDpiProxy.isByeDpiOnlyActive()
         val chunkSize = if (AppSettings.liteModeEnabled.value || isDpiActive) 2L * 1024L * 1024L else PARALLEL_CHUNK_BYTES
         val workers = if (isDpiActive) 2 else PARALLEL_WORKERS
         val buf = ByteArray(128 * 1024)
@@ -2031,7 +2049,7 @@ object VideoDownloadManager {
             val outA = if (aTrack >= 0) muxer.addTrack(extractor.getTrackFormat(aTrack)) else -1
             muxer.start()
             started = true
-            val buffer = ByteBuffer.allocate(2 * 1024 * 1024)
+            val buffer = ByteBuffer.allocate(4 * 1024 * 1024)
             val info = MediaCodec.BufferInfo()
             extractor.selectTrack(vTrack)
             val actualCuts = copyVideoSamplesWithCuts(taskId, extractor, muxer, outV, buffer, info, cutRangesUs)
@@ -2086,7 +2104,7 @@ object VideoDownloadManager {
             muxer.start()
             started = true
 
-            val buffer = ByteBuffer.allocate(1024 * 1024)
+            val buffer = ByteBuffer.allocate(4 * 1024 * 1024)
             val info = MediaCodec.BufferInfo()
 
             val actualCuts = copyVideoSamplesWithCuts(taskId, videoExtractor, muxer, outVideoTrack, buffer, info, cutRangesUs, videoBasePtsUs)
