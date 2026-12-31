@@ -3925,6 +3925,30 @@ fun NothingPlayerScreen(
                     1f
                 }
 
+                if (isFullscreen && !isZoomFill && !compactMini && !inPip && appCfg.ambilightEnabled) {
+                    val liveRatio = when {
+                        usingExo && exoLiveWidth > 0 && exoLiveHeight > 0 -> exoLiveWidth.toFloat() / exoLiveHeight.toFloat()
+                        usingWeb && webState.actualWidth > 0 && webState.actualHeight > 0 -> webState.actualWidth.toFloat() / webState.actualHeight.toFloat()
+                        else -> 16f / 9f
+                    }
+                    PlayerAmbientGlowBackdrop(
+                        thumbnailUrl = initialVideo.thumbnailUrl,
+                        isPlaying = currentlyPlaying,
+                        isVideoReady = isVideoReady,
+                        usingExo = usingExo,
+                        videoBoundsRect = pipBoundsRect,
+                        enabled = true,
+                        intensity = appCfg.ambilightIntensity,
+                        liveCapture = appCfg.ambilightLiveMode && !appCfg.liteModeEnabled,
+                        mode = appCfg.ambilightMode,
+                        reach = appCfg.ambilightReach,
+                        blurDp = appCfg.ambilightBlur,
+                        isFullscreen = true,
+                        videoAspectRatio = liveRatio,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+
                 if (showLoadingPoster && !initialVideo.thumbnailUrl.isNullOrBlank()) {
                     AsyncImage(
                         model = initialVideo.thumbnailUrl,
@@ -3940,6 +3964,7 @@ fun NothingPlayerScreen(
                                 .inflate(R.layout.nothing_player_view, null, false) as PlayerView
                             playerViewRef = view
                             view.apply {
+                                setBackgroundColor(AndroidColor.TRANSPARENT)
                                 player = exoPlayer
                                 useController = false
                                 keepScreenOn = true

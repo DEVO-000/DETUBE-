@@ -12,13 +12,13 @@ import android.view.SurfaceView
 import android.view.TextureView
 import android.view.View
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -48,10 +48,12 @@ import java.lang.ref.WeakReference
 import kotlin.coroutines.resume
 import kotlin.math.roundToInt
 
-private const val AMB_SRC_W = 96
-private const val AMB_SRC_H = 54
-private const val AMB_TOP_BLEED = 14
-private const val AMB_BOT_BLEED = 44
+private const val AMB_SRC_W = 64
+private const val AMB_SRC_H = 36
+private const val AMB_SIDE_BLEED = 18
+private const val AMB_TOP_BLEED = 12
+private const val AMB_BOT_BLEED = 32
+private const val AMB_COMP_W = AMB_SIDE_BLEED + AMB_SRC_W + AMB_SIDE_BLEED
 private const val AMB_COMP_H = AMB_TOP_BLEED + AMB_SRC_H + AMB_BOT_BLEED
 
 internal object PlayerAmbientBridge {
@@ -112,6 +114,8 @@ internal fun PlayerAmbientGlowBackdrop(
     reach: Float = 0.65f,
     blurDp: Int = 32,
     topInsetPx: Float = 0f,
+    isFullscreen: Boolean = false,
+    videoAspectRatio: Float = 16f / 9f,
     modifier: Modifier = Modifier
 ) {
     if (!enabled) return
@@ -122,10 +126,28 @@ internal fun PlayerAmbientGlowBackdrop(
     val isVideoContinuation = mode == "video"
 
     var palette by remember(thumbnailUrl) { mutableStateOf(AmbientPalette()) }
-    var prevVideoFrame by remember(thumbnailUrl) { mutableStateOf<ImageBitmap?>(null) }
-    var currVideoFrame by remember(thumbnailUrl) { mutableStateOf<ImageBitmap?>(null) }
-    val frameCrossfade = remember(thumbnailUrl) { Animatable(1f) }
+    val bmpRing = remember {
+        Array(3) { Bitmap.createBitmap(AMB_COMP_W, AMB_COMP_H, Bitmap.Config.ARGB_8888) }
+    }
+    val imgRing = remember(bmpRing) { bmpRing.map { it.asImageBitmap() } }
     val sampleBitmap = remember { Bitmap.createBitmap(AMB_SRC_W, AMB_SRC_H, Bitmap.Config.ARGB_8888) }
+    val rawPixels = remember { IntArray(AMB_SRC_W * AMB_SRC_H) }
+    val smoothedRgb = remember(thumbnailUrl) { FloatArray(AMB_SRC_W * AMB_SRC_H * 3) }
+    val targetRgb = remember(thumbnailUrl) { FloatArray(AMB_SRC_W * AMB_SRC_H * 3) }
+    val compBuf = remember { IntArray(AMB_COMP_W * AMB_COMP_H) }
+    val tempBuf = remember { IntArray(AMB_COMP_W * AMB_COMP_H) }
+    val stateFlags = remember(thumbnailUrl) { IntArray(3) } // [0]=hasInit, [1]=ringIdx, [2]=blackStreak
+
+    var activeFrame by remember(thumbnailUrl) { mutableStateOf<ImageBitmap?>(null) }
+    var frameTick by remember(thumbnailUrl) { mutableIntStateOf(0) }
+
+    fun publishSmoothedFrame(blurRadiusDp: Int) {
+        val idx = stateFlags[1]
+        stateFlags[1] = (idx + 1) % bmpRing.size
+        renderSmoothedToBitmap(smoothedRgb, compBuf, tempBuf, bmpRing[idx], blurRadiusDp)
+        activeFrame = imgRing[idx]
+        frameTick++
+    }
 
     LaunchedEffect(thumbnailUrl, isVideoContinuation, blurDp) {
         val url = thumbnailUrl?.trim().orEmpty()
@@ -140,12 +162,13 @@ internal fun PlayerAmbientGlowBackdrop(
                 val res = Coil.imageLoader(context).execute(req)
                 val bmp = ((res as? SuccessResult)?.drawable as? BitmapDrawable)?.bitmap
                 if (bmp != null && !bmp.isRecycled && (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || bmp.config != Bitmap.Config.HARDWARE)) {
-                    val pal = extractAmbientPalette(bmp)
-                    val blurred = if (isVideoContinuation) buildSeamlessAmbientImage(bmp, blurDp) else null
-                    Pair(pal, blurred)
-                } else {
-                    null
-                }
+                    val scaled = if (bmp.width == AMB_SRC_W && bmp.height == AMB_SRC_H) bmp else Bitmap.createScaledBitmap(bmp, AMB_SRC_W, AMB_SRC_H, true)
+                    val px = IntArray(AMB_SRC_W * AMB_SRC_H)
+                    scaled.getPixels(px, 0, AMB_SRC_W, 0, 0, AMB_SRC_W, AMB_SRC_H)
+                    val pal = extractAmbientPaletteFromPixels(px, AMB_SRC_W, AMB_SRC_H)
+                    if (scaled !== bmp) scaled.recycle()
+                    Pair(pal, px)
+                } else null
             } catch (_: Throwable) {
                 null
             }
@@ -155,15 +178,14 @@ internal fun PlayerAmbientGlowBackdrop(
                 palette = it
                 PlayerAmbientBridge.updateLiveAccent(it.center)
             }
-            extracted.second?.let { img ->
-                if (currVideoFrame == null) {
-                    currVideoFrame = img
-                    frameCrossfade.snapTo(1f)
+            if (isVideoContinuation) {
+                if (stateFlags[0] == 0) {
+                    fillRgbFromPixels(extracted.second, smoothedRgb)
+                    fillRgbFromPixels(extracted.second, targetRgb)
+                    stateFlags[0] = 1
+                    publishSmoothedFrame(blurDp)
                 } else if (!isPlaying || !isVideoReady) {
-                    prevVideoFrame = currVideoFrame
-                    currVideoFrame = img
-                    frameCrossfade.snapTo(0f)
-                    frameCrossfade.animateTo(1f, tween(240))
+                    publishSmoothedFrame(blurDp)
                 }
             }
         }
@@ -171,7 +193,7 @@ internal fun PlayerAmbientGlowBackdrop(
 
     LaunchedEffect(thumbnailUrl, isPlaying, isVideoReady, usingExo, liveCapture, isVideoContinuation) {
         if (!liveCapture || !isPlaying || !isVideoReady || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return@LaunchedEffect
-        delay(240L)
+        delay(220L)
         while (isActive) {
             val copied = copyLiveVideoFrame(
                 usingExo = usingExo,
@@ -180,61 +202,223 @@ internal fun PlayerAmbientGlowBackdrop(
                 dest = sampleBitmap
             )
             if (copied) {
-                if (isVideoContinuation) {
-                    val result = withContext(Dispatchers.Default) {
-                        val img = buildSeamlessAmbientImage(sampleBitmap, latestBlurDp)
-                        val pal = extractAmbientPalette(sampleBitmap)
-                        Pair(img, pal)
-                    }
-                    result.second?.let {
-                        palette = it
-                        PlayerAmbientBridge.updateLiveAccent(it.center)
-                    }
-                    result.first?.let { nextImg ->
-                        prevVideoFrame = currVideoFrame
-                        currVideoFrame = nextImg
-                        frameCrossfade.snapTo(0f)
-                        frameCrossfade.animateTo(1f, tween(220))
-                    }
-                } else {
-                    val next = withContext(Dispatchers.Default) {
-                        extractAmbientPalette(sampleBitmap)
-                    }
-                    if (next != null) {
-                        palette = next
-                        PlayerAmbientBridge.updateLiveAccent(next.center)
+                val frameValid = withContext(Dispatchers.Default) {
+                    sampleBitmap.getPixels(rawPixels, 0, AMB_SRC_W, 0, 0, AMB_SRC_W, AMB_SRC_H)
+                    val nonBlack = countNonBlackPixels(rawPixels)
+                    if (nonBlack < 18 && stateFlags[0] == 1 && stateFlags[2] < 3) {
+                        stateFlags[2]++
+                        Pair(false, null)
+                    } else {
+                        stateFlags[2] = if (nonBlack < 18) stateFlags[2] + 1 else 0
+                        if (isVideoContinuation) {
+                            fillRgbFromPixels(rawPixels, targetRgb)
+                            if (stateFlags[0] == 0) {
+                                System.arraycopy(targetRgb, 0, smoothedRgb, 0, targetRgb.size)
+                                stateFlags[0] = 1
+                            }
+                        }
+                        val pal = extractAmbientPaletteFromPixels(rawPixels, AMB_SRC_W, AMB_SRC_H)
+                        Pair(true, pal)
                     }
                 }
+                frameValid.second?.let {
+                    palette = it
+                    PlayerAmbientBridge.updateLiveAccent(it.center)
+                }
+                if (isVideoContinuation && stateFlags[0] == 1) {
+                    repeat(3) {
+                        if (!isActive) return@LaunchedEffect
+                        val bDp = latestBlurDp
+                        withContext(Dispatchers.Default) {
+                            stepSmoothRgb(smoothedRgb, targetRgb, 0.24f)
+                        }
+                        publishSmoothedFrame(bDp)
+                        delay(55L)
+                    }
+                } else {
+                    delay(460L)
+                }
+            } else {
+                delay(320L)
             }
-            delay(if (isVideoContinuation) 120L else 520L)
         }
     }
 
-    val leftColor by animateColorAsState(palette.left, tween(620), label = "ambLeft")
-    val centerColor by animateColorAsState(palette.center, tween(620), label = "ambCenter")
-    val rightColor by animateColorAsState(palette.right, tween(620), label = "ambRight")
-    val topColor by animateColorAsState(palette.top, tween(620), label = "ambTop")
+    val leftColor by animateColorAsState(palette.left, tween(650), label = "ambLeft")
+    val centerColor by animateColorAsState(palette.center, tween(650), label = "ambCenter")
+    val rightColor by animateColorAsState(palette.right, tween(650), label = "ambRight")
+    val topColor by animateColorAsState(palette.top, tween(650), label = "ambTop")
     val safeIntensity = intensity.coerceIn(0.15f, 1.0f)
     val safeReach = reach.coerceIn(0.25f, 1.0f)
     val targetAlpha = if (isVideoContinuation) {
-        if (isPlaying) (0.28f + safeIntensity * 0.72f).coerceIn(0.25f, 1.0f) else (0.22f + safeIntensity * 0.50f)
+        if (isPlaying) (0.30f + safeIntensity * 0.70f).coerceIn(0.28f, 1.0f) else (0.24f + safeIntensity * 0.50f)
     } else {
         if (isPlaying) safeIntensity else (safeIntensity * 0.52f)
     }
     val glowAlpha by animateFloatAsState(targetAlpha, tween(420), label = "ambAlpha")
-    val baseBg = NothingColors.Black
-    val isLight = NothingColors.isLightTheme
-    val cf = frameCrossfade.value
+    val baseBg = if (isFullscreen) Color.Black else NothingColors.Black
+    val isLight = !isFullscreen && NothingColors.isLightTheme
+    val safeAspect = videoAspectRatio.coerceIn(0.45f, 2.5f)
 
     Canvas(modifier = modifier) {
+        @Suppress("UNUSED_VARIABLE")
+        val tickGuard = frameTick
         val w = size.width
         val h = size.height
         if (w <= 1f || h <= 1f) return@Canvas
+
+        val frame = activeFrame
+        if (isFullscreen) {
+            val screenAspect = w / h
+            val isPillarbox = screenAspect > safeAspect + 0.02f
+            if (isVideoContinuation && frame != null) {
+                val wPx = w.roundToInt().coerceAtLeast(1)
+                val hPx = h.roundToInt().coerceAtLeast(1)
+                if (isPillarbox) {
+                    val vidW = (h * safeAspect).coerceAtMost(w)
+                    val sideW = ((w - vidW) * 0.5f).coerceAtLeast(1f)
+                    val sidePx = sideW.roundToInt().coerceAtLeast(1)
+                    val vidWPx = vidW.roundToInt().coerceAtLeast(1)
+                    val rightStartPx = (sidePx + vidWPx).coerceAtMost(wPx)
+                    val rightW = (wPx - rightStartPx).coerceAtLeast(1)
+                    drawImage(
+                        image = frame,
+                        srcOffset = IntOffset(0, AMB_TOP_BLEED),
+                        srcSize = IntSize(AMB_SIDE_BLEED, AMB_SRC_H),
+                        dstOffset = IntOffset(0, 0),
+                        dstSize = IntSize(sidePx + 4, hPx),
+                        alpha = glowAlpha,
+                        filterQuality = FilterQuality.High
+                    )
+                    drawImage(
+                        image = frame,
+                        srcOffset = IntOffset(AMB_SIDE_BLEED, AMB_TOP_BLEED),
+                        srcSize = IntSize(AMB_SRC_W, AMB_SRC_H),
+                        dstOffset = IntOffset(sidePx, 0),
+                        dstSize = IntSize(vidWPx, hPx),
+                        alpha = glowAlpha,
+                        filterQuality = FilterQuality.High
+                    )
+                    drawImage(
+                        image = frame,
+                        srcOffset = IntOffset(AMB_SIDE_BLEED + AMB_SRC_W, AMB_TOP_BLEED),
+                        srcSize = IntSize(AMB_SIDE_BLEED, AMB_SRC_H),
+                        dstOffset = IntOffset((rightStartPx - 4).coerceAtLeast(0), 0),
+                        dstSize = IntSize(rightW + 4, hPx),
+                        alpha = glowAlpha,
+                        filterQuality = FilterQuality.High
+                    )
+                    val edgeFadeW = (sideW * (1.15f - safeReach * 0.65f)).coerceIn(8f, sideW)
+                    drawRect(
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(Color.Black.copy(alpha = 0.72f), Color.Transparent),
+                            startX = 0f,
+                            endX = edgeFadeW
+                        ),
+                        topLeft = Offset.Zero,
+                        size = Size(edgeFadeW, h)
+                    )
+                    drawRect(
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f)),
+                            startX = w - edgeFadeW,
+                            endX = w
+                        ),
+                        topLeft = Offset(w - edgeFadeW, 0f),
+                        size = Size(edgeFadeW, h)
+                    )
+                } else {
+                    val vidH = (w / safeAspect).coerceAtMost(h)
+                    val barH = ((h - vidH) * 0.5f).coerceAtLeast(1f)
+                    val barPx = barH.roundToInt().coerceAtLeast(1)
+                    val vidHPx = vidH.roundToInt().coerceAtLeast(1)
+                    val botStartPx = (barPx + vidHPx).coerceAtMost(hPx)
+                    val botH = (hPx - botStartPx).coerceAtLeast(1)
+                    drawImage(
+                        image = frame,
+                        srcOffset = IntOffset(AMB_SIDE_BLEED, 0),
+                        srcSize = IntSize(AMB_SRC_W, AMB_TOP_BLEED),
+                        dstOffset = IntOffset(0, 0),
+                        dstSize = IntSize(wPx, barPx + 4),
+                        alpha = glowAlpha,
+                        filterQuality = FilterQuality.High
+                    )
+                    drawImage(
+                        image = frame,
+                        srcOffset = IntOffset(AMB_SIDE_BLEED, AMB_TOP_BLEED),
+                        srcSize = IntSize(AMB_SRC_W, AMB_SRC_H),
+                        dstOffset = IntOffset(0, barPx),
+                        dstSize = IntSize(wPx, vidHPx),
+                        alpha = glowAlpha,
+                        filterQuality = FilterQuality.High
+                    )
+                    drawImage(
+                        image = frame,
+                        srcOffset = IntOffset(AMB_SIDE_BLEED, AMB_TOP_BLEED + AMB_SRC_H),
+                        srcSize = IntSize(AMB_SRC_W, AMB_BOT_BLEED),
+                        dstOffset = IntOffset(0, (botStartPx - 4).coerceAtLeast(0)),
+                        dstSize = IntSize(wPx, botH + 4),
+                        alpha = glowAlpha,
+                        filterQuality = FilterQuality.High
+                    )
+                    val edgeFadeH = (barH * (1.15f - safeReach * 0.65f)).coerceIn(8f, barH)
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(Color.Black.copy(alpha = 0.72f), Color.Transparent),
+                            startY = 0f,
+                            endY = edgeFadeH
+                        ),
+                        topLeft = Offset.Zero,
+                        size = Size(w, edgeFadeH)
+                    )
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f)),
+                            startY = h - edgeFadeH,
+                            endY = h
+                        ),
+                        topLeft = Offset(0f, h - edgeFadeH),
+                        size = Size(w, edgeFadeH)
+                    )
+                }
+            } else {
+                val rad = maxOf(w, h) * (0.38f + safeReach * 0.25f)
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(leftColor.copy(alpha = glowAlpha * 0.92f), Color.Transparent),
+                        center = Offset(w * 0.08f, h * 0.50f),
+                        radius = rad
+                    ),
+                    radius = rad,
+                    center = Offset(w * 0.08f, h * 0.50f)
+                )
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(rightColor.copy(alpha = glowAlpha * 0.92f), Color.Transparent),
+                        center = Offset(w * 0.92f, h * 0.50f),
+                        radius = rad
+                    ),
+                    radius = rad,
+                    center = Offset(w * 0.92f, h * 0.50f)
+                )
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(topColor.copy(alpha = glowAlpha * 0.65f), Color.Transparent),
+                        center = Offset(w * 0.50f, h * 0.06f),
+                        radius = rad * 0.85f
+                    ),
+                    radius = rad * 0.85f,
+                    center = Offset(w * 0.50f, h * 0.06f)
+                )
+            }
+            return@Canvas
+        }
+
         val vTop = topInsetPx.coerceIn(0f, h * 0.25f)
         val vHeight = (w * 9f / 16f).coerceAtMost(h * 0.48f)
         val vBottom = (vTop + vHeight).coerceAtMost(h)
 
-        if (isVideoContinuation && currVideoFrame != null) {
+        if (isVideoContinuation && frame != null) {
             val wPx = w.roundToInt().coerceAtLeast(1)
             val topPx = vTop.roundToInt().coerceAtLeast(0)
             val vHPx = vHeight.roundToInt().coerceAtLeast(1)
@@ -242,47 +426,35 @@ internal fun PlayerAmbientGlowBackdrop(
             val availBelow = (h - vBottom).coerceAtLeast(1f)
             val reachPx = (availBelow * safeReach).roundToInt().coerceAtLeast(96)
 
-            fun drawSeamless(img: ImageBitmap, a: Float) {
-                if (a <= 0.01f) return
-                if (topPx > 0) {
-                    drawImage(
-                        image = img,
-                        srcOffset = IntOffset(0, 0),
-                        srcSize = IntSize(AMB_SRC_W, AMB_TOP_BLEED),
-                        dstOffset = IntOffset(0, 0),
-                        dstSize = IntSize(wPx, topPx + 3),
-                        alpha = a,
-                        filterQuality = FilterQuality.High
-                    )
-                }
+            if (topPx > 0) {
                 drawImage(
-                    image = img,
-                    srcOffset = IntOffset(0, AMB_TOP_BLEED),
-                    srcSize = IntSize(AMB_SRC_W, AMB_SRC_H),
-                    dstOffset = IntOffset(0, topPx),
-                    dstSize = IntSize(wPx, vHPx + 3),
-                    alpha = a,
-                    filterQuality = FilterQuality.High
-                )
-                drawImage(
-                    image = img,
-                    srcOffset = IntOffset(0, AMB_TOP_BLEED + AMB_SRC_H),
-                    srcSize = IntSize(AMB_SRC_W, AMB_BOT_BLEED),
-                    dstOffset = IntOffset(0, botPx),
-                    dstSize = IntSize(wPx, reachPx),
-                    alpha = a,
+                    image = frame,
+                    srcOffset = IntOffset(AMB_SIDE_BLEED, 0),
+                    srcSize = IntSize(AMB_SRC_W, AMB_TOP_BLEED),
+                    dstOffset = IntOffset(0, 0),
+                    dstSize = IntSize(wPx, topPx + 3),
+                    alpha = glowAlpha,
                     filterQuality = FilterQuality.High
                 )
             }
-
-            val prev = prevVideoFrame
-            val curr = currVideoFrame!!
-            if (prev != null && cf < 0.99f) {
-                drawSeamless(prev, glowAlpha * (1f - cf))
-                drawSeamless(curr, glowAlpha * cf)
-            } else {
-                drawSeamless(curr, glowAlpha)
-            }
+            drawImage(
+                image = frame,
+                srcOffset = IntOffset(AMB_SIDE_BLEED, AMB_TOP_BLEED),
+                srcSize = IntSize(AMB_SRC_W, AMB_SRC_H),
+                dstOffset = IntOffset(0, topPx),
+                dstSize = IntSize(wPx, vHPx + 3),
+                alpha = glowAlpha,
+                filterQuality = FilterQuality.High
+            )
+            drawImage(
+                image = frame,
+                srcOffset = IntOffset(AMB_SIDE_BLEED, AMB_TOP_BLEED + AMB_SRC_H),
+                srcSize = IntSize(AMB_SRC_W, AMB_BOT_BLEED),
+                dstOffset = IntOffset(0, botPx),
+                dstSize = IntSize(wPx, reachPx),
+                alpha = glowAlpha,
+                filterQuality = FilterQuality.High
+            )
 
             if (vTop > 1f) {
                 drawRect(
@@ -363,57 +535,86 @@ internal fun PlayerAmbientGlowBackdrop(
     }
 }
 
-private fun buildSeamlessAmbientImage(src: Bitmap, blurDp: Int): ImageBitmap? {
-    if (src.isRecycled || src.width < 4 || src.height < 4) return null
-    val scaled = if (src.width == AMB_SRC_W && src.height == AMB_SRC_H) {
-        src
-    } else {
-        try {
-            Bitmap.createScaledBitmap(src, AMB_SRC_W, AMB_SRC_H, true)
-        } catch (_: Throwable) {
-            return null
+private fun countNonBlackPixels(pixels: IntArray): Int {
+    var count = 0
+    var i = 0
+    while (i < pixels.size) {
+        val px = pixels[i]
+        val sum = ((px ushr 16) and 0xFF) + ((px ushr 8) and 0xFF) + (px and 0xFF)
+        if (sum >= 18) count++
+        i += 2
+    }
+    return count
+}
+
+private fun fillRgbFromPixels(pixels: IntArray, outRgb: FloatArray) {
+    var idx = 0
+    for (i in pixels.indices) {
+        val px = pixels[i]
+        outRgb[idx++] = ((px ushr 16) and 0xFF).toFloat()
+        outRgb[idx++] = ((px ushr 8) and 0xFF).toFloat()
+        outRgb[idx++] = (px and 0xFF).toFloat()
+    }
+}
+
+private fun stepSmoothRgb(smoothed: FloatArray, target: FloatArray, factor: Float) {
+    val keep = 1f - factor
+    for (i in smoothed.indices) {
+        smoothed[i] = smoothed[i] * keep + target[i] * factor
+    }
+}
+
+private fun renderSmoothedToBitmap(
+    smoothedRgb: FloatArray,
+    comp: IntArray,
+    temp: IntArray,
+    dest: Bitmap,
+    blurDp: Int
+) {
+    // 1. Заполняем центр кадра
+    for (y in 0 until AMB_SRC_H) {
+        val dstRow = (AMB_TOP_BLEED + y) * AMB_COMP_W + AMB_SIDE_BLEED
+        var srcBase = y * AMB_SRC_W * 3
+        for (x in 0 until AMB_SRC_W) {
+            val r = smoothedRgb[srcBase++].toInt().coerceIn(0, 255)
+            val g = smoothedRgb[srcBase++].toInt().coerceIn(0, 255)
+            val b = smoothedRgb[srcBase++].toInt().coerceIn(0, 255)
+            comp[dstRow + x] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
         }
     }
-    val srcPx = IntArray(AMB_SRC_W * AMB_SRC_H)
-    try {
-        scaled.getPixels(srcPx, 0, AMB_SRC_W, 0, 0, AMB_SRC_W, AMB_SRC_H)
-    } catch (_: Throwable) {
-        if (scaled !== src) scaled.recycle()
-        return null
-    }
-    if (scaled !== src) scaled.recycle()
-
-    var nonBlack = 0
-    var i = 0
-    while (i < srcPx.size) {
-        val px = srcPx[i]
-        val sum = ((px ushr 16) and 0xFF) + ((px ushr 8) and 0xFF) + (px and 0xFF)
-        if (sum >= 18) nonBlack++
-        i += 3
-    }
-    if (nonBlack < 16) return null
-
-    val comp = IntArray(AMB_SRC_W * AMB_COMP_H)
+    // 2. Зеркальное продолжение вверх и вниз
     for (y in 0 until AMB_TOP_BLEED) {
         val sy = (AMB_TOP_BLEED - 1 - y).coerceIn(0, AMB_SRC_H - 1)
-        System.arraycopy(srcPx, sy * AMB_SRC_W, comp, y * AMB_SRC_W, AMB_SRC_W)
+        System.arraycopy(
+            comp, (AMB_TOP_BLEED + sy) * AMB_COMP_W + AMB_SIDE_BLEED,
+            comp, y * AMB_COMP_W + AMB_SIDE_BLEED,
+            AMB_SRC_W
+        )
     }
-    System.arraycopy(srcPx, 0, comp, AMB_TOP_BLEED * AMB_SRC_W, AMB_SRC_W * AMB_SRC_H)
     for (y in 0 until AMB_BOT_BLEED) {
         val sy = (AMB_SRC_H - 1 - y).coerceIn(0, AMB_SRC_H - 1)
-        System.arraycopy(srcPx, sy * AMB_SRC_W, comp, (AMB_TOP_BLEED + AMB_SRC_H + y) * AMB_SRC_W, AMB_SRC_W)
+        System.arraycopy(
+            comp, (AMB_TOP_BLEED + sy) * AMB_COMP_W + AMB_SIDE_BLEED,
+            comp, (AMB_TOP_BLEED + AMB_SRC_H + y) * AMB_COMP_W + AMB_SIDE_BLEED,
+            AMB_SRC_W
+        )
     }
-
-    val radius = ((blurDp - 6) / 5.5f).roundToInt().coerceIn(1, 11)
-    val temp = IntArray(comp.size)
+    // 3. Зеркальное продолжение влево и вправо по всей высоте
+    for (y in 0 until AMB_COMP_H) {
+        val row = y * AMB_COMP_W
+        for (x in 0 until AMB_SIDE_BLEED) {
+            val lx = (AMB_SIDE_BLEED + (AMB_SIDE_BLEED - 1 - x)).coerceIn(AMB_SIDE_BLEED, AMB_SIDE_BLEED + AMB_SRC_W - 1)
+            comp[row + x] = comp[row + lx]
+            val rx = (AMB_SIDE_BLEED + AMB_SRC_W - 1 - x).coerceIn(AMB_SIDE_BLEED, AMB_SIDE_BLEED + AMB_SRC_W - 1)
+            comp[row + AMB_SIDE_BLEED + AMB_SRC_W + x] = comp[row + rx]
+        }
+    }
+    val radius = ((blurDp - 6) / 5.5f).roundToInt().coerceIn(1, 10)
     repeat(2) {
-        boxBlurHorizontal(comp, temp, AMB_SRC_W, AMB_COMP_H, radius)
-        boxBlurVertical(temp, comp, AMB_SRC_W, AMB_COMP_H, radius)
+        boxBlurHorizontal(comp, temp, AMB_COMP_W, AMB_COMP_H, radius)
+        boxBlurVertical(temp, comp, AMB_COMP_W, AMB_COMP_H, radius)
     }
-
-    val out = Bitmap.createBitmap(AMB_SRC_W, AMB_COMP_H, Bitmap.Config.ARGB_8888)
-    out.setPixels(comp, 0, AMB_SRC_W, 0, 0, AMB_SRC_W, AMB_COMP_H)
-    return out.asImageBitmap()
+    dest.setPixels(comp, 0, AMB_COMP_W, 0, 0, AMB_COMP_W, AMB_COMP_H)
 }
 
 private fun boxBlurHorizontal(src: IntArray, dst: IntArray, w: Int, h: Int, r: Int) {
@@ -523,12 +724,10 @@ private suspend fun copyLiveVideoFrame(
     }
 }
 
-private fun extractAmbientPalette(bmp: Bitmap): AmbientPalette? {
-    val w = bmp.width
-    val h = bmp.height
-    if (w < 3 || h < 3) return null
-    val stepX = (w / 18).coerceAtLeast(1)
-    val stepY = (h / 12).coerceAtLeast(1)
+private fun extractAmbientPaletteFromPixels(pixels: IntArray, w: Int, h: Int): AmbientPalette? {
+    if (w < 3 || h < 3 || pixels.size < w * h) return null
+    val stepX = (w / 16).coerceAtLeast(1)
+    val stepY = (h / 10).coerceAtLeast(1)
     val t1 = w / 3
     val t2 = (w * 2) / 3
     val midY = (h / 2).coerceIn(1, h - 1)
@@ -546,9 +745,10 @@ private fun extractAmbientPalette(bmp: Bitmap): AmbientPalette? {
         var allCnt = 0L
         var y = y0
         while (y < y1) {
+            val row = y * w
             var x = x0
             while (x < x1) {
-                val px = bmp.getPixel(x, y)
+                val px = pixels[row + x]
                 val r = (px ushr 16) and 0xFF
                 val g = (px ushr 8) and 0xFF
                 val b = px and 0xFF

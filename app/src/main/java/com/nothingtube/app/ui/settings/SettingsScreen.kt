@@ -293,6 +293,24 @@ fun SettingsScreen(
         }
     }
 
+    val pickCustomFont = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val res = withContext(Dispatchers.IO) { UiStyleExtras.importCustomFontFromUri(context, uri) }
+            res.onSuccess { name ->
+                NothingHaptics.confirm()
+                statusNote = "Шрифт «$name» применён"
+                com.nothingtube.app.ui.components.GlassToastManager.show("Шрифт «$name» установлен")
+            }.onFailure { err ->
+                val msg = err.message ?: "Не удалось загрузить шрифт"
+                statusNote = msg
+                com.nothingtube.app.ui.components.GlassToastManager.show(msg, isError = true)
+            }
+        }
+    }
+
     if (showAntiSpoilerDialog) AntiSpoilerSettingsDialog(onDismiss = { showAntiSpoilerDialog = false })
     if (showCodecTestDialog) DeviceCodecTestDialog(onDismiss = { showCodecTestDialog = false })
     if (showCrashTracker) CrashTrackerDialog(onDismiss = { showCrashTracker = false })
@@ -638,6 +656,14 @@ fun SettingsScreen(
                         GroupLabel(if (isTvSettings) "Режим экрана" else "Стиль и тема", sectionAccent, isYtMode)
                         AdaptiveGroupContainer(isYtMode, isLight) {
                             Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(14.dp)) {
+                                StyleAndNavLivePreview(
+                                    uiPreset = uiPreset,
+                                    themeMode = themeMode,
+                                    navStyle = if (navBarStylePref == "glass") "glass" else "liquid",
+                                    tvMode = tvModeOverride,
+                                    isLight = isLight,
+                                    accent = switchAccent
+                                )
                                 if (!isTvSettings) {
                                     Text("Режим интерфейса", color = secondaryFg, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
                                     SmoothSegmentedControl(
@@ -687,6 +713,7 @@ fun SettingsScreen(
                         GroupLabel("Масштаб экрана (DPI)", sectionAccent, isYtMode)
                         AdaptiveGroupContainer(isYtMode, isLight) {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(vertical = 14.dp)) {
+                                DpiScaleLivePreview(uiScaleDpi, sysDpi, isLight, primaryFg, secondaryFg)
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -787,16 +814,62 @@ fun SettingsScreen(
                         }
                     }
                     item {
+                        val customFontPath by UiStyleExtras.customFontPath.collectAsState()
+                        val customFontName by UiStyleExtras.customFontName.collectAsState()
+                        val hasCustomFont = customFontPath.isNotBlank() && File(customFontPath).exists()
                         GroupLabel("Шрифт и аватарки", sectionAccent, isYtMode)
                         AdaptiveGroupContainer(isYtMode, isLight) {
-                            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
                                 Text("Шрифт интерфейса", color = primaryFg, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                                Spacer(modifier = Modifier.height(10.dp))
+                                FontLivePreviewCard(appFont, customFontName, isLight, primaryFg, secondaryFg, switchAccent)
+                                val fontOpts = buildList {
+                                    add("default" to "Стандарт")
+                                    add("serif" to "Засечки")
+                                    add("mono" to "Моно")
+                                    if (hasCustomFont) add("custom" to "Свой")
+                                }
                                 SmoothSegmentedControl(
-                                    options = listOf("default" to "Стандарт", "serif" to "Засечки", "mono" to "Моно"),
+                                    options = fontOpts,
                                     selectedId = appFont,
                                     onSelect = { UiStyleExtras.setAppFontStyle(context, it) }
                                 )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(CircleShape)
+                                            .background(NothingColors.ButtonBg)
+                                            .bounceClickable(scaleDown = 0.96f) {
+                                                pickCustomFont.launch(arrayOf("font/ttf", "font/otf", "application/x-font-ttf", "application/octet-stream", "*/*"))
+                                            }
+                                            .padding(vertical = 10.dp, horizontal = 12.dp)
+                                    ) {
+                                        Text(
+                                            text = if (hasCustomFont) "Загрузить другой шрифт (.ttf/.otf)" else "Загрузить свой шрифт (.ttf/.otf)",
+                                            color = NothingColors.ButtonFg,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 12.5.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    if (hasCustomFont) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .clip(CircleShape)
+                                                .background(if (isLight) Color(0xFFEEEEF2) else Color(0xFF26262E))
+                                                .bounceClickable(scaleDown = 0.92f) {
+                                                    UiStyleExtras.clearCustomFont(context)
+                                                    statusNote = "Пользовательский шрифт удалён"
+                                                }
+                                        ) {
+                                            Icon(Icons.Rounded.Delete, contentDescription = "Удалить шрифт", tint = Color(0xFFFF453A), modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                }
                             }
                             AdaptiveDivider(isYtMode, isLight, indented = false)
                             Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
@@ -961,6 +1034,8 @@ fun SettingsScreen(
                         item {
                             val accentBtnsOn by AppSettings.accentButtonsEnabled.collectAsState()
                             AdaptiveGroupContainer(isYtMode, isLight) {
+                                ColorsAndIconsLivePreview(isLight, primaryFg, secondaryFg)
+                                AdaptiveDivider(isYtMode, isLight, indented = false)
                                 AdaptiveSwitchRow(
                                     title = "Красить кнопки и панель акцентом",
                                     subtitle = "Переключатели, активная вкладка и главные клавиши примут выбранный цвет",
@@ -1014,6 +1089,7 @@ fun SettingsScreen(
                         item {
                             GroupLabel("Обои и эффекты", sectionAccent, isYtMode)
                             AdaptiveGroupContainer(isYtMode, isLight) {
+                                WallpaperDimLivePreview(wallpaperPath, wallpaperDim, isLight, switchAccent)
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth().padding(14.dp)) {
                                     Box(
                                         contentAlignment = Alignment.Center,
@@ -1062,6 +1138,7 @@ fun SettingsScreen(
                                     previewMode = "player"
                                     AppSettings.setAmbilightEnabled(it)
                                 }
+                                AmbientVideoLivePreviewCard(ambEnabled, ambMode, ambIntensity, ambReach, ambBlur, isLight)
                                 AnimatedVisibility(visible = ambEnabled, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
                                     Column {
                                         AdaptiveDivider(isYtMode, isLight, indented = false)
@@ -1250,6 +1327,7 @@ fun SettingsScreen(
                         GroupLabel("Разрешение видео и аудио", sectionAccent, isYtMode)
                         AdaptiveGroupContainer(isYtMode, isLight) {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(vertical = 14.dp)) {
+                                QualityResolutionLivePreview(wifiQ, mobileQ, isLight, switchAccent)
                                 Text(if (isTvSettings) "Качество видео" else "По Wi-Fi", color = secondaryFg, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(horizontal = 14.dp))
                                 LazyRow(contentPadding = PaddingValues(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                     items(listOf(0 to "Авто", 2160 to "4K", 1440 to "2K", 1080 to "1080p", 720 to "720p", 480 to "480p")) { (h, lbl) ->
@@ -1274,6 +1352,7 @@ fun SettingsScreen(
                         GroupLabel("Улучшение картинки (GPU)", sectionAccent, isYtMode)
                         AdaptiveGroupContainer(isYtMode, isLight) {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(14.dp)) {
+                                GpuEnhanceLivePreview(aiMode, aiStrength, isLight)
                                 SmoothSegmentedControl(
                                     options = listOf("off" to "Оригинал", "auto" to "Кино", "sharp" to "Чёткость", "vivid" to "Яркий"),
                                     selectedId = aiMode,
@@ -1315,6 +1394,7 @@ fun SettingsScreen(
                             AdaptiveDivider(isYtMode, isLight, indented = false)
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 14.dp)) {
                                 Text("Частота кадров экрана", color = secondaryFg, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(horizontal = 14.dp))
+                                FpsSmoothnessLivePreview(targetFps, isLight, switchAccent)
                                 LazyRow(contentPadding = PaddingValues(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                     items(availFps) { hz ->
                                         AdaptiveChip(AppSettings.fpsLabel(hz), targetFps == hz, switchAccent, isLight, isYtMode) { AppSettings.setTargetFps(hz) }
@@ -1582,45 +1662,43 @@ fun SettingsScreen(
                         }
                     }
                     item {
+                        val bedtimeFormatted = String.format(Locale.US, "%02d:00", bedtimeHour)
                         GroupLabel("Напоминания и лимиты", sectionAccent, isYtMode)
                         AdaptiveGroupContainer(isYtMode, isLight) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                modifier = Modifier.fillMaxWidth().clickable { activeRadioDialog = "bedtime_hour" }.padding(horizontal = 16.dp, vertical = 12.dp)
-                            ) {
-                                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                                    Text("Напоминать, что пора спать", color = primaryFg, fontWeight = FontWeight.Medium, fontSize = 15.sp)
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Text(if (bedtimeOn) "Каждый день в ${String.format(Locale.US, "%02d:00", bedtimeHour)}" else "Отключено", color = secondaryFg, fontSize = 12.5.sp)
+                            Column(modifier = Modifier.fillMaxWidth().clickable { activeRadioDialog = "bedtime_hour" }.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                        Text("Напоминать, что пора спать", color = primaryFg, fontWeight = FontWeight.Medium, fontSize = 15.sp)
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(if (bedtimeOn) "Каждый день в $bedtimeFormatted" else "Отключено", color = secondaryFg, fontSize = 12.5.sp)
+                                    }
+                                    com.nothingtube.app.ui.components.IosSwitch(checked = bedtimeOn, onCheckedChange = { NothingHaptics.tick(); AppSettings.setBedtimeReminderEnabled(it) }, checkedTrackColor = switchAccent)
                                 }
-                                com.nothingtube.app.ui.components.IosSwitch(checked = bedtimeOn, onCheckedChange = { NothingHaptics.tick(); AppSettings.setBedtimeReminderEnabled(it) }, checkedTrackColor = switchAccent)
+                                SettingInlinePreview("Напоминать, что пора спать", bedtimeOn, bedtimeFormatted, switchAccent, isLight)
                             }
                             AdaptiveDivider(isYtMode, isLight, indented = false)
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                modifier = Modifier.fillMaxWidth().clickable { activeRadioDialog = "break_min" }.padding(horizontal = 16.dp, vertical = 12.dp)
-                            ) {
-                                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                                    Text("Напоминать делать перерывы", color = primaryFg, fontWeight = FontWeight.Medium, fontSize = 15.sp)
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Text(if (breakMin > 0) "Каждые $breakMin мин" else "Отключено", color = secondaryFg, fontSize = 12.5.sp)
+                            Column(modifier = Modifier.fillMaxWidth().clickable { activeRadioDialog = "break_min" }.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                        Text("Напоминать делать перерывы", color = primaryFg, fontWeight = FontWeight.Medium, fontSize = 15.sp)
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(if (breakMin > 0) "Каждые $breakMin мин" else "Отключено", color = secondaryFg, fontSize = 12.5.sp)
+                                    }
+                                    com.nothingtube.app.ui.components.IosSwitch(checked = breakMin > 0, onCheckedChange = { NothingHaptics.tick(); AppSettings.setBreakReminderMinutes(if (it) 30 else 0) }, checkedTrackColor = switchAccent)
                                 }
-                                com.nothingtube.app.ui.components.IosSwitch(checked = breakMin > 0, onCheckedChange = { NothingHaptics.tick(); AppSettings.setBreakReminderMinutes(if (it) 30 else 0) }, checkedTrackColor = switchAccent)
+                                SettingInlinePreview("Напоминать делать перерывы", breakMin > 0, "$breakMin мин", switchAccent, isLight)
                             }
                             AdaptiveDivider(isYtMode, isLight, indented = false)
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                modifier = Modifier.fillMaxWidth().clickable { activeRadioDialog = "shorts_limit" }.padding(horizontal = 16.dp, vertical = 12.dp)
-                            ) {
-                                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                                    Text("Ограничение для Shorts", color = primaryFg, fontWeight = FontWeight.Medium, fontSize = 15.sp)
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Text(if (shortsLimit > 0) "$shortsLimit мин в день" else "Отключено", color = secondaryFg, fontSize = 12.5.sp)
+                            Column(modifier = Modifier.fillMaxWidth().clickable { activeRadioDialog = "shorts_limit" }.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                        Text("Ограничение для Shorts", color = primaryFg, fontWeight = FontWeight.Medium, fontSize = 15.sp)
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(if (shortsLimit > 0) "$shortsLimit мин в день" else "Отключено", color = secondaryFg, fontSize = 12.5.sp)
+                                    }
+                                    com.nothingtube.app.ui.components.IosSwitch(checked = shortsLimit > 0, onCheckedChange = { NothingHaptics.tick(); AppSettings.setShortsDailyLimitMinutes(if (it) 30 else 0) }, checkedTrackColor = switchAccent)
                                 }
-                                com.nothingtube.app.ui.components.IosSwitch(checked = shortsLimit > 0, onCheckedChange = { NothingHaptics.tick(); AppSettings.setShortsDailyLimitMinutes(if (it) 30 else 0) }, checkedTrackColor = switchAccent)
+                                SettingInlinePreview("Ограничение для Shorts", shortsLimit > 0, "$shortsLimit мин", switchAccent, isLight)
                             }
                         }
                     }
@@ -1724,6 +1802,7 @@ fun SettingsScreen(
                         GroupLabel("Тактильный отклик", sectionAccent, isYtMode)
                         AdaptiveGroupContainer(isYtMode, isLight) {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(14.dp)) {
+                                HapticWaveLivePreview(haptic, isLight, switchAccent)
                                 SmoothSegmentedControl(
                                     options = listOf("off" to "Выкл", "soft" to "Мягкий", "standard" to "Обычный", "crisp" to "Чёткий"),
                                     selectedId = haptic,
@@ -2530,23 +2609,29 @@ private fun YouTubeChoiceDialog(
 
 @Composable
 private fun YtValueRow(title: String, value: String, primaryFg: Color, secondaryFg: Color, onClick: () -> Unit) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+    val isActiveVal = value != "Выкл" && value != "Откл." && value != "Отключено"
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .tvClickable(shape = RoundedCornerShape(14.dp), scaleOnFocus = 1.015f, borderWidth = 1.8.dp) {
                 NothingHaptics.tick()
                 onClick()
             }
-            .padding(horizontal = 16.dp, vertical = 14.dp)
+            .padding(horizontal = 16.dp, vertical = 12.dp)
     ) {
-        Text(title, color = primaryFg, fontWeight = FontWeight.Medium, fontSize = 15.sp, modifier = Modifier.weight(1f))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(value, color = secondaryFg, fontSize = 13.sp)
-            Spacer(modifier = Modifier.width(4.dp))
-            Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = secondaryFg, modifier = Modifier.size(18.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(title, color = primaryFg, fontWeight = FontWeight.Medium, fontSize = 15.sp, modifier = Modifier.weight(1f))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(value, color = secondaryFg, fontSize = 13.sp)
+                Spacer(modifier = Modifier.width(4.dp))
+                Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = secondaryFg, modifier = Modifier.size(18.dp))
+            }
         }
+        SettingInlinePreview(title = title, active = isActiveVal, valueText = value, accent = NothingColors.Red, isLight = NothingColors.isLightTheme)
     }
 }
 
@@ -2677,23 +2762,34 @@ private fun AdaptiveSwitchRow(
     accent: Color,
     onCheckedChange: (Boolean) -> Unit
 ) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-        modifier = Modifier.fillMaxWidth().tvClickable(shape = RoundedCornerShape(14.dp), scaleOnFocus = 1.015f, borderWidth = 1.8.dp) { NothingHaptics.tick(); onCheckedChange(!checked) }.padding(horizontal = 16.dp, vertical = 11.dp)
-    ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(title, color = primaryFg, fontWeight = FontWeight.Medium, fontSize = 15.sp)
-            if (!subtitle.isNullOrBlank()) {
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(subtitle, color = secondaryFg, fontSize = 12.5.sp, lineHeight = 16.5.sp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .tvClickable(shape = RoundedCornerShape(14.dp), scaleOnFocus = 1.015f, borderWidth = 1.8.dp) {
+                NothingHaptics.tick()
+                onCheckedChange(!checked)
             }
+            .padding(horizontal = 16.dp, vertical = 11.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                Text(title, color = primaryFg, fontWeight = FontWeight.Medium, fontSize = 15.sp)
+                if (!subtitle.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(subtitle, color = secondaryFg, fontSize = 12.5.sp, lineHeight = 16.5.sp)
+                }
+            }
+            com.nothingtube.app.ui.components.IosSwitch(
+                checked = checked,
+                onCheckedChange = { NothingHaptics.tick(); onCheckedChange(it) },
+                checkedTrackColor = Color(0xFF34C759)
+            )
         }
-        com.nothingtube.app.ui.components.IosSwitch(
-            checked = checked,
-            onCheckedChange = { NothingHaptics.tick(); onCheckedChange(it) },
-            checkedTrackColor = Color(0xFF34C759)
-        )
+        SettingInlinePreview(title = title, active = checked, accent = accent, isLight = NothingColors.isLightTheme)
     }
 }
 

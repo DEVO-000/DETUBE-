@@ -5,6 +5,7 @@ import android.os.Build
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -12,6 +13,7 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -19,6 +21,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
@@ -29,6 +32,7 @@ import androidx.core.view.WindowCompat
 import com.nothingtube.app.data.AppSettings
 import com.nothingtube.app.data.UiStyleExtras
 import com.nothingtube.app.ui.player.PlayerAmbientBridge
+import java.io.File
 
 object NothingColors {
     var isLightTheme by mutableStateOf(false)
@@ -73,8 +77,8 @@ object NothingColors {
         val base = if (buttonColorMode == "custom") customButtonColor else accentColor
         val lum = 0.299f * base.red + 0.587f * base.green + 0.114f * base.blue
         when {
-            !isLightTheme && lum < 0.20f -> androidx.compose.ui.graphics.lerp(base, Color.White, 0.55f)
-            isLightTheme && lum > 0.80f -> androidx.compose.ui.graphics.lerp(base, Color(0xFF141518), 0.55f)
+            !isLightTheme && lum < 0.20f -> lerp(base, Color.White, 0.55f)
+            isLightTheme && lum > 0.80f -> lerp(base, Color(0xFF141518), 0.55f)
             else -> base
         }
     } else {
@@ -87,42 +91,55 @@ object NothingColors {
     }
 }
 
-private fun buildNothingTypography(family: FontFamily): Typography = Typography(
-    displayLarge = TextStyle(
-        fontFamily = family,
-        fontWeight = FontWeight.Bold,
-        fontSize = 26.sp,
-        letterSpacing = (-0.6).sp,
-        fontFeatureSettings = "tnum"
-    ),
-    titleLarge = TextStyle(
-        fontFamily = family,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 18.sp,
-        letterSpacing = (-0.3).sp,
-        fontFeatureSettings = "tnum"
-    ),
-    titleMedium = TextStyle(
-        fontFamily = family,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 15.sp,
-        letterSpacing = (-0.15).sp,
-        fontFeatureSettings = "tnum"
-    ),
-    bodyMedium = TextStyle(
-        fontFamily = family,
-        fontWeight = FontWeight.Normal,
-        fontSize = 14.5.sp,
-        lineHeight = 20.sp,
-        fontFeatureSettings = "tnum"
-    ),
-    labelSmall = TextStyle(
-        fontFamily = family,
-        fontWeight = FontWeight.Medium,
-        fontSize = 12.5.sp,
-        fontFeatureSettings = "tnum"
+private fun buildNothingTypography(family: FontFamily): Typography {
+    val base = Typography()
+    return Typography(
+        displayLarge = TextStyle(
+            fontFamily = family,
+            fontWeight = FontWeight.Bold,
+            fontSize = 26.sp,
+            letterSpacing = (-0.6).sp,
+            fontFeatureSettings = "tnum"
+        ),
+        displayMedium = base.displayMedium.copy(fontFamily = family),
+        displaySmall = base.displaySmall.copy(fontFamily = family),
+        headlineLarge = base.headlineLarge.copy(fontFamily = family),
+        headlineMedium = base.headlineMedium.copy(fontFamily = family),
+        headlineSmall = base.headlineSmall.copy(fontFamily = family),
+        titleLarge = TextStyle(
+            fontFamily = family,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 18.sp,
+            letterSpacing = (-0.3).sp,
+            fontFeatureSettings = "tnum"
+        ),
+        titleMedium = TextStyle(
+            fontFamily = family,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 15.sp,
+            letterSpacing = (-0.15).sp,
+            fontFeatureSettings = "tnum"
+        ),
+        titleSmall = base.titleSmall.copy(fontFamily = family),
+        bodyLarge = base.bodyLarge.copy(fontFamily = family, fontFeatureSettings = "tnum"),
+        bodyMedium = TextStyle(
+            fontFamily = family,
+            fontWeight = FontWeight.Normal,
+            fontSize = 14.5.sp,
+            lineHeight = 20.sp,
+            fontFeatureSettings = "tnum"
+        ),
+        bodySmall = base.bodySmall.copy(fontFamily = family),
+        labelLarge = base.labelLarge.copy(fontFamily = family),
+        labelMedium = base.labelMedium.copy(fontFamily = family),
+        labelSmall = TextStyle(
+            fontFamily = family,
+            fontWeight = FontWeight.Medium,
+            fontSize = 12.5.sp,
+            fontFeatureSettings = "tnum"
+        )
     )
-)
+}
 
 val NothingTypography = buildNothingTypography(FontFamily.SansSerif)
 
@@ -142,6 +159,7 @@ fun NothingTubeTheme(content: @Composable () -> Unit) {
     val liveAmb by PlayerAmbientBridge.liveAccentColor.collectAsState()
     val dynamicColorsOn by UiStyleExtras.dynamicColorsEnabled.collectAsState()
     val fontStyle by UiStyleExtras.appFontStyle.collectAsState()
+    val customFontPath by UiStyleExtras.customFontPath.collectAsState()
 
     val systemDark = isSystemInDarkTheme()
     val useDark = when (themeMode) {
@@ -229,8 +247,21 @@ fun NothingTubeTheme(content: @Composable () -> Unit) {
         )
     }
 
+    val customFontFamily = remember(customFontPath) {
+        if (customFontPath.isBlank()) null
+        else try {
+            val f = File(customFontPath)
+            if (f.exists() && f.length() > 64L) {
+                val tf = android.graphics.Typeface.createFromFile(f)
+                FontFamily(androidx.compose.ui.text.font.Typeface(tf))
+            } else null
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
     val activeFamily = when {
-        uiPresetNow == "youtube" -> FontFamily.SansSerif
+        fontStyle == "custom" && customFontFamily != null -> customFontFamily
         fontStyle == "serif" -> FontFamily.Serif
         fontStyle == "mono" -> FontFamily.Monospace
         else -> FontFamily.SansSerif
@@ -239,7 +270,10 @@ fun NothingTubeTheme(content: @Composable () -> Unit) {
 
     MaterialTheme(
         colorScheme = scheme,
-        typography = activeTypography,
-        content = content
-    )
+        typography = activeTypography
+    ) {
+        CompositionLocalProvider(LocalTextStyle provides activeTypography.bodyLarge) {
+            content()
+        }
+    }
 }
