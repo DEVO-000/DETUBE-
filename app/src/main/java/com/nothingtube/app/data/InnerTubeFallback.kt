@@ -797,11 +797,17 @@ object InnerTubeFallback {
             if (!sample.isHls && !isStreamReachableFast(sample.videoUrl, sample.userAgent, false, 2_200L)) {
                 throw IllegalStateException("Stream HTTP 403")
             }
-        } else if (!DevModeManager.skipStreamProbe.value && !NothingDpiProxy.isAnyTunnelActive()) {
+        } else if (!DevModeManager.skipStreamProbe.value) {
             val sample = parsed.qualities.firstOrNull { !it.isHls && it.height in 360..1080 } ?: parsed.qualities.first()
-            val err = probeStreamErrorSuspend(sample.videoUrl, sample.userAgent, sample.isHls)
-            if (err != null) {
-                throw IllegalStateException(err)
+            if (NothingDpiProxy.isAnyTunnelActive()) {
+                if (!sample.isHls && !isStreamReachableFast(sample.videoUrl, sample.userAgent, false, 2_200L)) {
+                    throw IllegalStateException("Stream HTTP 403")
+                }
+            } else {
+                val err = probeStreamErrorSuspend(sample.videoUrl, sample.userAgent, sample.isHls)
+                if (err != null) {
+                    throw IllegalStateException(err)
+                }
             }
         }
         NetworkClient.log("${profile.label}: MP4 OK (${parsed.qualities.size} кач.)")

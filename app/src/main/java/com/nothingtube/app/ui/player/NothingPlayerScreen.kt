@@ -1828,9 +1828,10 @@ fun NothingPlayerScreen(
             val targetH = if (prefH > 0) prefH else if (AppSettings.isWifiConnected(context)) 1080 else 720
             selectedDirectQuality = vids.firstOrNull { it.height <= targetH } ?: vids.lastOrNull() ?: vids.firstOrNull()
             val canPlayHls = !forceSkipHls && !loaded.hlsUrl.isNullOrBlank()
+            val hasHdPlayable = canPlayHls || vids.any { it.height >= 480 }
             if (!canPlayHls && vids.isEmpty() && !videoId.isNullOrBlank()) {
                 useWebFallback = true
-            } else if (useWebFallback && !webHadReady) {
+            } else if (useWebFallback && !webHadReady && hasHdPlayable) {
                 useWebFallback = false
             }
             if (relatedItems.isEmpty() && loaded.related.isNotEmpty()) {
@@ -2436,8 +2437,9 @@ fun NothingPlayerScreen(
             }
         }
     }
-    LaunchedEffect(showLoadingPoster, initialVideo.url, streamReloadNonce) {
+    LaunchedEffect(showLoadingPoster, initialVideo.url, streamReloadNonce, useWebFallback) {
         if (showLoadingPoster) {
+            loadTimedOut = false
             val waitLimitMs = if (com.nothingtube.app.data.NothingDpiProxy.isAnyTunnelActive()) 18_000L else 22_000L
             delay(waitLimitMs)
             if (!isVideoReady && !everRenderedFrame) {
