@@ -691,6 +691,7 @@ object YouTubeRepository {
             return
         }
         if (shouldStartWebImmediately() || DevModeManager.forceWebPlayer.value) return
+        if (!urgent && prefetchInFlight.size >= 1) return
         val deferred = kotlinx.coroutines.CompletableDeferred<StreamDetails?>()
         if (inFlightStreams.putIfAbsent(videoUrl, deferred) != null) return
         if (!prefetchInFlight.add(videoUrl)) {
@@ -702,19 +703,27 @@ object YouTubeRepository {
             var resolved: StreamDetails? = null
             try {
                 ensureInitialized()
-                val preferBackup = InnerTubeFallback.shouldPreferBackupNow() ||
-                    (lastBackupWinAtMs > 0L && (System.currentTimeMillis() - lastBackupWinAtMs) < 300_000L)
-                val fast = if (preferBackup) {
-                    withTimeoutOrNull(5_600L) { raceBackupProviders(videoUrl) }
-                        ?: try { withTimeoutOrNull(4_500L) { InnerTubeFallback.fetchStreamDetailsFast(videoUrl) } } catch (_: Throwable) { null }
-                } else {
-                    val inn = try {
-                        withTimeoutOrNull(6_500L) { InnerTubeFallback.fetchStreamDetailsFast(videoUrl) }
+                val fast = if (!urgent) {
+                    try {
+                        withTimeoutOrNull(5_000L) { InnerTubeFallback.fetchStreamDetailsFast(videoUrl) }
                     } catch (_: Throwable) {
                         null
                     }
-                    if (inn != null && inn.qualities.any { it.height >= 480 }) inn
-                    else withTimeoutOrNull(5_200L) { raceBackupProviders(videoUrl) } ?: inn
+                } else {
+                    val preferBackup = InnerTubeFallback.shouldPreferBackupNow() ||
+                        (lastBackupWinAtMs > 0L && (System.currentTimeMillis() - lastBackupWinAtMs) < 300_000L)
+                    if (preferBackup) {
+                        withTimeoutOrNull(5_200L) { raceBackupProviders(videoUrl) }
+                            ?: try { withTimeoutOrNull(4_200L) { InnerTubeFallback.fetchStreamDetailsFast(videoUrl) } } catch (_: Throwable) { null }
+                    } else {
+                        val inn = try {
+                            withTimeoutOrNull(5_500L) { InnerTubeFallback.fetchStreamDetailsFast(videoUrl) }
+                        } catch (_: Throwable) {
+                            null
+                        }
+                        if (inn != null && inn.qualities.any { it.height >= 480 }) inn
+                        else withTimeoutOrNull(4_800L) { raceBackupProviders(videoUrl) } ?: inn
+                    }
                 }
                 if (fast != null && (fast.qualities.any { it.height >= 360 } || !fast.hlsUrl.isNullOrBlank())) {
                     synchronized(streamCache) { streamCache.put(videoUrl, Pair(System.currentTimeMillis(), fast)) }

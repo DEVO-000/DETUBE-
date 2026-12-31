@@ -177,7 +177,7 @@ object InnerTubeFallback {
         ClientProfile(
             label = "MWEB_AUTH",
             name = "MWEB",
-            version = "2.20251201.00.00",
+            version = "2.20261201.00.00",
             clientId = "2",
             userAgent = IOS_MOBILE_SAFARI_UA,
             deviceMake = "Apple",
@@ -191,7 +191,7 @@ object InnerTubeFallback {
         ClientProfile(
             label = "TV_AUTH",
             name = "TVHTML5",
-            version = "7.20250923.13.00",
+            version = "7.20261201.13.00",
             clientId = "7",
             userAgent = TIZEN_UA,
             referer = "https://www.youtube.com/tv",
@@ -254,7 +254,7 @@ object InnerTubeFallback {
         return try {
             val isGv = url.contains("googlevideo.com", ignoreCase = true)
             val clen = FastStartByteCache.extractClen(url)
-            val targetBytes = if (clen > 0L) minOf(65_536L, clen).toInt().coerceAtLeast(18_432) else 65_536
+            val targetBytes = if (clen > 0L) minOf(24_576L, clen).toInt().coerceAtLeast(18_432) else 24_576
             val reqUrl = if (!isHls && isGv && !url.contains("range=", ignoreCase = true)) {
                 val sep = if (url.contains("?")) "&" else "?"
                 "${url}${sep}range=0-${targetBytes - 1}"
@@ -270,7 +270,8 @@ object InnerTubeFallback {
             if (!isHls && !isGv) {
                 b.header("Range", "bytes=0-${targetBytes - 1}")
             }
-            val rawResult = withTimeoutOrNull(5_200L) {
+            val readBytesCount = java.util.concurrent.atomic.AtomicInteger(0)
+            val timedOutResult = withTimeoutOrNull(4_500L) {
                 NetworkClient.executeCancellable(NetworkClient.streamingHttpClient, b.build()).use { resp ->
                     if (resp.code != 200 && resp.code != 206) return@use "Stream HTTP ${resp.code}"
                     if (!isHls) {
@@ -282,10 +283,11 @@ object InnerTubeFallback {
                             val n = ins.read(buf, 0, minOf(buf.size, targetBytes - out.size()))
                             if (n <= 0) break
                             out.write(buf, 0, n)
+                            readBytesCount.set(out.size())
                         }
                         val downloaded = out.toByteArray()
                         if (downloaded.size < 18_432) {
-                            if (downloaded.size >= 8_192 && hostKey.isNotBlank()) {
+                            if (downloaded.size >= 4_096 && hostKey.isNotBlank()) {
                                 NothingDpiProxy.reportVideo16kStall(hostKey)
                             }
                             return@use "Stream 16KB stall"
@@ -294,7 +296,16 @@ object InnerTubeFallback {
                     }
                     ""
                 }
-            } ?: "Stream Timeout"
+            }
+            val rawResult = if (timedOutResult == null) {
+                val got = readBytesCount.get()
+                if (isGv && hostKey.isNotBlank()) {
+                    NothingDpiProxy.reportVideo16kStall(hostKey)
+                }
+                if (got >= 4_096) "Stream 16KB stall (${got / 1024}KB)" else "Stream Timeout"
+            } else {
+                timedOutResult
+            }
             val result = rawResult.ifEmpty { null }
             if (result == null) {
                 val okAt = System.currentTimeMillis()
@@ -750,6 +761,13 @@ object InnerTubeFallback {
                             brokenProfiles["EMBED_AUTH"] = System.currentTimeMillis()
                         }
                     }
+                    if (profile.label == "MWEB_AUTH" && (
+                            rawErr.contains("перезагрузить", ignoreCase = true) ||
+                            rawErr.contains("reload", ignoreCase = true)
+                        )
+                    ) {
+                        brokenProfiles["MWEB_AUTH"] = System.currentTimeMillis()
+                    }
                     if (profile.label == "TV_AUTH" && (
                             rawErr.contains("перезагрузить", ignoreCase = true) ||
                             rawErr.contains("reload", ignoreCase = true) ||
@@ -835,15 +853,21 @@ object InnerTubeFallback {
             }
         } else if (!DevModeManager.skipStreamProbe.value) {
             val sample = parsed.qualities.firstOrNull { !it.isHls && it.height in 360..1080 } ?: parsed.qualities.first()
-            if (NothingDpiProxy.isAnyTunnelActive()) {
-                if (!sample.isHls && !isStreamReachableFast(sample.videoUrl, sample.userAgent, false, 2_200L)) {
-                    throw IllegalStateException("Stream HTTP 403")
-                }
+            val probeErr = if (NothingDpiProxy.isAnyTunnelActive()) {
+                if (!sample.isHls && !isStreamReachableFast(sample.videoUrl, sample.userAgent, false, 2_200L)) "Stream HTTP 403" else null
             } else {
-                val err = probeStreamErrorSuspend(sample.videoUrl, sample.userAgent, sample.isHls)
-                if (err != null) {
-                    throw IllegalStateException(err)
+                probeStreamErrorSuspend(sample.videoUrl, sample.userAgent, sample.isHls)
+            }
+            if (probeErr != null) {
+                val hlsBackup = parsed.hlsUrl?.takeIf { it.isNotBlank() }
+                if (!hlsBackup.isNullOrBlank()) {
+                    val hlsQs = withTimeoutOrNull(3_200L) { parseMasterHlsQualities(hlsBackup, profile.userAgent) }.orEmpty()
+                    if (hlsQs.isNotEmpty()) {
+                        NetworkClient.log("${profile.label}: MP4 ($probeErr) -> HLS OK (${hlsQs.size} кач.)")
+                        return parsed.copy(qualities = hlsQs)
+                    }
                 }
+                throw IllegalStateException(probeErr)
             }
         }
         NetworkClient.log("${profile.label}: MP4 OK (${parsed.qualities.size} кач.)")
@@ -876,10 +900,11 @@ object InnerTubeFallback {
             put("racyCheckOk", !restricted)
         }
 
-        val apiEndpoint = if (!useAuth && !profile.supportsWebAuth) {
-            "https://youtubei.googleapis.com/youtubei/v1/player?prettyPrint=false"
-        } else {
-            "https://www.youtube.com/youtubei/v1/player?prettyPrint=false"
+        val originBase = if (profile.label == "MWEB_AUTH") "https://m.youtube.com" else "https://www.youtube.com"
+        val apiEndpoint = when {
+            !useAuth && !profile.supportsWebAuth -> "https://youtubei.googleapis.com/youtubei/v1/player?prettyPrint=false"
+            profile.label == "MWEB_AUTH" -> "https://m.youtube.com/youtubei/v1/player?prettyPrint=false"
+            else -> "https://www.youtube.com/youtubei/v1/player?prettyPrint=false"
         }
         val reqBuilder = Request.Builder()
             .url(apiEndpoint)
@@ -890,7 +915,7 @@ object InnerTubeFallback {
             .header("X-YouTube-Client-Name", profile.clientId)
             .header("X-YouTube-Client-Version", profile.version)
         if (useAuth || profile.supportsWebAuth) {
-            reqBuilder.header("Origin", "https://www.youtube.com")
+            reqBuilder.header("Origin", originBase)
         }
 
         if (!profile.referer.isNullOrBlank()) {
@@ -898,11 +923,11 @@ object InnerTubeFallback {
         }
         if (useAuth) {
             val cookie = YouTubeAuthManager.getCookieString()
-            val hash = YouTubeAuthManager.buildSapisidHash("https://www.youtube.com")
+            val hash = YouTubeAuthManager.buildSapisidHash(originBase)
             if (!cookie.isNullOrBlank()) reqBuilder.header("Cookie", cookie)
             if (!hash.isNullOrBlank()) {
                 reqBuilder.header("Authorization", hash)
-                reqBuilder.header("X-Origin", "https://www.youtube.com")
+                reqBuilder.header("X-Origin", originBase)
                 reqBuilder.header("X-Goog-AuthUser", "0")
                 reqBuilder.header("X-YouTube-Bootstrap-Logged-In", "true")
                 YouTubeAuthManager.getActivePageId()?.let { reqBuilder.header("X-Goog-PageId", it) }
@@ -1135,7 +1160,7 @@ object InnerTubeFallback {
             channel = author,
             avatarUrl = null,
             metaText = meta,
-            hlsUrl = verifiedHlsUrl,
+            hlsUrl = verifiedHlsUrl ?: rawHlsUrl,
             streamUserAgent = ua,
             qualities = qualityMap.values.sortedByDescending { it.height },
             subtitles = sortedSubs,

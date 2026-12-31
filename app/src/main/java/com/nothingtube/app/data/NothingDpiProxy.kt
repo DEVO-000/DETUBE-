@@ -677,7 +677,6 @@ object NothingDpiProxy {
                 mediaProbeHost = lowHost
             )
             if (res.preset != null) {
-                InnerTubeFallback.clearVerifiedHosts()
                 DpiAutoReconnect.notifyExternalReconnect(res.preset.title)
             }
         }

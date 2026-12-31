@@ -1144,18 +1144,14 @@ private fun NothingTubeApp() {
         if (liteModeEnabled || activeVideo != null || feedListState.isScrollInProgress) return@LaunchedEffect
         val pool = if (extraFeedItems.isEmpty()) feedItems else feedItems + extraFeedItems
         if (pool.isEmpty()) return@LaunchedEffect
-        delay(110L)
+        delay(260L)
         val idx = feedListState.firstVisibleItemIndex.coerceIn(0, (pool.size - 1).coerceAtLeast(0))
         pool.getOrNull(idx)?.url?.let { YouTubeRepository.prefetchStreamAsync(it) }
-        pool.getOrNull(idx + 1)?.url?.let { YouTubeRepository.prefetchStreamAsync(it) }
-        if (AppSettings.isWifiConnected(context) || NothingDpiProxy.isAnyTunnelActive()) {
-            pool.getOrNull(idx + 2)?.url?.let { YouTubeRepository.prefetchStreamAsync(it) }
-        }
     }
     LaunchedEffect(searchItems, isSearchOpen, liteModeEnabled) {
         if (!isSearchOpen || liteModeEnabled || searchItems.isEmpty()) return@LaunchedEffect
-        delay(140L)
-        searchItems.take(3).forEach { YouTubeRepository.prefetchStreamAsync(it.url) }
+        delay(280L)
+        searchItems.firstOrNull()?.let { YouTubeRepository.prefetchStreamAsync(it.url) }
     }
     LaunchedEffect(
         feedListState.isScrollInProgress,

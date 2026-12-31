@@ -51,6 +51,7 @@ object DpiAutoReconnect {
         InnerTubeFallback.clearVerifiedHosts()
         YouTubeRepository.clearStreamCache()
         YouTubeRepository.resetDirectFailureHint()
+        InnerTubeFallback.markPresetVerified(NativeByeDpiEngine.activePresetId)
         val prev = _state.value
         _state.value = prev.copy(
             isReconnecting = false,
