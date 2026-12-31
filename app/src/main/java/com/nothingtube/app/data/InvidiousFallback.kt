@@ -166,7 +166,9 @@ object InvidiousFallback {
             ch.close()
         }
 
-        throw IllegalStateException(errors.firstOrNull() ?: "Серверы Invidious не ответили")
+        val errSummary = errors.firstOrNull() ?: "Серверы Invidious не ответили"
+        NetworkClient.log("Invidious ERR: $errSummary")
+        throw IllegalStateException(errSummary)
     }
 
     suspend fun fetchProxyQuality(videoId: String, targetHeight: Int): VideoQualityOption? {

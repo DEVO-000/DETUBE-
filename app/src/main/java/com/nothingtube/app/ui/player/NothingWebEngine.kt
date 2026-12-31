@@ -68,19 +68,13 @@ object ActiveVideoWebHolder {
         "/ptracking"
     )
     private val bloatHosts = listOf(
-        "/youtubei/v1/next",
-        "/youtubei/v1/browse",
         "/youtubei/v1/guide",
         "/youtubei/v1/notification",
         "/youtubei/v1/feedback",
-        "/api/stats/qoe",
-        "/api/stats/watchtime",
-        "/api/stats/atr",
         "google-analytics.com",
         "fonts.gstatic.com",
         "yt3.ggpht.com",
-        "yt3.googleusercontent.com",
-        "i.ytimg.com/vi/"
+        "yt3.googleusercontent.com"
     )
     private val rangeRegex = Regex("[?&](?:range|rn|rbuf)=[^&]*")
     private val strictVideoIdRegex = Regex("^[a-zA-Z0-9_-]{11}$")
@@ -88,6 +82,7 @@ object ActiveVideoWebHolder {
     private fun isAllowedPlayerHost(host: String): Boolean {
         val h = host.lowercase(Locale.US)
         return h == "youtube.com" || h.endsWith(".youtube.com") ||
+            h == "youtube-nocookie.com" || h.endsWith(".youtube-nocookie.com") ||
             h == "youtu.be" || h.endsWith(".googlevideo.com") ||
             h.endsWith(".ytimg.com") || h.endsWith(".google.com") ||
             h.endsWith(".gstatic.com") || h.endsWith(".googleapis.com")
@@ -438,9 +433,48 @@ object ActiveVideoWebHolder {
                     injectPlayerJs(view)
                 }
 
+                override fun onReceivedError(
+                    view: WebView?,
+                    request: WebResourceRequest?,
+                    error: android.webkit.WebResourceError?
+                ) {
+                    super.onReceivedError(view, request, error)
+                    if (request?.isForMainFrame == true) {
+                        NetworkClient.log("WebView ERR: ${error?.errorCode} ${error?.description}")
+                    }
+                }
+
+                override fun onReceivedHttpError(
+                    view: WebView?,
+                    request: WebResourceRequest?,
+                    errorResponse: WebResourceResponse?
+                ) {
+                    super.onReceivedHttpError(view, request, errorResponse)
+                    if (request?.isForMainFrame == true) {
+                        NetworkClient.log("WebView HTTP ${errorResponse?.statusCode} (${request.url?.host})")
+                    }
+                }
+
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
+                    val shortU = url?.substringAfter("://")?.substringBefore("?")?.take(48).orEmpty()
+                    if (shortU.isNotBlank()) NetworkClient.log("WebView loaded: $shortU")
                     injectPlayerJs(view)
+                    val loadedVid = currentVideoId
+                    val isEmbedPage = url?.contains("/embed/", ignoreCase = true) == true
+                    if (!isEmbedPage && !loadedVid.isNullOrBlank()) {
+                        val startSnap = currentStartSec.toInt().coerceAtLeast(0)
+                        mainHandler.postDelayed({
+                            if (currentVideoId == loadedVid && !lastVideoHadFrame && webView === view) {
+                                NetworkClient.log("WebView m.youtube не дал кадр -> переход на embed")
+                                val startQ = if (startSnap >= 2) "&start=$startSnap" else ""
+                                view?.loadUrl(
+                                    "https://www.youtube-nocookie.com/embed/$loadedVid?autoplay=1&playsinline=1&rel=0&hl=ru$startQ",
+                                    mapOf("Referer" to "https://www.youtube.com/", "Accept-Language" to "ru-RU,ru;q=0.9")
+                                )
+                            }
+                        }, 6_500L)
+                    }
                 }
             }
 
@@ -1004,4 +1038,4 @@ private const val SAFE_MOBILE_JS =
     "if(window.__ntAutoSkip!==false&&isAd){window.__ntWasAd=true;var sk=document.querySelector('.ytp-skip-ad-button,.ytp-ad-skip-button,.ytp-ad-skip-button-modern');if(sk){try{sk.click();}catch(e){}}if(v&&isFinite(v.duration)&&v.duration>0&&!v.ended&&v.currentTime<v.duration-0.25){v.muted=true;v.currentTime=v.duration;}}" +
     "if(v&&(!isAd||window.__ntAutoSkip===false)){if(window.__ntWasAd){window.__ntWasAd=false;if(window.__ntSeekTarget>=0&&Date.now()-(window.__ntSeekAt||0)<15000){var stg=window.__ntSeekTarget;if(Math.abs((v.currentTime||0)-stg)>3){try{if(p&&p.seekTo)p.seekTo(stg,true);else v.currentTime=stg;}catch(e){}}}}if(!window.__ntStartSeekDone&&window.__ntStartSec>2&&v.readyState>=2){window.__ntStartSeekDone=true;if(Math.abs(v.currentTime-window.__ntStartSec)>3){v.currentTime=window.__ntStartSec;}}if(!window.__ntUserMuted&&v.muted&&!v.paused){if(p&&p.unMute){try{p.unMute();}catch(e){}}v.muted=false;v.volume=window.__ntNightAudio?0.72:1;}if(!window.__ntUserPaused&&!window.__ntSoftBgPaused&&(!document.hidden||window.__ntBgAudio)&&v.paused&&!v.ended){var now=Date.now();if(now-(window.__ntLastResumeKick||0)>650){window.__ntLastResumeKick=now;playClean();}}var tr=Number(window.__ntPlaybackRate)||1;if(Math.abs((v.playbackRate||1)-tr)>0.03){if(p&&p.setPlaybackRate){try{p.setPlaybackRate(tr);}catch(e){}}v.playbackRate=tr;}if(v.currentTime>0.05)window.__ntStartedOnce=true;}" +
     "emitMob(false,false);}catch(e){}var cv2=getV();var delay=window.__ntMiniMode?780:((cv2&&cv2.paused)?900:340);setTimeout(ntLoop,delay);}" +
-    "ntLoop();}catch(e){}})();"
+    "setTimeout(function(){try{var cv=getV();if((!cv||cv.videoHeight<=0)&&window.NothingBridge&&window.NothingBridge.onDebugLog){var er=document.querySelector('.ytp-error-content-wrap-reason');var txt=(er&&er.textContent)?er.textContent.trim().slice(0,80):'';window.NothingBridge.onDebugLog('diag v='+(cv?('rs'+cv.readyState+'/ns'+cv.networkState+'/err'+(cv.error?cv.error.code:0)):'none')+' url='+location.pathname+' '+txt);}}catch(e){}},3500);ntLoop();}catch(e){}})();"

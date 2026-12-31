@@ -4098,27 +4098,7 @@ fun NothingPlayerScreen(
                                 }
                             }
                         }
-                        if (!compactMini && !inPip && !isTvNow && !loadTimedOut) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .align(Alignment.TopStart)
-                                    .padding(start = 8.dp, top = 6.dp)
-                                    .size(34.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0x990A0A10))
-                                    .clickable {
-                                        if (isFullscreen) exitFullscreen(manual = true) else handleCollapse()
-                                    }
-                            ) {
-                                Icon(
-                                    imageVector = if (isFullscreen) Icons.Rounded.ArrowBack else Icons.Rounded.KeyboardArrowDown,
-                                    contentDescription = "Свернуть",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
+
                     }
                 }
 
@@ -4282,10 +4262,10 @@ fun NothingPlayerScreen(
                         brightnessOnLeft = hudCfg.brightnessOnLeft,
                         brightnessZonePercent = hudCfg.brightnessZonePercent,
                         volumeZonePercent = hudCfg.volumeZonePercent,
-                        doubleTapSeekEnabled = hudCfg.doubleTapSeekEnabled,
+                        doubleTapSeekEnabled = hudCfg.doubleTapSeekEnabled && !showLoadingPoster,
                         doubleTapSeekSec = hudCfg.doubleTapSeekSec,
                         safeDoubleTapZone = hudCfg.safeDoubleTapZone,
-                        holdSpeedEnabled = hudCfg.holdSpeedEnabled,
+                        holdSpeedEnabled = hudCfg.holdSpeedEnabled && !showLoadingPoster,
                         pinchZoomEnabled = hudCfg.pinchZoomEnabled,
                         chapters = videoChapters,
                         isPlaying = currentlyPlaying,
@@ -4474,10 +4454,10 @@ fun NothingPlayerScreen(
                     hudShowChapter = hudCfg.hudShowChapter,
                     hudShowActionsRow = hudCfg.hudShowActionsRow,
                     hudActionsAlign = hudCfg.hudActionsAlign,
-                    doubleTapSeekEnabled = hudCfg.doubleTapSeekEnabled,
+                    doubleTapSeekEnabled = hudCfg.doubleTapSeekEnabled && !showLoadingPoster,
                     doubleTapSeekSec = hudCfg.doubleTapSeekSec,
                     safeDoubleTapZone = hudCfg.safeDoubleTapZone,
-                    holdSpeedEnabled = hudCfg.holdSpeedEnabled,
+                    holdSpeedEnabled = hudCfg.holdSpeedEnabled && !showLoadingPoster,
                     pinchZoomEnabled = hudCfg.pinchZoomEnabled,
                     onSetZoomFill = { fill ->
                         hudTouchNonce++
@@ -4817,6 +4797,27 @@ fun NothingPlayerScreen(
                                     }
                                 }
                             }
+                        }
+                    }
+                    if (showLoadingPoster && !isTvNow) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(start = 8.dp, top = 6.dp)
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xB80A0A10))
+                                .clickable {
+                                    if (isFullscreen) exitFullscreen(manual = true) else handleCollapse()
+                                }
+                        ) {
+                            Icon(
+                                imageVector = if (isFullscreen) Icons.Rounded.ArrowBack else Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = "Свернуть",
+                                tint = Color.White,
+                                modifier = Modifier.size(22.dp)
+                            )
                         }
                     }
                     val showTopRestartBtn = !loadTimedOut && (showLoadingPoster || (!exoFirstFrame && !webHadReady && isBufferingNow)) && effectiveStartSec > 5f && !isWpHostLocked

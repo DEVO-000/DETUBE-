@@ -58,7 +58,9 @@ object InnerTubeFallback {
     private val validVideoIdRegex = Regex("^[a-zA-Z0-9_-]{11}$")
     private val videoIdVRegex = Regex("[?&]v=([a-zA-Z0-9_-]{11})")
     private val videoIdPathRegex = Regex("(?:youtu\\.be/|/shorts/|/live/|/embed/)([a-zA-Z0-9_-]{11})")
-    private const val BROKEN_PROFILE_TTL_MS = 300_000L
+    private const val BROKEN_PROFILE_TTL_MS = 60_000L
+    @Volatile private var cachedVisitorData: String? = null
+    @Volatile private var cachedVisitorDataAtMs: Long = 0L
     private val verifiedMediaHosts = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private val brokenProfiles = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private val embedConsecutiveFails = java.util.concurrent.atomic.AtomicInteger(0)
@@ -71,7 +73,41 @@ object InnerTubeFallback {
 
     fun isBotCheckActive(): Boolean {
         val ts = botCheckDetectedAtMs
-        return ts > 0L && (System.currentTimeMillis() - ts) < 600_000L
+        return ts > 0L && (System.currentTimeMillis() - ts) < 60_000L
+    }
+
+    private suspend fun getOrFetchVisitorData(): String? {
+        val now = System.currentTimeMillis()
+        val cached = cachedVisitorData
+        if (!cached.isNullOrBlank() && now - cachedVisitorDataAtMs < 1_200_000L) return cached
+        return try {
+            val body = "{\"context\":{\"client\":{\"clientName\":\"IOS\",\"clientVersion\":\"20.14.2\",\"hl\":\"ru\",\"gl\":\"RU\"}}}"
+            val req = Request.Builder()
+                .url("https://youtubei.googleapis.com/youtubei/v1/visitor_id?prettyPrint=false")
+                .post(body.toRequestBody(JSON_MEDIA))
+                .header("User-Agent", IOS_UA)
+                .header("Content-Type", "application/json")
+                .header("X-YouTube-Client-Name", "5")
+                .header("X-YouTube-Client-Version", "20.14.2")
+                .build()
+            withTimeoutOrNull(2_400L) {
+                NetworkClient.executeCancellable(NetworkClient.probeHttpClient, req).use { resp ->
+                    val raw = resp.body?.string().orEmpty()
+                    if (resp.isSuccessful && raw.startsWith("{")) {
+                        val vd = JSONObject(raw).optJSONObject("responseContext")?.optString("visitorData", "").orEmpty().trim()
+                        if (vd.isNotBlank()) {
+                            cachedVisitorData = vd
+                            cachedVisitorDataAtMs = System.currentTimeMillis()
+                            vd
+                        } else null
+                    } else null
+                }
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     fun shouldPreferBackupNow(): Boolean {
@@ -697,7 +733,7 @@ object InnerTubeFallback {
             rawProfiles
         }
         val healthyProfiles = baseProfiles.filterNot { isProfileTemporarilyBroken(it.label) }
-        val filteredProfiles = if (healthyProfiles.isNotEmpty()) healthyProfiles else if (forDownload || !isVpn) baseProfiles else emptyList()
+        val filteredProfiles = if (healthyProfiles.isNotEmpty()) healthyProfiles else rawProfiles
         if (filteredProfiles.isEmpty()) {
             throw IllegalStateException("Прямые профили временно на паузе — быстрый резерв")
         }
@@ -875,7 +911,9 @@ object InnerTubeFallback {
     }
 
     private suspend fun requestPlayer(videoId: String, profile: ClientProfile, useAuth: Boolean): JSONObject {
+        val visitorData = if (!useAuth && !profile.supportsWebAuth) getOrFetchVisitorData() else null
         val clientJson = JSONObject().apply {
+            if (!visitorData.isNullOrBlank()) put("visitorData", visitorData)
             put("clientName", profile.name)
             put("clientVersion", profile.version)
             put("hl", "ru")
@@ -918,6 +956,9 @@ object InnerTubeFallback {
             reqBuilder.header("Origin", originBase)
         }
 
+        if (!visitorData.isNullOrBlank()) {
+            reqBuilder.header("X-Goog-Visitor-Id", visitorData)
+        }
         if (!profile.referer.isNullOrBlank()) {
             reqBuilder.header("Referer", profile.referer)
         }

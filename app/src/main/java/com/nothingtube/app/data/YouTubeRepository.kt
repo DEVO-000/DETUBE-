@@ -772,8 +772,8 @@ object YouTubeRepository {
                 (lastBackupWinAtMs > 0L && (System.currentTimeMillis() - lastBackupWinAtMs) < 300_000L)
         )
         val raceTimeoutMs = when {
-            forceRefresh -> if (isVpnNow) 10_000L else 14_500L
-            isVpnNow -> 8_000L
+            forceRefresh -> if (isVpnNow) 12_000L else 14_500L
+            isVpnNow -> 10_500L
             else -> 13_000L
         }
         var stage1Err: String? = null
