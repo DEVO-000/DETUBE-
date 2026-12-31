@@ -93,6 +93,10 @@ object NativeByeDpiEngine {
         if (isNewRevision) {
             val appCtx = context.applicationContext
             init(appCtx)
+            if (isStrategyLockedFresh() && activePresetId != null && list.any { it.id == activePresetId }) {
+                NetworkClient.log("DPI база обновлена (текущая стратегия работает — без сброса)")
+                return
+            }
             scoreCache.clear()
             scorePrefs?.edit()?.clear()?.putInt(KEY_MIGRATION_VER, CURRENT_MIGRATION_VER)?.apply()
             val topId = list.first().id
@@ -684,7 +688,7 @@ object NativeByeDpiEngine {
         if (port <= 0) return
         val preset = activePresetId?.let { findPreset(it) }
         val autoCount = preset?.args?.count { it.startsWith("-A") || it.startsWith("--auto") } ?: 0
-        val tries = if (autoCount > 0) (autoCount + 1).coerceAtMost(5) else 1
+        val tries = if (autoCount > 0) 2 else 1
         val hosts = listOf("www.youtube.com", "youtubei.googleapis.com", "manifest.googlevideo.com")
         val latch = java.util.concurrent.CountDownLatch(hosts.size)
         val ytOk = AtomicBoolean(false)
@@ -693,7 +697,7 @@ object NativeByeDpiEngine {
             Thread({
                 try {
                     val ip = NothingDpiProxy.resolveHostForProbe(h)
-                    val res = probeHttpsThroughSocks5(port, h, ip, 3_600, tries)
+                    val res = probeHttpsThroughSocks5(port, h, ip, 2_400, tries)
                     if (res.ok) {
                         if (h == "www.youtube.com") ytOk.set(true)
                         if (h == "manifest.googlevideo.com") gvOk.set(true)
@@ -708,7 +712,7 @@ object NativeByeDpiEngine {
             }
         }
         try {
-            latch.await(4_200L, TimeUnit.MILLISECONDS)
+            latch.await(2_800L, TimeUnit.MILLISECONDS)
         } catch (_: InterruptedException) {
         }
         if (ytOk.get() && gvOk.get()) {
@@ -902,36 +906,38 @@ object NativeByeDpiEngine {
         val port = activePort
         val proc = process
         if (port <= 0 || proc == null || !proc.isAlive) return false
+        val curAuto = activePresetId?.let { findPreset(it).args.count { a -> a.startsWith("-A") || a.startsWith("--auto") } } ?: 0
+        val tries = if (curAuto > 0) 2 else 1
         val ytIp = NothingDpiProxy.resolveHostForProbe("www.youtube.com")
         val imgIp = NothingDpiProxy.resolveHostForProbe("i.ytimg.com")
         val gvIp = NothingDpiProxy.resolveHostForProbe("manifest.googlevideo.com")
-        val yt = probeHttpsThroughSocks5(port, "www.youtube.com", ytIp, 4_200, 2)
+        val yt = probeHttpsThroughSocks5(port, "www.youtube.com", ytIp, 2_200, tries)
         if (!yt.ok) return false
         val img = probeHttpsThroughSocks5(
             proxyPort = port,
             host = "i.ytimg.com",
             resolvedIpv4 = imgIp,
-            timeoutMs = 5_200,
-            attempts = 2,
+            timeoutMs = 3_200,
+            attempts = tries,
             path = "/vi/dQw4w9WgXcQ/sddefault.jpg",
             minPayloadBytes = 20_480
         )
         if (!img.ok) return false
-        val gv = probeHttpsThroughSocks5(port, "manifest.googlevideo.com", gvIp, 4_400, 2)
+        val gv = probeHttpsThroughSocks5(port, "manifest.googlevideo.com", gvIp, 2_400, tries)
         if (!gv.ok) return false
         val realNode = mediaProbeHost?.trim()?.lowercase(java.util.Locale.US)?.takeIf {
             it.endsWith(".googlevideo.com") && it.contains("---sn-")
         }
         if (realNode != null) {
             val nodeIp = NothingDpiProxy.resolveHostForProbe(realNode)
-            val nodeProbe = probeHttpsThroughSocks5(port, realNode, nodeIp, 4_800, 2, path = "/generate_204")
+            val nodeProbe = probeHttpsThroughSocks5(port, realNode, nodeIp, 2_800, tries, path = "/generate_204")
             if (!nodeProbe.ok) return false
             val anti16k = probeHttpsThroughSocks5(
                 proxyPort = port,
                 host = "i.ytimg.com",
                 resolvedIpv4 = imgIp,
-                timeoutMs = 5_200,
-                attempts = 2,
+                timeoutMs = 3_400,
+                attempts = tries,
                 path = "/vi/dQw4w9WgXcQ/maxresdefault.jpg",
                 minPayloadBytes = 32_768
             )
@@ -999,7 +1005,7 @@ object NativeByeDpiEngine {
             val nodeIp = realMediaNode?.let { NothingDpiProxy.resolveHostForProbe(it) }
 
             val allOrdered = orderedPresetsForNetwork(netType, AppSettings.getPresetForNetwork(netType))
-            val scanLimit = if (excludePresetId.isNullOrBlank()) 16 else 22
+            val scanLimit = if (excludePresetId.isNullOrBlank()) 12 else 16
             val candidates = (if (!excludePresetId.isNullOrBlank()) {
                 val others = allOrdered.filter { it.id != excludePresetId }
                 val excluded = allOrdered.filter { it.id == excludePresetId }
@@ -1022,7 +1028,7 @@ object NativeByeDpiEngine {
             var partialWinner: CandidateEval? = null
             val doneCounter = AtomicInteger(0)
 
-            for (batch in candidates.chunked(4)) {
+            for (batch in candidates.chunked(5)) {
                 if (NothingDpiProxy.isVpnActive.value || AppSettings.dpiBypassMode.value == "off") {
                     return@withContext AutoPickResult(null, "Отменено (активен VPN или обход выключен)", false)
                 }
@@ -1039,7 +1045,7 @@ object NativeByeDpiEngine {
                                 return@async CandidateEval(preset, lastLaunchError ?: "exec error", null, null, null, false)
                             }
                             try {
-                                if (!waitForPortReady(testProc, testPort, 2_000L)) {
+                                if (!waitForPortReady(testProc, testPort, 1_400L)) {
                                     val code = try {
                                         if (!testProc.isAlive) "exit=${testProc.exitValue()}" else "timeout port"
                                     } catch (_: Throwable) {
@@ -1050,24 +1056,27 @@ object NativeByeDpiEngine {
                                 }
                                 val autoCount = preset.args.count { it.startsWith("-A") || it.startsWith("--auto") }
                                 val tries = (autoCount + 1).coerceIn(1, 2)
-                                val ytRes = probeHttpsThroughSocks5(testPort, "www.youtube.com", ytIp, 2_200, tries)
-                                val imgRes = if (ytRes.ok) {
-                                    probeHttpsThroughSocks5(
-                                        proxyPort = testPort,
-                                        host = "i.ytimg.com",
-                                        resolvedIpv4 = imgIp,
-                                        timeoutMs = 3_200,
-                                        attempts = tries,
-                                        path = "/vi/dQw4w9WgXcQ/sddefault.jpg",
-                                        minPayloadBytes = 24_576
-                                    )
+                                val ytRes = probeHttpsThroughSocks5(testPort, "www.youtube.com", ytIp, 2_000, tries)
+                                val (imgRes, gvRes) = if (ytRes.ok) {
+                                    coroutineScope {
+                                        val imgDef = async(Dispatchers.IO) {
+                                            probeHttpsThroughSocks5(
+                                                proxyPort = testPort,
+                                                host = "i.ytimg.com",
+                                                resolvedIpv4 = imgIp,
+                                                timeoutMs = 2_800,
+                                                attempts = tries,
+                                                path = "/vi/dQw4w9WgXcQ/sddefault.jpg",
+                                                minPayloadBytes = 24_576
+                                            )
+                                        }
+                                        val gvDef = async(Dispatchers.IO) {
+                                            probeHttpsThroughSocks5(testPort, "manifest.googlevideo.com", gvIp, 2_400, tries)
+                                        }
+                                        imgDef.await() to gvDef.await()
+                                    }
                                 } else {
-                                    null
-                                }
-                                val gvRes = if (imgRes?.ok == true) {
-                                    probeHttpsThroughSocks5(testPort, "manifest.googlevideo.com", gvIp, 2_600, tries)
-                                } else {
-                                    null
+                                    null to null
                                 }
                                 val nodeRes = if (gvRes?.ok == true && realMediaNode != null) {
                                     probeHttpsThroughSocks5(testPort, realMediaNode, nodeIp, 2_800, tries)

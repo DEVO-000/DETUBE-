@@ -165,10 +165,12 @@ object NothingDpiProxy {
     private val prewarmHosts = listOf(
         "www.youtube.com",
         "m.youtube.com",
+        "www.youtube-nocookie.com",
         "youtubei.googleapis.com",
         "i.ytimg.com",
         "yt3.ggpht.com",
-        "manifest.googlevideo.com"
+        "manifest.googlevideo.com",
+        "redirector.googlevideo.com"
     )
 
     private val sniBypassHosts = listOf(
@@ -339,6 +341,8 @@ object NothingDpiProxy {
     fun getDnsCacheSize(): Int = dnsCache.size()
 
     fun resolveHostForProbe(host: String): InetAddress? = resolveHostFast(host)
+
+    fun resolveViaDohPublic(host: String): InetAddress? = resolveViaDoh(host)
 
     private fun detectPhysicalNetworkType(ctx: Context): String {
         return try {
@@ -646,11 +650,11 @@ object NothingDpiProxy {
         if (VideoDownloadManager.hasActiveDownloads()) return
         if (!immediate && NativeByeDpiEngine.isStrategyLockedFresh()) return
         val fails = consecutiveFailures.incrementAndGet()
-        val threshold = 3
+        val threshold = 2
         if (!immediate && fails < threshold) return
         val now = System.currentTimeMillis()
         val prev = lastAutoHealAtMs.get()
-        if (now - prev < 35_000L) return
+        if (now - prev < 18_000L) return
         if (!lastAutoHealAtMs.compareAndSet(prev, now)) return
         consecutiveFailures.set(0)
 
@@ -689,7 +693,7 @@ object NothingDpiProxy {
             val scheduleRefresh: (Boolean) -> Unit = { forceReset ->
                 netRefreshJob?.cancel()
                 netRefreshJob = autoScope.launch {
-                    delay(350L)
+                    delay(500L)
                     refreshNetworkState(forceReset = forceReset)
                 }
             }
@@ -946,9 +950,9 @@ object NothingDpiProxy {
                     val pipeBufSize = if (isVideoHost) 65_536 else 32_768
                     val firstByteTimeout = when {
                         !isTarget -> 0
-                        isImageHost -> 7_500
-                        isVideoHost -> 10_000
-                        else -> 8_500
+                        isImageHost -> 4_500
+                        isVideoHost -> 6_500
+                        else -> 5_500
                     }
                     val ongoingTimeout = when {
                         isImageHost -> 45_000
@@ -1036,9 +1040,9 @@ object NothingDpiProxy {
         okhttp3.OkHttpClient.Builder()
             .proxy(Proxy.NO_PROXY)
             .connectionPool(okhttp3.ConnectionPool(8, 3, java.util.concurrent.TimeUnit.MINUTES))
-            .connectTimeout(1_800L, java.util.concurrent.TimeUnit.MILLISECONDS)
-            .readTimeout(2_000L, java.util.concurrent.TimeUnit.MILLISECONDS)
-            .callTimeout(2_600L, java.util.concurrent.TimeUnit.MILLISECONDS)
+            .connectTimeout(1_200L, java.util.concurrent.TimeUnit.MILLISECONDS)
+            .readTimeout(1_400L, java.util.concurrent.TimeUnit.MILLISECONDS)
+            .callTimeout(1_800L, java.util.concurrent.TimeUnit.MILLISECONDS)
             .retryOnConnectionFailure(false)
             .build()
     }
@@ -1225,7 +1229,7 @@ object NothingDpiProxy {
             }
             if (socksPort > 0) {
                 try {
-                    val s = NativeByeDpiEngine.openSocks5Tunnel(socksPort, host, port, addr, 6_500).apply {
+                    val s = NativeByeDpiEngine.openSocks5Tunnel(socksPort, host, port, addr, 4_200).apply {
                         receiveBufferSize = sockBuf
                         sendBufferSize = sockBuf
                     }

@@ -154,7 +154,7 @@ internal fun TvPlayerHudOverlay(
                 Text(
                     text = seekBadgeText.orEmpty(),
                     color = Color.White,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = NothingColors.MonoFont,
                     fontWeight = FontWeight.Bold,
                     fontSize = 15.sp
                 )
@@ -214,7 +214,7 @@ internal fun TvPlayerHudOverlay(
                             Text(
                                 text = qualityBadge,
                                 color = Color.White,
-                                fontFamily = FontFamily.Monospace,
+                                fontFamily = NothingColors.MonoFont,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 12.sp
                             )
@@ -234,14 +234,14 @@ internal fun TvPlayerHudOverlay(
                             Text(
                                 text = YouTubeRepository.formatDuration(currentSec.toLong().coerceAtLeast(0L)),
                                 color = Color.White,
-                                fontFamily = FontFamily.Monospace,
+                                fontFamily = NothingColors.MonoFont,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 13.5.sp
                             )
                             Text(
                                 text = YouTubeRepository.formatDuration(durationSec.toLong().coerceAtLeast(0L)),
                                 color = Color(0xFFB5B9C7),
-                                fontFamily = FontFamily.Monospace,
+                                fontFamily = NothingColors.MonoFont,
                                 fontSize = 13.5.sp
                             )
                         }

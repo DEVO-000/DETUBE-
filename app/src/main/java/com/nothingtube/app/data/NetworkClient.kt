@@ -31,7 +31,7 @@ object NetworkClient {
     private val timedRequests = AtomicLong(0L)
 
     private val dnsResultCache = java.util.concurrent.ConcurrentHashMap<String, Pair<List<InetAddress>, Long>>()
-    private const val DNS_CACHE_TTL_MS = 180_000L
+    private const val DNS_CACHE_TTL_MS = 600_000L
 
     private fun matchesDomain(host: String, domain: String): Boolean {
         return host == domain || host.endsWith(".$domain")
@@ -44,7 +44,16 @@ object NetworkClient {
             if (cached != null && now - cached.second < DNS_CACHE_TTL_MS && cached.first.isNotEmpty()) {
                 return cached.first
             }
-            val addresses = Dns.SYSTEM.lookup(hostname)
+            val addresses = try {
+                Dns.SYSTEM.lookup(hostname)
+            } catch (e: java.net.UnknownHostException) {
+                val dohIp = NothingDpiProxy.resolveViaDohPublic(hostname)
+                when {
+                    dohIp != null -> listOf(dohIp)
+                    cached != null && cached.first.isNotEmpty() -> cached.first
+                    else -> throw e
+                }
+            }
             val v4 = addresses.filterIsInstance<Inet4Address>()
             val other = addresses.filter { it !is Inet4Address }
             val ordered = when (CustomProxyEngine.ipStrategy.value) {

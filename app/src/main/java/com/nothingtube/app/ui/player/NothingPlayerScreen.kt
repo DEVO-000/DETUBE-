@@ -1205,6 +1205,7 @@ fun NothingPlayerScreen(
     var appInForeground by remember { mutableStateOf(true) }
     var blockedInBackground by remember { mutableStateOf(false) }
     var wasPlayingBeforeStop by remember { mutableStateOf(false) }
+    var skipAutoPlayOnNextPrepare by remember(initialVideo.url) { mutableStateOf(false) }
     var pendingTransportReload by remember(initialVideo.url) { mutableStateOf(false) }
     var seekHoldUntilMs by remember(initialVideo.url) { mutableStateOf(0L) }
     var exoIsPlaying by remember(initialVideo.url) { mutableStateOf(false) }
@@ -1581,7 +1582,8 @@ fun NothingPlayerScreen(
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
-                if (isPlaying && blockedInBackground) {
+                val isLifecycleStarted = (context as? LifecycleOwner)?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED) == true
+                if (isPlaying && blockedInBackground && !appInForeground && !isLifecycleStarted) {
                     exoPlayer.playWhenReady = false
                     exoPlayer.pause()
                     exoIsPlaying = false
@@ -1591,7 +1593,8 @@ fun NothingPlayerScreen(
             }
 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-                if (playWhenReady && blockedInBackground) {
+                val isLifecycleStarted = (context as? LifecycleOwner)?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED) == true
+                if (playWhenReady && blockedInBackground && !appInForeground && !isLifecycleStarted) {
                     exoPlayer.playWhenReady = false
                     exoPlayer.pause()
                 }
@@ -2024,7 +2027,9 @@ fun NothingPlayerScreen(
         } else {
             maxOf((effectiveStartSec * 1000f).toLong().coerceAtLeast(0L), savedResumePosMs)
         }
-        val allowAutoPlay = !blockedInBackground && (appInForeground || inPip || isRoadMode || (appCfg.backgroundPlaybackEnabled && wasPlayingBeforeStop))
+        val suppressAutoStart = skipAutoPlayOnNextPrepare
+        if (suppressAutoStart) skipAutoPlayOnNextPrepare = false
+        val allowAutoPlay = !suppressAutoStart && !blockedInBackground && (appInForeground || inPip || isRoadMode || (appCfg.backgroundPlaybackEnabled && wasPlayingBeforeStop))
         val keepPlaying = if (sameVideo) (exoPlayer.playWhenReady && allowAutoPlay) else allowAutoPlay
         if (!sameVideo) {
             exoReady = false
@@ -2495,6 +2500,8 @@ fun NothingPlayerScreen(
             return@LaunchedEffect
         }
         pendingTransportReload = false
+        val wasActiveBeforeSwitch = currentlyPlaying || (usingExo && exoPlayer.playWhenReady)
+        skipAutoPlayOnNextPrepare = !wasActiveBeforeSwitch
         val resumeAt = maxOf(curSec, effectiveStartSec, savedResumePosMs / 1000f)
         effectiveStartSec = resumeAt
         savedResumePosMs = (resumeAt * 1000f).toLong().coerceAtLeast(savedResumePosMs)
@@ -3218,6 +3225,12 @@ fun NothingPlayerScreen(
                         }
                     }
                 }
+                Lifecycle.Event.ON_START -> {
+                    blockedInBackground = false
+                    appInForeground = true
+                    screenOffFlag = false
+                    cancelPendingStop()
+                }
                 Lifecycle.Event.ON_RESUME -> {
                     blockedInBackground = false
                     appInForeground = true
@@ -3236,27 +3249,31 @@ fun NothingPlayerScreen(
                     val restoreRate = if (curSpeedBoost) curHoldSpeedRate else curPlaybackRate
                     if (curUsingExo) {
                         val restorePosMs = maxOf(exoPlayer.currentPosition.coerceAtLeast(0L), savedResumePosMs)
+                        val keepBgPlaying = exoPlayer.isPlaying || (bgAny && exoPlayer.playWhenReady && shouldResume)
+                        if (!shouldResume && !keepBgPlaying) {
+                            exoPlayer.playWhenReady = false
+                            exoPlayer.pause()
+                        }
                         if (exoPlayer.playbackState == androidx.media3.common.Player.STATE_IDLE) {
                             exoPlayer.prepare()
                         }
-                        if (restorePosMs > 1_000L && exoPlayer.currentPosition < 1_000L) {
+                        if (restorePosMs > 1_000L && kotlin.math.abs(exoPlayer.currentPosition - restorePosMs) > 1_500L) {
                             exoPlayer.seekTo(restorePosMs)
                         }
                         exoPlayer.setPlaybackSpeed(restoreRate)
-                        // Перепривязка SurfaceView после выхода из фона, чтобы не было чёрного экрана
-                        playerViewRef?.let { pv ->
-                            pv.player = null
-                            pv.player = exoPlayer
-                            pv.requestLayout()
+                        if (wasTrackSuspended || playerViewRef?.player !== exoPlayer || shouldResume || keepBgPlaying) {
+                            playerViewRef?.let { pv ->
+                                pv.player = null
+                                pv.player = exoPlayer
+                                pv.requestLayout()
+                            }
                         }
-                        if (exoPlayer.isPlaying || (bgAny && exoPlayer.playWhenReady)) {
+                        if (keepBgPlaying) {
                             exoReady = true
                             exoFirstFrame = true
                         } else if (shouldResume) {
                             exoPlayer.playWhenReady = true
                             exoPlayer.play()
-                        } else if (restorePosMs > 0L) {
-                            exoPlayer.seekTo(restorePosMs)
                         }
                         lifecycleHandler.postDelayed({
                             if (curUsingExo && appInForeground) {
@@ -4088,7 +4105,8 @@ fun NothingPlayerScreen(
                         subtitleAlign = appCfg.subtitleAlign,
                         controller = webController,
                         onStateUpdate = { incoming ->
-                            if (blockedInBackground && incoming.isPlaying) {
+                            val isLifecycleStarted = (context as? LifecycleOwner)?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED) == true
+                            if (blockedInBackground && !appInForeground && !isLifecycleStarted && incoming.isPlaying) {
                                 webController.setBackgroundAudioMode(false)
                                 webController.pauseForBackground()
                             }
