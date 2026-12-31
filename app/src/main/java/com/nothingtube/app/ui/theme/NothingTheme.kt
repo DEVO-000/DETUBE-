@@ -34,6 +34,9 @@ object NothingColors {
     var isLightTheme by mutableStateOf(false)
     var accentColor by mutableStateOf(Color(0xFFD71921))
     var customTextColor by mutableStateOf<Color?>(null)
+    var buttonColorMode by mutableStateOf("interface")
+    var customButtonColor by mutableStateOf(Color(0xFFD71921))
+    var accentIconsEnabled by mutableStateOf(false)
 
     val Black: Color get() = if (isLightTheme) Color(0xFFF3F3F0) else Color(0xFF111214)
     val Surface: Color get() = if (isLightTheme) Color(0xFFFFFFFF) else Color(0xFF1C1D20)
@@ -47,6 +50,41 @@ object NothingColors {
     val Red: Color get() = accentColor
     val RedGlow: Color get() = accentColor.copy(alpha = 0.18f)
     val DotGrid: Color get() = if (isLightTheme) Color(0x12111318) else Color(0x16FFFFFF)
+
+    val isButtonsColored: Boolean get() = buttonColorMode != "interface"
+    val ButtonBg: Color get() = when (buttonColorMode) {
+        "same" -> accentColor
+        "custom" -> customButtonColor
+        else -> if (isLightTheme) Color(0xFF141518) else Color(0xFFFFFFFF)
+    }
+    val ButtonFg: Color get() = if (buttonColorMode == "interface") {
+        if (isLightTheme) Color(0xFFFFFFFF) else Color(0xFF121316)
+    } else {
+        val bg = ButtonBg
+        val lum = 0.299f * bg.red + 0.587f * bg.green + 0.114f * bg.blue
+        if (lum > 0.62f) Color(0xFF121316) else Color.White
+    }
+    val ButtonIdleBg: Color get() = if (isButtonsColored) {
+        ButtonBg.copy(alpha = if (isLightTheme) 0.15f else 0.22f)
+    } else {
+        SurfaceElevated
+    }
+    val IconTint: Color get() = if (accentIconsEnabled) {
+        val base = if (buttonColorMode == "custom") customButtonColor else accentColor
+        val lum = 0.299f * base.red + 0.587f * base.green + 0.114f * base.blue
+        when {
+            !isLightTheme && lum < 0.20f -> androidx.compose.ui.graphics.lerp(base, Color.White, 0.55f)
+            isLightTheme && lum > 0.80f -> androidx.compose.ui.graphics.lerp(base, Color(0xFF141518), 0.55f)
+            else -> base
+        }
+    } else {
+        White
+    }
+    val IconSecondaryTint: Color get() = if (accentIconsEnabled) {
+        IconTint.copy(alpha = 0.78f)
+    } else {
+        TextSecondary
+    }
 }
 
 private fun buildNothingTypography(family: FontFamily): Typography = Typography(
@@ -97,6 +135,9 @@ fun NothingTubeTheme(content: @Composable () -> Unit) {
     val customArgb by AppSettings.customAccentArgb.collectAsState()
     val customTextEnabled by AppSettings.customTextColorEnabled.collectAsState()
     val customTextArgb by AppSettings.customTextArgb.collectAsState()
+    val buttonColorMode by AppSettings.buttonColorMode.collectAsState()
+    val customButtonArgb by AppSettings.customButtonArgb.collectAsState()
+    val accentIconsOn by AppSettings.accentIconsEnabled.collectAsState()
     val uiPresetNow by com.nothingtube.app.data.UiStyleManager.uiPreset.collectAsState()
     val liveAmb by PlayerAmbientBridge.liveAccentColor.collectAsState()
     val dynamicColorsOn by UiStyleExtras.dynamicColorsEnabled.collectAsState()
@@ -132,6 +173,22 @@ fun NothingTubeTheme(content: @Composable () -> Unit) {
     )
     if (NothingColors.accentColor != animatedAccent) {
         NothingColors.accentColor = animatedAccent
+    }
+    val effBtnMode = if (uiPresetNow == "youtube") "interface" else buttonColorMode
+    if (NothingColors.buttonColorMode != effBtnMode) {
+        NothingColors.buttonColorMode = effBtnMode
+    }
+    val animatedCustomBtn by animateColorAsState(
+        targetValue = Color(customButtonArgb),
+        animationSpec = tween(120),
+        label = "globalBtnColor"
+    )
+    if (NothingColors.customButtonColor != animatedCustomBtn) {
+        NothingColors.customButtonColor = animatedCustomBtn
+    }
+    val effAccentIcons = uiPresetNow != "youtube" && accentIconsOn
+    if (NothingColors.accentIconsEnabled != effAccentIcons) {
+        NothingColors.accentIconsEnabled = effAccentIcons
     }
 
     val view = LocalView.current

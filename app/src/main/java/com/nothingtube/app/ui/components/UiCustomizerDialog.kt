@@ -715,24 +715,67 @@ fun UiCustomizerDialog(
                                         }
                                     }
                                 }
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(liveGlassAccent.copy(alpha = 0.18f))
-                                        .border(1.dp, liveGlassAccent.copy(alpha = 0.75f), RoundedCornerShape(14.dp))
-                                        .padding(vertical = 9.dp)
-                                ) {
+                                val btnColorMode by AppSettings.buttonColorMode.collectAsState()
+                                val customBtnArgb by AppSettings.customButtonArgb.collectAsState()
+                                val accentIconsOn by AppSettings.accentIconsEnabled.collectAsState()
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "ЧТО ПЕРЕКРАШИВАТЬ",
+                                    color = NothingColors.TextSecondary,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.sp
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                    listOf("interface" to "Интерфейс", "same" to "+ Кнопки", "custom" to "Свой цвет").forEach { (mId, mLbl) ->
+                                        ChoiceChipButton(
+                                            text = mLbl,
+                                            selected = btnColorMode == mId,
+                                            onClick = {
+                                                com.nothingtube.app.data.NothingHaptics.tick()
+                                                AppSettings.setButtonColorMode(mId)
+                                            },
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
+                                if (btnColorMode == "custom") {
                                     Text(
-                                        text = "АКТИВЕН: ${AppSettings.accentColorLabel(accentColorId).uppercase()}",
-                                        color = NothingColors.White,
+                                        text = "ОТДЕЛЬНЫЙ ЦВЕТ КНОПОК",
+                                        color = NothingColors.TextSecondary,
                                         fontFamily = FontFamily.Monospace,
                                         fontWeight = FontWeight.Bold,
-                                        fontSize = 10.sp,
-                                        letterSpacing = 1.sp
+                                        fontSize = 9.5.sp
                                     )
+                                    val btnPresets = remember {
+                                        listOf(
+                                            0xFFD71921L, 0xFF30D158L, 0xFF38BDF8L,
+                                            0xFFA855F7L, 0xFFFFB300L, 0xFFEC4899L, 0xFFFFFFFFL
+                                        )
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                        btnPresets.forEach { argb ->
+                                            val sel = (customBtnArgb and 0x00FFFFFFL) == (argb and 0x00FFFFFFL)
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(28.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color(argb))
+                                                    .border(if (sel) 2.2.dp else 1.dp, if (sel) NothingColors.White else Color(0x44FFFFFF), CircleShape)
+                                                    .clickable {
+                                                        com.nothingtube.app.data.NothingHaptics.tick()
+                                                        AppSettings.setCustomButtonArgb(argb)
+                                                    }
+                                            )
+                                        }
+                                    }
                                 }
+                                CustomizerToggleRow(
+                                    title = "Перекрашивать все иконки",
+                                    checked = accentIconsOn,
+                                    onToggle = { AppSettings.setAccentIconsEnabled(it) }
+                                )
                             }
                             "player" -> {
                                 Text(
@@ -1204,14 +1247,14 @@ private fun ChoiceChipButton(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .clip(RoundedCornerShape(11.dp))
-            .background(if (selected) NothingColors.Red else NothingColors.Surface)
-            .border(1.dp, if (selected) NothingColors.Red else NothingColors.Border, RoundedCornerShape(11.dp))
+            .background(if (selected) NothingColors.ButtonBg else if (NothingColors.isButtonsColored) NothingColors.ButtonIdleBg else NothingColors.Surface)
+            .border(1.dp, if (selected) NothingColors.ButtonBg else NothingColors.Border, RoundedCornerShape(11.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 8.dp)
     ) {
         Text(
             text = text,
-            color = if (selected) Color.White else NothingColors.White,
+            color = if (selected) NothingColors.ButtonFg else NothingColors.White,
             fontWeight = FontWeight.SemiBold,
             fontSize = 11.sp,
             maxLines = 1,

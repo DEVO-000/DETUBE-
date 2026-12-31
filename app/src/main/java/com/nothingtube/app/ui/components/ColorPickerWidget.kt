@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
@@ -38,6 +39,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.nothingtube.app.data.AppSettings
 import com.nothingtube.app.data.NothingHaptics
 import com.nothingtube.app.ui.theme.NothingColors
 import java.util.Locale
@@ -50,7 +52,8 @@ fun FullColorPalettePicker(
     onPickCustomArgb: (Long) -> Unit,
     onSelectPreset: (String) -> Unit,
     showPresets: Boolean = true,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    showThemeTargets: Boolean = showPresets
 ) {
     val initHsv = remember {
         FloatArray(3).apply { android.graphics.Color.colorToHSV(currentArgb.toInt(), this) }
@@ -58,9 +61,10 @@ fun FullColorPalettePicker(
     var hue by remember { mutableFloatStateOf(initHsv[0].coerceIn(0f, 360f)) }
     var sat by remember { mutableFloatStateOf(initHsv[1].coerceIn(0f, 1f)) }
     var value by remember { mutableFloatStateOf(initHsv[2].coerceIn(0f, 1f)) }
+    val lastEmittedArgb = remember { longArrayOf(-1L) }
 
-    LaunchedEffect(selectedAccentId) {
-        if (selectedAccentId != "custom" && selectedAccentId != "ambilight") {
+    LaunchedEffect(selectedAccentId, currentArgb) {
+        if (selectedAccentId != "ambilight" && currentArgb != lastEmittedArgb[0]) {
             val arr = FloatArray(3)
             android.graphics.Color.colorToHSV(currentArgb.toInt(), arr)
             hue = arr[0].coerceIn(0f, 360f)
@@ -73,6 +77,7 @@ fun FullColorPalettePicker(
     val emitColor: (Float, Float, Float) -> Unit = { h, s, v ->
         val raw = android.graphics.Color.HSVToColor(floatArrayOf(h.coerceIn(0f, 360f), s.coerceIn(0f, 1f), v.coerceIn(0f, 1f)))
         val opaque = (raw.toLong() and 0x00FFFFFFL) or 0xFF000000L
+        lastEmittedArgb[0] = opaque
         latestOnPick(opaque)
     }
     val latestHue by rememberUpdatedState(hue)
@@ -278,6 +283,149 @@ fun FullColorPalettePicker(
             drawCircle(color = Color.Black.copy(alpha = 0.45f), radius = 10.dp.toPx(), center = Offset(cx, cy))
             drawCircle(color = pureHueColor, radius = 8.dp.toPx(), center = Offset(cx, cy))
             drawCircle(color = Color.White, radius = 8.dp.toPx(), center = Offset(cx, cy), style = Stroke(width = 2.dp.toPx()))
+        }
+
+        if (showThemeTargets) {
+            val btnColorMode by AppSettings.buttonColorMode.collectAsState()
+            val customBtnArgb by AppSettings.customButtonArgb.collectAsState()
+            val accentIconsOn by AppSettings.accentIconsEnabled.collectAsState()
+
+            Spacer(modifier = Modifier.height(2.dp))
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(NothingColors.SurfaceElevated)
+                    .border(1.dp, NothingColors.Border, RoundedCornerShape(16.dp))
+                    .padding(12.dp)
+            ) {
+                Text(
+                    text = "ЧТО ПЕРЕКРАШИВАТЬ",
+                    color = NothingColors.TextSecondary,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 10.sp
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    listOf(
+                        "interface" to "Интерфейс",
+                        "same" to "+ Кнопки",
+                        "custom" to "Свой цвет"
+                    ).forEach { (modeId, modeLabel) ->
+                        val sel = btnColorMode == modeId
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(11.dp))
+                                .background(if (sel) NothingColors.ButtonBg else NothingColors.Surface)
+                                .border(1.dp, if (sel) NothingColors.ButtonBg else NothingColors.Border, RoundedCornerShape(11.dp))
+                                .clickable {
+                                    NothingHaptics.tick()
+                                    AppSettings.setButtonColorMode(modeId)
+                                }
+                                .padding(horizontal = 6.dp, vertical = 9.dp)
+                        ) {
+                            Text(
+                                text = modeLabel,
+                                color = if (sel) NothingColors.ButtonFg else NothingColors.White,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = when (btnColorMode) {
+                        "same" -> "Интерфейс и кнопки используют один выбранный цвет"
+                        "custom" -> "Интерфейс в одном цвете, а кнопки — в отдельном цвете ниже"
+                        else -> "Цвет меняется только у интерфейса; кнопки остаются базовыми"
+                    },
+                    color = NothingColors.TextMuted,
+                    fontSize = 11.sp
+                )
+
+                if (btnColorMode == "custom") {
+                    val btnSwatches = remember {
+                        listOf(
+                            0xFFD71921L, 0xFF30D158L, 0xFF38BDF8L,
+                            0xFFA855F7L, 0xFFFFB300L, 0xFFEC4899L,
+                            0xFFFFFFFFL, 0xFF141518L
+                        )
+                    }
+                    Text(
+                        text = "ОТДЕЛЬНЫЙ ЦВЕТ КНОПОК",
+                        color = NothingColors.TextSecondary,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 10.sp
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(7.dp), modifier = Modifier.fillMaxWidth()) {
+                        btnSwatches.forEach { argb ->
+                            val sel = (customBtnArgb and 0x00FFFFFFL) == (argb and 0x00FFFFFFL)
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(28.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(argb))
+                                    .border(if (sel) 2.2.dp else 1.dp, if (sel) NothingColors.White else NothingColors.Border, CircleShape)
+                                    .clickable {
+                                        NothingHaptics.tick()
+                                        AppSettings.setCustomButtonArgb(argb)
+                                    }
+                            )
+                        }
+                    }
+                    FullColorPalettePicker(
+                        selectedAccentId = "custom",
+                        currentArgb = customBtnArgb,
+                        liveColor = Color(customBtnArgb),
+                        onPickCustomArgb = { AppSettings.setCustomButtonArgb(it) },
+                        onSelectPreset = {},
+                        showPresets = false,
+                        showThemeTargets = false
+                    )
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(NothingColors.Surface)
+                        .clickable {
+                            NothingHaptics.tick()
+                            AppSettings.setAccentIconsEnabled(!accentIconsOn)
+                        }
+                        .padding(horizontal = 11.dp, vertical = 9.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                        Text(
+                            text = "Перекрашивать все иконки",
+                            color = NothingColors.White,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.5.sp
+                        )
+                        Text(
+                            text = "Иконки навигации, плеера, карточек и меню",
+                            color = NothingColors.TextMuted,
+                            fontSize = 10.5.sp
+                        )
+                    }
+                    IosSwitch(
+                        checked = accentIconsOn,
+                        onCheckedChange = {
+                            NothingHaptics.tick()
+                            AppSettings.setAccentIconsEnabled(it)
+                        }
+                    )
+                }
+            }
         }
     }
 }

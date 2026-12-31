@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -582,21 +583,11 @@ internal fun PlayerPortraitFeedSection(
                 val isSubNow = remember(subscriptions, data.resolvedChannelUrl, data.resolvedChannel) {
                     WatchHistoryManager.isSubscribed(data.resolvedChannelUrl, data.resolvedChannel)
                 }
-                val accentBtns by AppSettings.accentButtonsEnabled.collectAsState()
-                val liveAccent = com.nothingtube.app.ui.components.rememberLiquidGlassAccentColor()
-                val accLuma = 0.299f * liveAccent.red + 0.587f * liveAccent.green + 0.114f * liveAccent.blue
-                val expActiveBg = when {
-                    accentBtns -> liveAccent
-                    isLight -> Color(0xFF141518)
-                    else -> Color.White
-                }
-                val expActiveFg = when {
-                    accentBtns -> if (accLuma > 0.62f) Color(0xFF121316) else Color.White
-                    isLight -> Color.White
-                    else -> Color(0xFF121316)
-                }
+                val expActiveBg = NothingColors.ButtonBg
+                val expActiveFg = NothingColors.ButtonFg
                 val deckBg = if (isLight) Color.White else Color(0xFF1C1D20)
-                val deckWell = if (isLight) Color(0xFFE9E9E6) else Color(0xFF2B2D31)
+                val deckWell = NothingColors.ButtonIdleBg
+                val idleIconColor = NothingColors.IconTint
                 val subFill by animateColorAsState(
                     targetValue = if (isSubNow) deckWell else expActiveBg,
                     animationSpec = tween(200),
@@ -697,7 +688,7 @@ internal fun PlayerPortraitFeedSection(
                                         .bounceClickable(scaleDown = 0.96f, onClick = doLike)
                                         .padding(vertical = 9.dp, horizontal = 10.dp)
                                 ) {
-                                    Icon(Icons.Rounded.ThumbUp, contentDescription = "Лайк", tint = if (lkSel) expActiveFg else NothingColors.White, modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Rounded.ThumbUp, contentDescription = "Лайк", tint = if (lkSel) expActiveFg else idleIconColor, modifier = Modifier.size(16.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(likeLabel, color = if (lkSel) expActiveFg else NothingColors.White, fontWeight = FontWeight.Bold, fontSize = 12.5.sp, maxLines = 1)
                                 }
@@ -712,7 +703,7 @@ internal fun PlayerPortraitFeedSection(
                                         .bounceClickable(scaleDown = 0.96f, onClick = doDislike)
                                         .padding(vertical = 9.dp, horizontal = 10.dp)
                                 ) {
-                                    Icon(Icons.Rounded.ThumbDown, contentDescription = "Дизлайк", tint = if (dsSel) expActiveFg else NothingColors.TextSecondary, modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Rounded.ThumbDown, contentDescription = "Дизлайк", tint = if (dsSel) expActiveFg else NothingColors.IconSecondaryTint, modifier = Modifier.size(16.dp))
                                     if (dislikeLabel.isNotBlank()) {
                                         Spacer(modifier = Modifier.width(5.dp))
                                         Text(dislikeLabel, color = if (dsSel) expActiveFg else NothingColors.TextSecondary, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, maxLines = 1)
@@ -756,7 +747,7 @@ internal fun PlayerPortraitFeedSection(
                                             .clip(CircleShape)
                                             .background(if (active) expActiveBg else deckWell)
                                     ) {
-                                        Icon(icon, contentDescription = lbl, tint = if (active) expActiveFg else NothingColors.White, modifier = Modifier.size(18.dp))
+                                        Icon(icon, contentDescription = lbl, tint = if (active) expActiveFg else idleIconColor, modifier = Modifier.size(18.dp))
                                     }
                                     Text(
                                         text = lbl,
@@ -836,7 +827,7 @@ internal fun PlayerPortraitFeedSection(
                         Icon(
                             imageVector = Icons.Rounded.UnfoldMore,
                             contentDescription = "Открыть комментарии",
-                            tint = NothingColors.TextSecondary,
+                            tint = NothingColors.IconSecondaryTint,
                             modifier = Modifier.size(16.dp)
                         )
                     }
@@ -972,17 +963,17 @@ private fun YtQuickActionRow(
                 modifier = Modifier
                     .size(36.dp)
                     .clip(CircleShape)
-                    .background(if (NothingColors.isLightTheme) Color(0xFFE9E9E6) else Color(0xFF2B2D31))
+                    .background(NothingColors.ButtonIdleBg)
             ) {
-                Icon(icon, contentDescription = null, tint = NothingColors.White, modifier = Modifier.size(18.dp))
+                Icon(icon, contentDescription = null, tint = NothingColors.IconTint, modifier = Modifier.size(18.dp))
             }
         }
         Spacer(modifier = Modifier.width(13.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, color = NothingColors.White, fontWeight = FontWeight.Medium, fontSize = 14.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, color = NothingColors.White, fontWeight = FontWeight.Medium, fontSize = 14.5.sp, lineHeight = 19.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (subtitle.isNotBlank()) {
                 Spacer(modifier = Modifier.height(1.dp))
-                Text(subtitle, color = NothingColors.TextSecondary, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(subtitle, color = NothingColors.TextSecondary, fontSize = 11.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
     }
@@ -1013,43 +1004,29 @@ internal fun PlayerQuickMoreSheet(
     val watchPartyState by WatchPartyManager.state.collectAsState()
     val hiddenIds by MenuCustomizationManager.hiddenPlayerItems.collectAsState()
     var editMode by remember { mutableStateOf(false) }
+    val listScroll = rememberScrollState()
+    LaunchedEffect(editMode) { listScroll.scrollTo(0) }
     val isYtMore = com.nothingtube.app.data.UiStyleManager.uiPreset.collectAsState().value == "youtube"
     val isLight = NothingColors.isLightTheme
+    val sheetMaxH = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.80f).coerceIn(320f, 640f).dp
     val sheetFill = when {
         isYtMore && isLight -> Color.White
         isYtMore -> Color(0xFF212121)
         isLight -> Color.White
         else -> Color(0xFF1C1D20)
     }
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
-    ) {
-    val dlgView = androidx.compose.ui.platform.LocalView.current
-    androidx.compose.runtime.SideEffect {
-        val w = (dlgView.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
-        if (w != null) {
-            @Suppress("DEPRECATION")
-            run {
-                w.statusBarColor = android.graphics.Color.TRANSPARENT
-                w.navigationBarColor = android.graphics.Color.TRANSPARENT
-            }
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-                w.isStatusBarContrastEnforced = false
-                w.isNavigationBarContrastEnforced = false
-            }
-        }
-    }
     Box(
         contentAlignment = Alignment.BottomCenter,
         modifier = Modifier
             .fillMaxSize()
+            .background(Color(0x8A000000))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = onDismiss
             )
             .statusBarsPadding()
+            .displayCutoutPadding()
             .then(if (isYtMore) Modifier else Modifier.navigationBarsPadding().padding(start = 12.dp, end = 12.dp, top = 16.dp, bottom = 14.dp))
     ) {
         Surface(
@@ -1059,8 +1036,7 @@ internal fun PlayerQuickMoreSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 540.dp)
-                .heightIn(max = 520.dp)
-                .animateContentSize(spring(dampingRatio = 0.84f, stiffness = 380f))
+                .heightIn(max = sheetMaxH)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -1081,7 +1057,7 @@ internal fun PlayerQuickMoreSheet(
                 if (!isYtMore) Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
                 ) {
                     Text(
                         text = if (editMode) "Настройка меню" else "Действия",
@@ -1105,7 +1081,7 @@ internal fun PlayerQuickMoreSheet(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .background(if (editMode) Color(0x2830D158) else NothingColors.SurfaceElevated)
+                                .background(if (editMode) Color(0x2830D158) else NothingColors.ButtonIdleBg)
                                 .border(0.75.dp, if (editMode) Color(0xFF30D158) else NothingColors.Border, CircleShape)
                                 .bounceClickable(scaleDown = 0.94f) { editMode = !editMode }
                                 .padding(horizontal = 9.dp, vertical = 4.dp)
@@ -1113,7 +1089,7 @@ internal fun PlayerQuickMoreSheet(
                             Icon(
                                 imageVector = if (editMode) Icons.Rounded.Check else Icons.Rounded.Tune,
                                 contentDescription = "Настроить",
-                                tint = if (editMode) Color(0xFF30D158) else NothingColors.White,
+                                tint = if (editMode) Color(0xFF30D158) else NothingColors.IconTint,
                                 modifier = Modifier.size(13.dp)
                             )
                             Spacer(modifier = Modifier.width(4.dp))
@@ -1130,8 +1106,9 @@ internal fun PlayerQuickMoreSheet(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .weight(1f, fill = false)
                         .then(if (isYtMore) Modifier.navigationBarsPadding() else Modifier)
-                        .verticalScroll(rememberScrollState())
+                        .verticalScroll(listScroll)
                 ) {
                     if (editMode) {
                         MenuCustomizationManager.playerMenuCatalog.forEach { def ->
@@ -1265,7 +1242,6 @@ internal fun PlayerQuickMoreSheet(
                 }
             }
         }
-    }
     }
 }
 

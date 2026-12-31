@@ -476,7 +476,7 @@ object ActiveVideoWebHolder {
                                     mapOf("Referer" to "https://www.youtube-nocookie.com/", "Accept-Language" to "ru-RU,ru;q=0.9")
                                 )
                             }
-                        }, 4_200L)
+                        }, if (com.nothingtube.app.data.YouTubeAuthManager.isLoggedIn()) 8_500L else 4_200L)
                     }
                 }
             }

@@ -328,7 +328,7 @@ fun CustomMainNavBar(
                             label = "dockBg"
                         )
                         val iconTint by animateColorAsState(
-                            targetValue = if (selected) accentColor else NothingColors.TextSecondary.copy(alpha = 0.78f),
+                            targetValue = if (selected) (if (NothingColors.isButtonsColored) NothingColors.ButtonBg else accentColor) else NothingColors.IconSecondaryTint,
                             animationSpec = tween(200),
                             label = "dockTint"
                         )
@@ -389,7 +389,7 @@ fun CustomMainNavBar(
                             label = "compBg"
                         )
                         val tint by animateColorAsState(
-                            targetValue = if (selected) (if (isLight) accentColor else Color.White) else NothingColors.TextSecondary.copy(alpha = 0.75f),
+                            targetValue = if (selected) (if (NothingColors.accentIconsEnabled) NothingColors.IconTint else if (isLight) accentColor else Color.White) else NothingColors.IconSecondaryTint,
                             animationSpec = tween(200),
                             label = "compTint"
                         )
@@ -453,23 +453,18 @@ fun ExpressivePillDockNavBar(
         animationSpec = if (liteMode) tween(0) else spring(dampingRatio = 0.82f, stiffness = 380f),
         label = "expDockMin"
     )
-    val accentBtns by AppSettings.accentButtonsEnabled.collectAsState()
     val appLang by AppSettings.appLanguage.collectAsState()
-    val liveAccent = rememberLiquidGlassAccentColor()
-    val accLuma = 0.299f * liveAccent.red + 0.587f * liveAccent.green + 0.114f * liveAccent.blue
-    val activeBg = when {
-        accentBtns -> liveAccent
-        isLight -> Color(0xFF141518)
-        else -> Color(0xFFFFFFFF)
-    }
-    val activeFg = when {
-        accentBtns -> if (accLuma > 0.62f) Color(0xFF121316) else Color.White
-        isLight -> Color(0xFFFFFFFF)
-        else -> Color(0xFF121316)
-    }
-    val inactiveBg = if (isLight) Color(0xFFF6F6F4) else Color(0xFF1B1C20)
-    val inactiveFg = if (isLight) Color(0xFF5B5D66) else Color(0xFF93969F)
-    val inactiveBorder = if (isLight) BorderStroke(0.7.dp, Color(0xFFE2E2DE)) else BorderStroke(0.5.dp, Color(0xFF28292E))
+    val activeBg = NothingColors.ButtonBg
+    val activeFg = NothingColors.ButtonFg
+    val inactiveBg = if (NothingColors.isButtonsColored) {
+        NothingColors.ButtonBg.copy(alpha = if (isLight) 0.12f else 0.16f)
+    } else if (isLight) Color(0xFFF6F6F4) else Color(0xFF1B1C20)
+    val inactiveFg = if (NothingColors.accentIconsEnabled) {
+        NothingColors.IconSecondaryTint
+    } else if (isLight) Color(0xFF5B5D66) else Color(0xFF93969F)
+    val inactiveBorder = if (NothingColors.isButtonsColored) {
+        BorderStroke(0.7.dp, NothingColors.ButtonBg.copy(alpha = 0.35f))
+    } else if (isLight) BorderStroke(0.7.dp, Color(0xFFE2E2DE)) else BorderStroke(0.5.dp, Color(0xFF28292E))
     val compactSlot = items.size >= 6
     val tileHeight = if (compactSlot) 48.dp else 52.dp
     val inactiveWidth = if (compactSlot) 44.dp else 50.dp
@@ -859,7 +854,7 @@ fun LiquidGlassFloatingNavBar(
                         label = "navGlow"
                     )
                     val iconTint by animateColorAsState(
-                        targetValue = if (highlighted) (if (isLight) accentColor else Color.White) else NothingColors.TextSecondary.copy(alpha = 0.72f),
+                        targetValue = if (highlighted) (if (NothingColors.accentIconsEnabled) NothingColors.IconTint else if (isLight) accentColor else Color.White) else NothingColors.IconSecondaryTint,
                         animationSpec = tween(if (liteMode) 0 else 200),
                         label = "navIconTint"
                     )

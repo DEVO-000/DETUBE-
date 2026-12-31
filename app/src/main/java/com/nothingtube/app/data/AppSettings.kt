@@ -125,6 +125,9 @@ object AppSettings {
     private const val KEY_APP_LANGUAGE = "ui_app_language"
     private const val KEY_AUTO_TRANSLATE = "ui_auto_translate_content"
     private const val KEY_ACCENT_BUTTONS = "ui_accent_buttons_enabled"
+    private const val KEY_BUTTON_COLOR_MODE = "ui_button_color_mode"
+    private const val KEY_CUSTOM_BUTTON_ARGB = "ui_custom_button_argb"
+    private const val KEY_ACCENT_ICONS_ENABLED = "ui_accent_icons_enabled"
     private const val KEY_BADGE_BOT_USERNAME = "shop_badge_bot_username"
     private const val KEY_UI_SCALE_DPI = "ui_scale_dpi"
     private const val KEY_DEV_TG_TOKEN = "dev_tg_bot_token"
@@ -476,6 +479,15 @@ object AppSettings {
     private val _accentButtonsEnabled = MutableStateFlow(false)
     val accentButtonsEnabled: StateFlow<Boolean> = _accentButtonsEnabled.asStateFlow()
 
+    private val _buttonColorMode = MutableStateFlow("interface")
+    val buttonColorMode: StateFlow<String> = _buttonColorMode.asStateFlow()
+
+    private val _customButtonArgb = MutableStateFlow(0xFFD71921L)
+    val customButtonArgb: StateFlow<Long> = _customButtonArgb.asStateFlow()
+
+    private val _accentIconsEnabled = MutableStateFlow(false)
+    val accentIconsEnabled: StateFlow<Boolean> = _accentIconsEnabled.asStateFlow()
+
     private val _badgeBotUsername = MutableStateFlow("NothingTubeBadgeBot")
     val badgeBotUsername: StateFlow<String> = _badgeBotUsername.asStateFlow()
 
@@ -664,7 +676,16 @@ object AppSettings {
             val savedLang = sp.getString(KEY_APP_LANGUAGE, "ru") ?: "ru"
             _appLanguage.value = if (savedLang == "en") "en" else "ru"
             _autoTranslateContent.value = sp.getBoolean(KEY_AUTO_TRANSLATE, true)
-            _accentButtonsEnabled.value = sp.getBoolean(KEY_ACCENT_BUTTONS, false)
+            val legacyAccentBtns = sp.getBoolean(KEY_ACCENT_BUTTONS, false)
+            val savedBtnMode = sp.getString(KEY_BUTTON_COLOR_MODE, null)
+            val resolvedBtnMode = when (savedBtnMode) {
+                "interface", "same", "custom" -> savedBtnMode
+                else -> if (legacyAccentBtns) "same" else "interface"
+            }
+            _buttonColorMode.value = resolvedBtnMode
+            _accentButtonsEnabled.value = resolvedBtnMode != "interface"
+            _customButtonArgb.value = (sp.getLong(KEY_CUSTOM_BUTTON_ARGB, 0xFFD71921L) and 0x00FFFFFFL) or 0xFF000000L
+            _accentIconsEnabled.value = sp.getBoolean(KEY_ACCENT_ICONS_ENABLED, false)
             _badgeBotUsername.value = sp.getString(KEY_BADGE_BOT_USERNAME, "NothingTubeBadgeBot")?.trim()?.removePrefix("@").orEmpty().ifBlank { "NothingTubeBadgeBot" }
             val savedDpiScale = sp.getInt(KEY_UI_SCALE_DPI, 0)
             _uiScaleDpi.value = if (savedDpiScale in 160..640) savedDpiScale else 0
@@ -795,8 +816,40 @@ object AppSettings {
     }
 
     fun setAccentButtonsEnabled(enabled: Boolean) {
-        _accentButtonsEnabled.value = enabled
-        prefs?.edit()?.putBoolean(KEY_ACCENT_BUTTONS, enabled)?.apply()
+        val nextMode = if (enabled) {
+            if (_buttonColorMode.value == "custom") "custom" else "same"
+        } else {
+            "interface"
+        }
+        setButtonColorMode(nextMode)
+    }
+
+    fun setButtonColorMode(mode: String) {
+        val safe = if (mode in listOf("interface", "same", "custom")) mode else "interface"
+        _buttonColorMode.value = safe
+        val btnsOn = safe != "interface"
+        _accentButtonsEnabled.value = btnsOn
+        prefs?.edit()
+            ?.putString(KEY_BUTTON_COLOR_MODE, safe)
+            ?.putBoolean(KEY_ACCENT_BUTTONS, btnsOn)
+            ?.apply()
+    }
+
+    fun setCustomButtonArgb(argb: Long) {
+        val opaque = (argb and 0x00FFFFFFL) or 0xFF000000L
+        _customButtonArgb.value = opaque
+        _buttonColorMode.value = "custom"
+        _accentButtonsEnabled.value = true
+        prefs?.edit()
+            ?.putLong(KEY_CUSTOM_BUTTON_ARGB, opaque)
+            ?.putString(KEY_BUTTON_COLOR_MODE, "custom")
+            ?.putBoolean(KEY_ACCENT_BUTTONS, true)
+            ?.apply()
+    }
+
+    fun setAccentIconsEnabled(enabled: Boolean) {
+        _accentIconsEnabled.value = enabled
+        prefs?.edit()?.putBoolean(KEY_ACCENT_ICONS_ENABLED, enabled)?.apply()
     }
 
     fun setBadgeBotUsername(username: String) {
@@ -1400,6 +1453,8 @@ object AppSettings {
         setPlayerShowSubtitles(true)
         setPlayerShowNightAudio(true)
         setAccentColor("red")
+        setButtonColorMode("interface")
+        setAccentIconsEnabled(false)
         setAmbilightEnabled(true)
         setAmbilightIntensity(0.58f)
         setAmbilightLiveMode(true)
@@ -1559,6 +1614,9 @@ object AppSettings {
             put(KEY_APP_LANGUAGE, _appLanguage.value)
             put(KEY_AUTO_TRANSLATE, _autoTranslateContent.value)
             put(KEY_ACCENT_BUTTONS, _accentButtonsEnabled.value)
+            put(KEY_BUTTON_COLOR_MODE, _buttonColorMode.value)
+            put(KEY_CUSTOM_BUTTON_ARGB, _customButtonArgb.value)
+            put(KEY_ACCENT_ICONS_ENABLED, _accentIconsEnabled.value)
             put(KEY_BADGE_BOT_USERNAME, _badgeBotUsername.value)
             put(KEY_UI_SCALE_DPI, _uiScaleDpi.value)
         }
@@ -1724,6 +1782,14 @@ object AppSettings {
             if (s.has(KEY_APP_LANGUAGE)) { setAppLanguage(s.optString(KEY_APP_LANGUAGE, "ru")); count++ }
             if (s.has(KEY_AUTO_TRANSLATE)) { setAutoTranslateContent(s.optBoolean(KEY_AUTO_TRANSLATE, true)); count++ }
             if (s.has(KEY_ACCENT_BUTTONS)) { setAccentButtonsEnabled(s.optBoolean(KEY_ACCENT_BUTTONS, false)); count++ }
+            if (s.has(KEY_BUTTON_COLOR_MODE)) { setButtonColorMode(s.optString(KEY_BUTTON_COLOR_MODE, "interface")); count++ }
+            if (s.has(KEY_CUSTOM_BUTTON_ARGB)) {
+                val bc = (s.optLong(KEY_CUSTOM_BUTTON_ARGB, 0xFFD71921L) and 0x00FFFFFFL) or 0xFF000000L
+                _customButtonArgb.value = bc
+                prefs?.edit()?.putLong(KEY_CUSTOM_BUTTON_ARGB, bc)?.apply()
+                count++
+            }
+            if (s.has(KEY_ACCENT_ICONS_ENABLED)) { setAccentIconsEnabled(s.optBoolean(KEY_ACCENT_ICONS_ENABLED, false)); count++ }
             if (s.has(KEY_BADGE_BOT_USERNAME)) { setBadgeBotUsername(s.optString(KEY_BADGE_BOT_USERNAME, "NothingTubeBadgeBot")); count++ }
             if (s.has(KEY_UI_SCALE_DPI)) { setUiScaleDpi(s.optInt(KEY_UI_SCALE_DPI, 0)); count++ }
 

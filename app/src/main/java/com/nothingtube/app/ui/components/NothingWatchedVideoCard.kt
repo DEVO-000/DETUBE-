@@ -433,7 +433,7 @@ fun NothingWatchedVideoCard(
                         Icon(
                             imageVector = Icons.Rounded.MoreVert,
                             contentDescription = "Меню",
-                            tint = NothingColors.TextSecondary,
+                            tint = NothingColors.IconSecondaryTint,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -587,7 +587,7 @@ fun NothingWatchedVideoCard(
                             Icon(
                                 imageVector = Icons.Rounded.MoreVert,
                                 contentDescription = "Меню",
-                                tint = NothingColors.TextMuted,
+                                tint = NothingColors.IconSecondaryTint,
                                 modifier = Modifier.size(18.dp)
                             )
                         }

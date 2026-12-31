@@ -325,13 +325,13 @@ private class YouTubeChunkedDataSource(
         val onDpi = com.nothingtube.app.data.NothingDpiProxy.isByeDpiOnlyActive()
         val step = if (onDpi) {
             when (chunkIndex) {
-                0 -> 192L * 1024L
+                0 -> 160L * 1024L
                 1 -> 768L * 1024L
                 else -> 1_536L * 1024L
             }
         } else {
             when (chunkIndex) {
-                0 -> 256L * 1024L
+                0 -> 224L * 1024L
                 1 -> 1_536L * 1024L
                 else -> 4L * 1024L * 1024L
             }
@@ -533,21 +533,10 @@ internal fun VideoLikeDislikePill(
         isLight -> Color(0xFFE9E9E6)
         else -> Color(0xFF1C1D20)
     }
-    val accentBtns by AppSettings.accentButtonsEnabled.collectAsState()
-    val liveAccent = com.nothingtube.app.ui.components.rememberLiquidGlassAccentColor()
-    val accLuma = 0.299f * liveAccent.red + 0.587f * liveAccent.green + 0.114f * liveAccent.blue
-    val activeFill = when {
-        accentBtns -> liveAccent
-        isLight -> Color(0xFF141518)
-        else -> Color(0xFFFFFFFF)
-    }
-    val activeFg = when {
-        accentBtns -> if (accLuma > 0.62f) Color(0xFF121316) else Color.White
-        isLight -> Color(0xFFFFFFFF)
-        else -> Color(0xFF121316)
-    }
-    val idleFg = if (isLight) Color(0xFF141518) else Color(0xFFF2F3F5)
-    val idleSub = if (isLight) Color(0xFF5D6068) else Color(0xFF9B9EA6)
+    val activeFill = NothingColors.ButtonBg
+    val activeFg = NothingColors.ButtonFg
+    val idleFg = if (NothingColors.accentIconsEnabled) NothingColors.IconTint else if (isLight) Color(0xFF141518) else Color(0xFFF2F3F5)
+    val idleSub = if (NothingColors.accentIconsEnabled) NothingColors.IconSecondaryTint else if (isLight) Color(0xFF5D6068) else Color(0xFF9B9EA6)
     Column(
         modifier = Modifier
             .width(androidx.compose.foundation.layout.IntrinsicSize.Max)
@@ -1243,10 +1232,10 @@ fun NothingPlayerScreen(
         val isLite = AppSettings.liteModeEnabled.value
         val fastLoadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                if (isLite) 10_000 else 18_000,
-                if (isLite) 32_000 else 60_000,
-                120,
-                650
+                if (isLite) 8_000 else 14_000,
+                if (isLite) 28_000 else 50_000,
+                100,
+                450
             )
             .setBackBuffer(if (isLite) 8_000 else 20_000, true)
             .setPrioritizeTimeOverSizeThresholds(true)
@@ -1560,8 +1549,12 @@ fun NothingPlayerScreen(
                 if (playbackState == Player.STATE_BUFFERING && exoFirstFrame && !seamlessSwitchInProgress) {
                     recentBufferingStalls++
                 }
-                if (playbackState == Player.STATE_ENDED) {
-                    exoEndedNonce++
+                if (playbackState == Player.STATE_ENDED && (exoFirstFrame || everRenderedFrame)) {
+                    val dMs = exoPlayer.duration
+                    val pMs = exoPlayer.currentPosition
+                    if (dMs > 3_000L && dMs != C.TIME_UNSET && pMs >= (dMs - 4_000L).coerceAtLeast(1_000L)) {
+                        exoEndedNonce++
+                    }
                 }
                 exoBuffering = playbackState == Player.STATE_BUFFERING
             }
@@ -1718,7 +1711,11 @@ fun NothingPlayerScreen(
     LaunchedEffect(usingExo, exoIsPlaying, controlsVisible, scrubDragging, showStatsForNerds) {
         while (usingExo) {
             val nowElapsed = android.os.SystemClock.elapsedRealtime()
-            val nextPos = (exoPlayer.currentPosition.coerceAtLeast(0L)) / 1000f
+            val rawPosMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+            val stNow = exoPlayer.playbackState
+            val unstableZero = rawPosMs < 800L && savedResumePosMs > 2_000L &&
+                (!exoFirstFrame || stNow == Player.STATE_IDLE || stNow == Player.STATE_BUFFERING || seamlessSwitchInProgress || awaitingSwapFrame || transportHandoffActive)
+            val nextPos = if (unstableZero) savedResumePosMs / 1000f else rawPosMs / 1000f
             val wpOn = com.nothingtube.app.data.WatchPartyManager.state.value.isActive
             val hudActive = controlsVisible || scrubDragging || showStatsForNerds || wpOn
             val minDelta = if (wpOn) 0.12f else if (hudActive) 0.2f else 0.45f
@@ -2122,6 +2119,8 @@ fun NothingPlayerScreen(
             try { exoPlayer.setSeekParameters(SeekParameters.CLOSEST_SYNC) } catch (_: Throwable) {}
         }
         if (resumeMs > 500L) {
+            exoPositionSec = resumeMs / 1000f
+            seekHoldUntilMs = android.os.SystemClock.elapsedRealtime() + 1_800L
             exoPlayer.setMediaSource(finalSource, resumeMs)
         } else {
             exoPlayer.setMediaSource(finalSource)
@@ -2408,7 +2407,7 @@ fun NothingPlayerScreen(
         }
     }
     val isVideoReady = when {
-        usingExo -> exoFirstFrame || (exoReady && (playFromLocal || exoLiveHeight > 0 || exoIsPlaying))
+        usingExo -> exoFirstFrame || (playFromLocal && exoReady && exoLiveHeight > 0)
         usingWeb -> webHadReady || (webVidMatches && webState.isReady && !webState.isAd && webState.actualHeight > 0)
         else -> false
     }
@@ -2594,6 +2593,9 @@ fun NothingPlayerScreen(
     )
 
     LaunchedEffect(initialVideo.url) {
+        if (!playFromLocal && cached != null) {
+            YouTubeRepository.warmStartBytesAsync(cached, force = true)
+        }
         if (lastPlayedUrl != null && lastPlayedUrl != initialVideo.url) {
             try {
                 exoPlayer.stop()
@@ -4001,6 +4003,7 @@ fun NothingPlayerScreen(
                             val keepDur = if ((incoming.isAd || (webHadReady && incoming.durationSec <= 0f)) && prev.durationSec > 1f) prev.durationSec else incoming.durationSec
                             val keepCur = when {
                                 (incoming.isAd || (webHadReady && incoming.durationSec <= 0f)) && prev.durationSec > 1f -> prev.currentSec
+                                incoming.currentSec < 0.8f && savedResumePosMs > 2_000L && (!webHadReady || incoming.isBuffering) -> maxOf(prev.currentSec, savedResumePosMs / 1000f)
                                 nowEl < seekHoldUntilMs && kotlin.math.abs(incoming.currentSec - prev.currentSec) > 3f -> prev.currentSec
                                 else -> incoming.currentSec
                             }

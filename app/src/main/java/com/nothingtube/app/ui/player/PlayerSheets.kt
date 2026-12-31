@@ -691,8 +691,7 @@ private fun YtMenuRow(
     onClick: () -> Unit
 ) {
     val isYtRow = com.nothingtube.app.data.UiStyleManager.uiPreset.collectAsState().value == "youtube"
-    val isLight = NothingColors.isLightTheme
-    val iconWell = if (isLight) Color(0xFFE9E9E6) else Color(0xFF2B2D31)
+    val iconWell = NothingColors.ButtonIdleBg
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -710,7 +709,7 @@ private fun YtMenuRow(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier.size(34.dp).clip(CircleShape).background(iconWell)
                 ) {
-                    Icon(imageVector = icon, contentDescription = title, tint = NothingColors.White, modifier = Modifier.size(18.dp))
+                    Icon(imageVector = icon, contentDescription = title, tint = NothingColors.IconTint, modifier = Modifier.size(18.dp))
                 }
             }
             Spacer(modifier = Modifier.width(12.dp))
@@ -727,7 +726,7 @@ private fun YtMenuRow(
             }
             if (showArrow) {
                 Spacer(modifier = Modifier.width(4.dp))
-                Icon(imageVector = Icons.Rounded.ChevronRight, contentDescription = null, tint = NothingColors.TextSecondary, modifier = Modifier.size(18.dp))
+                Icon(imageVector = Icons.Rounded.ChevronRight, contentDescription = null, tint = NothingColors.IconSecondaryTint, modifier = Modifier.size(18.dp))
             }
         }
     }
@@ -739,9 +738,8 @@ private fun YtOptionRow(
     selected: Boolean,
     onClick: () -> Unit
 ) {
-    val isLight = NothingColors.isLightTheme
-    val selBg = if (isLight) Color(0xFF141518) else Color(0xFFFFFFFF)
-    val selFg = if (isLight) Color.White else Color(0xFF121316)
+    val selBg = NothingColors.ButtonBg
+    val selFg = NothingColors.ButtonFg
     val rowBg by animateColorAsState(
         targetValue = if (selected) selBg else Color.Transparent,
         animationSpec = tween(160),
@@ -882,18 +880,8 @@ internal fun YouTubeCommentsSheet(
     }
     val tileFill = if (isYtComments) Color.Transparent else if (isLight) Color.White else Color(0xFF1C1D20)
     val controlWell = if (isLight) Color(0xFFE9E9E6) else Color(0xFF2B2D31)
-    val accentBtns by AppSettings.accentButtonsEnabled.collectAsState()
-    val liveAccent = com.nothingtube.app.ui.components.rememberLiquidGlassAccentColor()
-    val expActiveBg = when {
-        accentBtns -> liveAccent
-        isLight -> Color(0xFF141518)
-        else -> Color.White
-    }
-    val expActiveFg = when {
-        accentBtns -> if (liveAccent.luminance() > 0.62f) Color(0xFF121316) else Color.White
-        isLight -> Color.White
-        else -> Color(0xFF121316)
-    }
+    val expActiveBg = NothingColors.ButtonBg
+    val expActiveFg = NothingColors.ButtonFg
     val tileBorder = Color.Transparent
 
     Box(
@@ -1048,7 +1036,7 @@ internal fun YouTubeCommentsSheet(
                             Icon(
                                 imageVector = Icons.Rounded.Close,
                                 contentDescription = "Закрыть",
-                                tint = NothingColors.White,
+                                tint = NothingColors.IconTint,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -1230,7 +1218,7 @@ internal fun YouTubeCommentsSheet(
                                             Icon(
                                                 imageVector = if (isOpen) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
                                                 contentDescription = null,
-                                                tint = NothingColors.White,
+                                                tint = NothingColors.IconTint,
                                                 modifier = Modifier.size(16.dp)
                                             )
                                         }
@@ -1557,12 +1545,12 @@ private fun YtCommentItemView(
     val effectiveText = if (showTranslated && !translatedText.isNullOrBlank()) translatedText!! else item.text
     val annotated = remember(effectiveText, accent) { buildRichYouTubeText(effectiveText, accent) }
     val likeColor by animateColorAsState(
-        targetValue = if (reaction == 1) accent else NothingColors.TextSecondary,
+        targetValue = if (reaction == 1) accent else NothingColors.IconSecondaryTint,
         animationSpec = tween(180),
         label = "cLikeColor"
     )
     val dislikeColor by animateColorAsState(
-        targetValue = if (reaction == -1) accent else NothingColors.TextSecondary,
+        targetValue = if (reaction == -1) accent else NothingColors.IconSecondaryTint,
         animationSpec = tween(180),
         label = "cDisColor"
     )
@@ -1735,7 +1723,7 @@ private fun YtCommentItemView(
                             .bounceClickable(scaleDown = 0.92f, onClick = onReplyClick)
                             .padding(horizontal = 5.dp, vertical = 2.dp)
                     ) {
-                        Icon(Icons.Rounded.Reply, contentDescription = "Ответить", tint = NothingColors.TextSecondary, modifier = Modifier.size(14.dp))
+                        Icon(Icons.Rounded.Reply, contentDescription = "Ответить", tint = NothingColors.IconSecondaryTint, modifier = Modifier.size(14.dp))
                         Spacer(modifier = Modifier.width(3.dp))
                         Text("Ответить", color = NothingColors.TextSecondary, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
                     }
@@ -1767,7 +1755,7 @@ private fun YtCommentItemView(
                         Icon(
                             imageVector = Icons.Rounded.Translate,
                             contentDescription = "Перевести",
-                            tint = if (showTranslated) accent else NothingColors.TextSecondary,
+                            tint = if (showTranslated) accent else NothingColors.IconSecondaryTint,
                             modifier = Modifier.size(13.5.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))

@@ -211,16 +211,6 @@ object InnerTubeFallback {
             androidSdk = 32
         ),
         ClientProfile(
-            label = "TV_EMBED",
-            name = "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
-            version = "2.0",
-            clientId = "85",
-            userAgent = TIZEN_UA,
-            referer = "https://www.youtube.com/",
-            isEmbed = true,
-            supportsWebAuth = false
-        ),
-        ClientProfile(
             label = "MWEB_AUTH",
             name = "MWEB",
             version = "2.20250311.03.00",

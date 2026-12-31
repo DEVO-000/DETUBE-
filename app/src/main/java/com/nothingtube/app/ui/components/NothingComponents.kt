@@ -118,7 +118,7 @@ fun DotMatrixPlayEmblem(modifier: Modifier = Modifier) {
         )
         for ((cx, ys) in cols) {
             for (cy in ys) {
-                drawCircle(color = NothingColors.White, radius = r, center = Offset(cx * u, cy * u))
+                drawCircle(color = NothingColors.IconTint, radius = r, center = Offset(cx * u, cy * u))
             }
         }
         drawCircle(color = NothingColors.Red, radius = r * 1.15f, center = Offset(7.9f * u, 5.0f * u))
@@ -134,18 +134,8 @@ fun IosSwitch(
     checkedTrackColor: Color = Color(0xFF34C759)
 ) {
     val isLight = NothingColors.isLightTheme
-    val accentBtns by AppSettings.accentButtonsEnabled.collectAsState()
-    val liveAccent = rememberLiquidGlassAccentColor()
-    val onTrack = when {
-        accentBtns -> liveAccent
-        isLight -> Color(0xFF141518)
-        else -> Color(0xFFFFFFFF)
-    }
-    val onThumb = when {
-        accentBtns -> if (liveAccent.luminance() > 0.62f) Color(0xFF121316) else Color.White
-        isLight -> Color.White
-        else -> Color(0xFF141518)
-    }
+    val onTrack = NothingColors.ButtonBg
+    val onThumb = NothingColors.ButtonFg
     val offTrack = if (isLight) Color(0xFFE6E6E2) else Color(0xFF28292E)
     val trackColor by animateColorAsState(
         targetValue = if (checked) onTrack else offTrack,
@@ -478,19 +468,14 @@ fun NothingPillTag(
     onClick: (() -> Unit)? = null
 ) {
     val isLight = NothingColors.isLightTheme
-    val accentBtns by AppSettings.accentButtonsEnabled.collectAsState()
-    val liveAccent = rememberLiquidGlassAccentColor()
     val targetBg = when {
-        accent && accentBtns -> liveAccent
-        accent && isLight -> Color(0xFF141518)
-        accent -> Color(0xFFFFFFFF)
+        accent -> NothingColors.ButtonBg
+        NothingColors.isButtonsColored -> NothingColors.ButtonIdleBg
         isLight -> Color(0xFFE9E9E6)
         else -> Color(0xFF1E1F23)
     }
     val targetFg = when {
-        accent && accentBtns -> if (liveAccent.luminance() > 0.62f) Color(0xFF121316) else Color.White
-        accent && isLight -> Color(0xFFFFFFFF)
-        accent -> Color(0xFF121316)
+        accent -> NothingColors.ButtonFg
         isLight -> Color(0xFF1C1D20)
         else -> Color(0xFFD0D2D8)
     }
@@ -780,7 +765,7 @@ fun NothingBottomBar(
                         Icon(
                             imageVector = tab.icon,
                             contentDescription = tab.label,
-                            tint = if (selected) NothingColors.Red else NothingColors.TextSecondary,
+                            tint = if (selected) (if (NothingColors.isButtonsColored) NothingColors.ButtonBg else NothingColors.Red) else NothingColors.IconSecondaryTint,
                             modifier = Modifier.size(18.dp)
                         )
                         if (selected) {
