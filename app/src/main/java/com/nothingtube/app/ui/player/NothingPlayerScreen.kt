@@ -325,13 +325,13 @@ private class YouTubeChunkedDataSource(
         val onDpi = com.nothingtube.app.data.NothingDpiProxy.isByeDpiOnlyActive()
         val step = if (onDpi) {
             when (chunkIndex) {
-                0 -> 256L * 1024L
+                0 -> 192L * 1024L
                 1 -> 768L * 1024L
                 else -> 1_536L * 1024L
             }
         } else {
             when (chunkIndex) {
-                0 -> 384L * 1024L
+                0 -> 256L * 1024L
                 1 -> 1_536L * 1024L
                 else -> 4L * 1024L * 1024L
             }
@@ -1245,8 +1245,8 @@ fun NothingPlayerScreen(
             .setBufferDurationsMs(
                 if (isLite) 10_000 else 18_000,
                 if (isLite) 32_000 else 60_000,
-                250,
-                1_200
+                120,
+                650
             )
             .setBackBuffer(if (isLite) 8_000 else 20_000, true)
             .setPrioritizeTimeOverSizeThresholds(true)
@@ -4718,9 +4718,6 @@ fun NothingPlayerScreen(
                     if (loadTimedOut && showLoadingPoster) {
                         var dpiReportBusy by remember(initialVideo.url, streamReloadNonce) { mutableStateOf(false) }
                         var dpiReportMsg by remember(initialVideo.url, streamReloadNonce) { mutableStateOf<String?>(null) }
-                        var dpiSwitchBusy by remember(initialVideo.url, streamReloadNonce) { mutableStateOf(false) }
-                        val dpiModeNow by AppSettings.dpiBypassMode.collectAsState()
-                        val showSwitchBypassBtn = !vpnActiveNow && dpiModeNow != "off"
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
@@ -4729,8 +4726,16 @@ fun NothingPlayerScreen(
                                 .padding(horizontal = 18.dp)
                         ) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                if (dpiHealingNow) {
+                                    CircularProgressIndicator(
+                                        color = Color(0xFFFFB300),
+                                        strokeWidth = 2.2.dp,
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                }
                                 Text(
-                                    text = if (dpiHealingNow || dpiSwitchBusy) "Подбираем рабочий обход..." else "Видео не удалось загрузить",
+                                    text = if (dpiHealingNow) "Автопилот подбирает обход..." else "Видео не удалось загрузить",
                                     color = Color.White,
                                     fontWeight = FontWeight.SemiBold,
                                     fontSize = 14.sp
@@ -4787,39 +4792,7 @@ fun NothingPlayerScreen(
                                         Spacer(modifier = Modifier.width(5.dp))
                                         Text("Повторить", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                                     }
-                                    if (showSwitchBypassBtn) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier
-                                                .background(NothingColors.Red.copy(alpha = 0.92f), CircleShape)
-                                                .tvClickable(shape = CircleShape, scaleOnFocus = 1.07f, accentColor = Color.White, enabled = !dpiSwitchBusy && !dpiHealingNow) {
-                                                    dpiSwitchBusy = true
-                                                    dpiReportMsg = "Ищем рабочую стратегию..."
-                                                    scope.launch {
-                                                        val pick = com.nothingtube.app.data.NativeByeDpiEngine.autoPickBestPreset(
-                                                            context = context,
-                                                            excludePresetId = com.nothingtube.app.data.NativeByeDpiEngine.activePresetId
-                                                        )
-                                                        dpiReportMsg = pick.summary
-                                                        dpiSwitchBusy = false
-                                                        if (pick.success) {
-                                                            loadTimedOut = false
-                                                            nativeErrorCount = 0
-                                                            forceSkipHls = false
-                                                            retriedAfter403 = false
-                                                            useWebFallback = false
-                                                            exoFirstFrame = false
-                                                            webHadReady = false
-                                                            webState = WebPlayerState()
-                                                            streamReloadNonce++
-                                                        }
-                                                    }
-                                                }
-                                                .padding(horizontal = 11.dp, vertical = 7.dp)
-                                        ) {
-                                            Text(if (dpiSwitchBusy || dpiHealingNow) "Подбор..." else "Сменить обход", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 11.sp)
-                                        }
-                                    }
+
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         modifier = Modifier

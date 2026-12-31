@@ -1,5 +1,5 @@
 {
-  "rev": 4,
+  "rev": 5,
   "updated": "2026-12-31",
   "presets": [
     {
@@ -11,23 +11,58 @@
     },
     {
       "id": "whitelist_sni_cascade_2026",
-      "title": "Белый SNI Каскад (РФ)",
-      "desc": "Фейки с белыми SNI (ya.ru / vk.com / gosuslugi.ru / ozon.ru) + лесенка TTL 4/5/7/3 + Disorder",
+      "title": "Белый SNI Каскад #1 (РФ)",
+      "desc": "Фейки ya.ru TTL4 -> vk.com TTL5 -> gosuslugi.ru TTL7 -> ozon.ru TTL3 + Disorder + TLSRec",
       "args": ["-f-1", "-t4", "-n", "ya.ru", "-r1+s", "-s1+s", "-d1", "-a1", "-At,r,s", "-f-1", "-t5", "-n", "vk.com", "-r1+s", "-s2+s", "-d1", "-a1", "-At,r,s", "-f-1", "-t7", "-n", "gosuslugi.ru", "-r1+s", "-s1+s", "-d1", "-a1", "-At,r,s", "-f-1", "-t3", "-n", "ozon.ru", "-r1+s", "-s1+s", "-a1"],
+      "mobilePriority": 1
+    },
+    {
+      "id": "whitelist_sni_sber_wb_2026",
+      "title": "Белый SNI Каскад #2 (Сбер/WB)",
+      "desc": "Фейки sberbank.ru TTL4 -> wildberries.ru TTL6 -> mail.ru TTL8 -> avito.ru TTL2 + Disorder",
+      "args": ["-f-1", "-t4", "-n", "sberbank.ru", "-r1+s", "-s1+s", "-d1", "-a1", "-At,r,s", "-f-1", "-t6", "-n", "wildberries.ru", "-r1+s", "-s2+s", "-d1", "-a1", "-At,r,s", "-f-1", "-t8", "-n", "mail.ru", "-r1+s", "-s1+s", "-d1", "-a1", "-At,r,s", "-f-1", "-t2", "-n", "avito.ru", "-r1+s", "-s1+s", "-a1"],
       "mobilePriority": 1
     },
     {
       "id": "whitelist_sni_max_2026",
       "title": "Белый SNI Max/Rutube + OOB",
-      "desc": "Фейк max.ru TTL5 -> rutube.ru TTL9 -> Fake MD5 + OOB конец SNI (против жёсткого ТСПУ)",
+      "desc": "Фейк max.ru TTL5 + OOB -> rutube.ru TTL9 + Disorder -> Fake MD5 ya.ru + SNI-End",
       "args": ["-f-1", "-t5", "-n", "max.ru", "-o1", "-r1+s", "-s1+s", "-a1", "-At,r,s", "-f-1", "-t9", "-n", "rutube.ru", "-d1", "-r1+s", "-s2+s", "-a1", "-At,r,s", "-f-1", "-S", "-n", "ya.ru", "-d1", "-r-5+se", "-s-1+se", "-a1"],
       "mobilePriority": 1
     },
     {
-      "id": "atomic_split_tls_deep",
-      "title": "Чистый TLSRec + Split",
-      "desc": "Без OOB/TTL: многослойная нарезка SNI для любых операторов, слабого 4G и CGNAT",
-      "args": ["-r1+s", "-r3+s", "-s1+s", "-s2+s", "-s6+s", "-s12+s", "-a1"],
+      "id": "whitelist_sni_dzen_kp_2026",
+      "title": "Белый SNI Мобильный (Дзен/КП)",
+      "desc": "Фейки dzen.ru TTL5 -> kinopoisk.ru TTL3 -> ok.ru TTL6 -> rbc.ru TTL4 + DisOOB",
+      "args": ["-f-1", "-t5", "-n", "dzen.ru", "-q1+s", "-r1+s", "-s1+s", "-a1", "-At,r,s", "-f-1", "-t3", "-n", "kinopoisk.ru", "-d1", "-r1+s", "-s1+s", "-a1", "-At,r,s", "-f-1", "-t6", "-n", "ok.ru", "-r1+s", "-s2+s", "-a1", "-At,r,s", "-f-1", "-t4", "-n", "rbc.ru", "-r-5+se", "-s-1+se", "-a1"],
+      "mobilePriority": 1
+    },
+    {
+      "id": "weak_signal_4g_ultra",
+      "title": "Слабая связь / 3G-4G (Бережный)",
+      "desc": "Без OOB/TTL: чистый TLSRec + микро-срез для плохого сигнала, потерь пакетов и CGNAT",
+      "args": ["-r1+s", "-s1+s", "-s2+s", "-a1", "-At,r,s", "-r2+s", "-s1+s", "-s5+s", "-a1", "-At,r,s", "-d1", "-r-3+se", "-s-1+se", "-a1"],
+      "mobilePriority": 1
+    },
+    {
+      "id": "mobile_megafon_mts_2026",
+      "title": "Мобильный 4G/5G (МТС/МегаФон/Т2)",
+      "desc": "DisOOB конец SNI -> OOB+TLSRec -> Fake ya.ru TTL5 -> чистый сплит (универсал LTE)",
+      "args": ["-q1+s", "-r-5+se", "-s-1+se", "-a1", "-At,r,s", "-o1", "-r1+s", "-s1+s", "-a1", "-At,r,s", "-f-1", "-t5", "-n", "ya.ru", "-d1", "-r1+s", "-a1", "-At,r,s", "-r1+s", "-r3+s", "-s1+s", "-s4+s", "-a1"],
+      "mobilePriority": 1
+    },
+    {
+      "id": "wifi_rostelecom_domru_2026",
+      "title": "Wi-Fi Домашний (РТК/Дом.ру/МТС)",
+      "desc": "Fake vk.com TTL4 + Fake-Offset -> Disorder + глубокий TLSRec -> OOB -> DisOOB",
+      "args": ["-f-1", "-O1", "-t4", "-n", "vk.com", "-d1", "-r1+s", "-s1+s", "-a1", "-At,r,s", "-d1", "-r1+s", "-r3+s", "-s1+s", "-s5+s", "-a1", "-At,r,s", "-o1+s", "-r1+s", "-s2+s", "-a1", "-At,r,s", "-q1+s", "-r-5+se", "-s-1+se", "-a1"],
+      "mobilePriority": 2
+    },
+    {
+      "id": "tspu_anti_16kb_heavy_2026",
+      "title": "ТСПУ Анти-16КБ (Усиленный)",
+      "desc": "Двойной TLSRec + Disorder -> Fake gosuslugi.ru TTL6 -> Fake MD5 -> OOB SNI-End",
+      "args": ["-d1", "-r1+s", "-r3+s", "-s1+s", "-s3+s", "-a1", "-At,r,s", "-f-1", "-t6", "-n", "gosuslugi.ru", "-d1", "-r1+s", "-s1+s", "-a1", "-At,r,s", "-f-1", "-S", "-d1", "-r1+s", "-a1", "-At,r,s", "-o1", "-r-5+se", "-s-1+se", "-a1"],
       "mobilePriority": 1
     },
     {
@@ -38,17 +73,10 @@
       "mobilePriority": 1
     },
     {
-      "id": "ru_fake_ya_2026",
-      "title": "Fake ya.ru + TLSRec",
-      "desc": "Фейк TTL 4 с белым SNI ya.ru + Disorder + срез SNI (против блока 16КБ)",
-      "args": ["-f-1", "-t4", "-n", "ya.ru", "-r1+s", "-s1+s", "-d1", "-a1", "-At,r,s", "-f-1", "-t5", "-n", "vk.com", "-r1+s", "-s2+s", "-a1"],
-      "mobilePriority": 1
-    },
-    {
-      "id": "atomic_disorder_tls",
-      "title": "Disorder + TLSRec",
-      "desc": "Перестановка пакетов + TLSRec + двойной срез SNI (Wi-Fi и 4G)",
-      "args": ["-d1", "-r1+s", "-s1+s", "-s4+s", "-a1"],
+      "id": "atomic_split_tls_deep",
+      "title": "Чистый TLSRec + Split",
+      "desc": "Без OOB/TTL: многослойная нарезка SNI для любых операторов, слабого 4G и CGNAT",
+      "args": ["-r1+s", "-r3+s", "-s1+s", "-s2+s", "-s6+s", "-s12+s", "-a1"],
       "mobilePriority": 1
     },
     {

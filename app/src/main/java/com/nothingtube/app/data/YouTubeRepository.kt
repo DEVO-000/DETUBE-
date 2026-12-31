@@ -669,24 +669,25 @@ object YouTubeRepository {
     fun warmStartBytesAsync(details: StreamDetails, force: Boolean = false) {
         if (AppSettings.liteModeEnabled.value && !force) return
         val targetQ = pickPreferredDirectQuality(details) ?: return
-        val isWifi = appContext?.let { AppSettings.isWifiConnected(it) } ?: true
-        val videoBytes = if (isWifi) 393_216 else 196_608
+        val fastNet = (appContext?.let { AppSettings.isWifiConnected(it) } ?: true) || NothingDpiProxy.isAnyTunnelActive()
+        val videoBytes = if (fastNet) 524_288 else 327_680
+        val audioBytes = if (fastNet) 131_072 else 98_304
         prefetchScope.launch {
             FastStartByteCache.preloadPrefix(targetQ.videoUrl, targetQ.userAgent, videoBytes, force = force)
         }
         val audioUrl = targetQ.audioUrl
         if (targetQ.isVideoOnly && !audioUrl.isNullOrBlank()) {
             prefetchScope.launch {
-                FastStartByteCache.preloadPrefix(audioUrl, targetQ.userAgent, if (isWifi) 98_304 else 65_536, force = force)
+                FastStartByteCache.preloadPrefix(audioUrl, targetQ.userAgent, audioBytes, force = force)
             }
         }
     }
 
-    fun prefetchStreamAsync(videoUrl: String) {
+    fun prefetchStreamAsync(videoUrl: String, urgent: Boolean = false) {
         if (videoUrl.isBlank() || videoUrl.startsWith("file://")) return
         val existing = getCachedStream(videoUrl)
         if (existing != null) {
-            warmStartBytesAsync(existing, force = false)
+            warmStartBytesAsync(existing, force = urgent)
             return
         }
         if (shouldStartWebImmediately() || DevModeManager.forceWebPlayer.value) return
@@ -704,22 +705,22 @@ object YouTubeRepository {
                 val preferBackup = InnerTubeFallback.shouldPreferBackupNow() ||
                     (lastBackupWinAtMs > 0L && (System.currentTimeMillis() - lastBackupWinAtMs) < 300_000L)
                 val fast = if (preferBackup) {
-                    withTimeoutOrNull(4_800L) { raceBackupProviders(videoUrl) }
-                        ?: try { withTimeoutOrNull(3_400L) { InnerTubeFallback.fetchStreamDetailsFast(videoUrl) } } catch (_: Throwable) { null }
+                    withTimeoutOrNull(5_600L) { raceBackupProviders(videoUrl) }
+                        ?: try { withTimeoutOrNull(4_500L) { InnerTubeFallback.fetchStreamDetailsFast(videoUrl) } } catch (_: Throwable) { null }
                 } else {
                     val inn = try {
-                        withTimeoutOrNull(4_000L) { InnerTubeFallback.fetchStreamDetailsFast(videoUrl) }
+                        withTimeoutOrNull(6_500L) { InnerTubeFallback.fetchStreamDetailsFast(videoUrl) }
                     } catch (_: Throwable) {
                         null
                     }
                     if (inn != null && inn.qualities.any { it.height >= 480 }) inn
-                    else withTimeoutOrNull(4_800L) { raceBackupProviders(videoUrl) } ?: inn
+                    else withTimeoutOrNull(5_200L) { raceBackupProviders(videoUrl) } ?: inn
                 }
                 if (fast != null && (fast.qualities.any { it.height >= 360 } || !fast.hlsUrl.isNullOrBlank())) {
                     synchronized(streamCache) { streamCache.put(videoUrl, Pair(System.currentTimeMillis(), fast)) }
                     saveToDiskCache(videoUrl, fast)
                     resolved = fast
-                    warmStartBytesAsync(fast, force = false)
+                    warmStartBytesAsync(fast, force = urgent)
                 }
             } catch (_: Throwable) {
             } finally {
@@ -743,7 +744,7 @@ object YouTubeRepository {
                 return it
             }
             inFlightStreams[videoUrl]?.let { pending ->
-                val awaited = withTimeoutOrNull(3_400L) { pending.await() }
+                val awaited = withTimeoutOrNull(4_800L) { pending.await() }
                 if (awaited != null) {
                     lastDirectFailureAt = 0L
                     consecutiveDirectFailures = 0

@@ -50,7 +50,7 @@ data class AutoPickResult(
 object NativeByeDpiEngine {
     private const val SCORE_PREFS = "nothingtube_dpi_scores_v1"
     private const val KEY_MIGRATION_VER = "_dpi_migration_ver"
-    private const val CURRENT_MIGRATION_VER = 5
+    private const val CURRENT_MIGRATION_VER = 6
     private val watchdogScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     @Volatile private var scorePrefs: SharedPreferences? = null
@@ -209,10 +209,52 @@ object NativeByeDpiEngine {
             mobilePriority = 1
         ),
         ByeDpiPreset(
+            id = "whitelist_sni_sber_wb_2026",
+            title = "Белый SNI Каскад #2 (Сбер/WB)",
+            desc = "Фейки sberbank.ru TTL4 -> wildberries.ru TTL6 -> mail.ru TTL8 -> avito.ru TTL2 + Disorder",
+            args = listOf("-f-1", "-t4", "-n", "sberbank.ru", "-r1+s", "-s1+s", "-d1", "-a1", "-At,r,s", "-f-1", "-t6", "-n", "wildberries.ru", "-r1+s", "-s2+s", "-d1", "-a1", "-At,r,s", "-f-1", "-t8", "-n", "mail.ru", "-r1+s", "-s1+s", "-d1", "-a1", "-At,r,s", "-f-1", "-t2", "-n", "avito.ru", "-r1+s", "-s1+s", "-a1"),
+            mobilePriority = 1
+        ),
+        ByeDpiPreset(
             id = "whitelist_sni_max_2026",
             title = "Белый SNI Max/Rutube + OOB",
             desc = "Фейк max.ru TTL5 -> rutube.ru TTL9 -> Fake MD5 + OOB конец SNI (против жёсткого ТСПУ)",
             args = listOf("-f-1", "-t5", "-n", "max.ru", "-o1", "-r1+s", "-s1+s", "-a1", "-At,r,s", "-f-1", "-t9", "-n", "rutube.ru", "-d1", "-r1+s", "-s2+s", "-a1", "-At,r,s", "-f-1", "-S", "-n", "ya.ru", "-d1", "-r-5+se", "-s-1+se", "-a1"),
+            mobilePriority = 1
+        ),
+        ByeDpiPreset(
+            id = "whitelist_sni_dzen_kp_2026",
+            title = "Белый SNI Мобильный (Дзен/КП)",
+            desc = "Фейки dzen.ru TTL5 -> kinopoisk.ru TTL3 -> ok.ru TTL6 -> rbc.ru TTL4 + DisOOB",
+            args = listOf("-f-1", "-t5", "-n", "dzen.ru", "-q1+s", "-r1+s", "-s1+s", "-a1", "-At,r,s", "-f-1", "-t3", "-n", "kinopoisk.ru", "-d1", "-r1+s", "-s1+s", "-a1", "-At,r,s", "-f-1", "-t6", "-n", "ok.ru", "-r1+s", "-s2+s", "-a1", "-At,r,s", "-f-1", "-t4", "-n", "rbc.ru", "-r-5+se", "-s-1+se", "-a1"),
+            mobilePriority = 1
+        ),
+        ByeDpiPreset(
+            id = "weak_signal_4g_ultra",
+            title = "Слабая связь / 3G-4G (Бережный)",
+            desc = "Без OOB/TTL: чистый TLSRec + микро-срез для плохого сигнала, потерь пакетов и CGNAT",
+            args = listOf("-r1+s", "-s1+s", "-s2+s", "-a1", "-At,r,s", "-r2+s", "-s1+s", "-s5+s", "-a1", "-At,r,s", "-d1", "-r-3+se", "-s-1+se", "-a1"),
+            mobilePriority = 1
+        ),
+        ByeDpiPreset(
+            id = "mobile_megafon_mts_2026",
+            title = "Мобильный 4G/5G (МТС/МегаФон/Т2)",
+            desc = "DisOOB конец SNI -> OOB+TLSRec -> Fake ya.ru TTL5 -> чистый сплит (универсал LTE)",
+            args = listOf("-q1+s", "-r-5+se", "-s-1+se", "-a1", "-At,r,s", "-o1", "-r1+s", "-s1+s", "-a1", "-At,r,s", "-f-1", "-t5", "-n", "ya.ru", "-d1", "-r1+s", "-a1", "-At,r,s", "-r1+s", "-r3+s", "-s1+s", "-s4+s", "-a1"),
+            mobilePriority = 1
+        ),
+        ByeDpiPreset(
+            id = "wifi_rostelecom_domru_2026",
+            title = "Wi-Fi Домашний (РТК/Дом.ру/МТС)",
+            desc = "Fake vk.com TTL4 + Fake-Offset -> Disorder + глубокий TLSRec -> OOB -> DisOOB",
+            args = listOf("-f-1", "-O1", "-t4", "-n", "vk.com", "-d1", "-r1+s", "-s1+s", "-a1", "-At,r,s", "-d1", "-r1+s", "-r3+s", "-s1+s", "-s5+s", "-a1", "-At,r,s", "-o1+s", "-r1+s", "-s2+s", "-a1", "-At,r,s", "-q1+s", "-r-5+se", "-s-1+se", "-a1"),
+            mobilePriority = 2
+        ),
+        ByeDpiPreset(
+            id = "tspu_anti_16kb_heavy_2026",
+            title = "ТСПУ Анти-16КБ (Усиленный)",
+            desc = "Двойной TLSRec + Disorder -> Fake gosuslugi.ru TTL6 -> Fake MD5 -> OOB SNI-End",
+            args = listOf("-d1", "-r1+s", "-r3+s", "-s1+s", "-s3+s", "-a1", "-At,r,s", "-f-1", "-t6", "-n", "gosuslugi.ru", "-d1", "-r1+s", "-s1+s", "-a1", "-At,r,s", "-f-1", "-S", "-d1", "-r1+s", "-a1", "-At,r,s", "-o1", "-r-5+se", "-s-1+se", "-a1"),
             mobilePriority = 1
         ),
         ByeDpiPreset(
@@ -478,7 +520,7 @@ object NativeByeDpiEngine {
     fun sanitizeArgs(rawArgs: List<String>): List<String> {
         val safe = ArrayList<String>(rawArgs.size)
         var idx = 0
-        while (idx < rawArgs.size && safe.size < 40) {
+        while (idx < rawArgs.size && safe.size < 80) {
             val tok = rawArgs[idx].trim()
             if (tok == "-n") {
                 val next = rawArgs.getOrNull(idx + 1)?.trim().orEmpty()
@@ -955,7 +997,7 @@ object NativeByeDpiEngine {
             val nodeIp = realMediaNode?.let { NothingDpiProxy.resolveHostForProbe(it) }
 
             val allOrdered = orderedPresetsForNetwork(netType, AppSettings.getPresetForNetwork(netType))
-            val scanLimit = if (excludePresetId.isNullOrBlank()) 10 else 16
+            val scanLimit = if (excludePresetId.isNullOrBlank()) 16 else 22
             val candidates = (if (!excludePresetId.isNullOrBlank()) {
                 val others = allOrdered.filter { it.id != excludePresetId }
                 val excluded = allOrdered.filter { it.id == excludePresetId }
@@ -978,7 +1020,7 @@ object NativeByeDpiEngine {
             var partialWinner: CandidateEval? = null
             val doneCounter = AtomicInteger(0)
 
-            for (batch in candidates.chunked(2)) {
+            for (batch in candidates.chunked(4)) {
                 if (NothingDpiProxy.isVpnActive.value || AppSettings.dpiBypassMode.value == "off") {
                     return@withContext AutoPickResult(null, "Отменено (активен VPN или обход выключен)", false)
                 }
@@ -1006,16 +1048,16 @@ object NativeByeDpiEngine {
                                 }
                                 val autoCount = preset.args.count { it.startsWith("-A") || it.startsWith("--auto") }
                                 val tries = (autoCount + 1).coerceIn(1, 5)
-                                val ytRes = probeHttpsThroughSocks5(testPort, "www.youtube.com", ytIp, 4_200, tries)
+                                val ytRes = probeHttpsThroughSocks5(testPort, "www.youtube.com", ytIp, 3_600, tries)
                                 val imgRes = if (ytRes.ok) {
                                     probeHttpsThroughSocks5(
                                         proxyPort = testPort,
                                         host = "i.ytimg.com",
                                         resolvedIpv4 = imgIp,
-                                        timeoutMs = 5_200,
+                                        timeoutMs = 4_600,
                                         attempts = tries,
                                         path = "/vi/dQw4w9WgXcQ/sddefault.jpg",
-                                        minPayloadBytes = 20_480
+                                        minPayloadBytes = 24_576
                                     )
                                 } else {
                                     null

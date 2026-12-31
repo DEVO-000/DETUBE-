@@ -635,25 +635,22 @@ object NothingDpiProxy {
 
     fun reportVideoPlaybackStall() {
         if (activeMode != "native_byedpi" || _isVpnActive.value || loginBypassPaused) return
-        if (NativeByeDpiEngine.isStrategyLockedFresh()) {
-            NetworkClient.log("DPI: стратегия недавно подтверждена — пропуск перебора")
-            return
-        }
+        if (VideoDownloadManager.hasActiveDownloads()) return
         val probeHost = getSmartMediaProbeHost()
-        NetworkClient.log("DPI: видео не загрузилось на $probeHost — проверка обхода")
+        NetworkClient.log("DPI: видео не загрузилось на $probeHost — автоподбор обхода")
         onProxyConnectionFailure(probeHost, immediate = true)
     }
 
     private fun onProxyConnectionFailure(host: String, immediate: Boolean = false) {
         if (activeMode != "native_byedpi" || _isVpnActive.value || loginBypassPaused) return
-        if (!immediate && VideoDownloadManager.hasActiveDownloads()) return
+        if (VideoDownloadManager.hasActiveDownloads()) return
         if (!immediate && NativeByeDpiEngine.isStrategyLockedFresh()) return
         val fails = consecutiveFailures.incrementAndGet()
-        val threshold = 6
+        val threshold = 3
         if (!immediate && fails < threshold) return
         val now = System.currentTimeMillis()
         val prev = lastAutoHealAtMs.get()
-        if (now - prev < 120_000L) return
+        if (now - prev < 35_000L) return
         if (!lastAutoHealAtMs.compareAndSet(prev, now)) return
         consecutiveFailures.set(0)
 

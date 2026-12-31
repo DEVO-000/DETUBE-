@@ -14,9 +14,9 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
 object FastStartByteCache {
-    private const val MAX_CACHE_BYTES = 8 * 1024 * 1024
-    private const val ENTRY_TTL_MS = 25 * 60_000L
-    private const val MAX_CONCURRENT_PRELOADS = 2
+    private const val MAX_CACHE_BYTES = 20 * 1024 * 1024
+    private const val ENTRY_TTL_MS = 30 * 60_000L
+    private const val MAX_CONCURRENT_PRELOADS = 4
 
     data class CachedPrefix(
         val bytes: ByteArray,
@@ -39,7 +39,7 @@ object FastStartByteCache {
     }
 
     fun put(url: String, bytes: ByteArray, totalLength: Long = -1L) {
-        if (url.isBlank() || bytes.size < 16_384 || bytes.size > 1_048_576) return
+        if (url.isBlank() || bytes.size < 8_192 || bytes.size > 2_097_152) return
         val key = normalizeKey(url)
         val resolvedTotal = if (totalLength > 0L) totalLength else extractClen(key)
         synchronized(cache) {
@@ -94,7 +94,7 @@ object FastStartByteCache {
         targetBytes: Int,
         force: Boolean = false
     ): Boolean {
-        if (url.isBlank() || targetBytes < 16_384) return false
+        if (url.isBlank() || targetBytes < 8_192) return false
         if (url.contains("m3u8", ignoreCase = true) || url.contains("/hls", ignoreCase = true)) return false
         val key = normalizeKey(url)
         if (hasAtLeast(key, targetBytes - 4_096)) return true
@@ -105,16 +105,17 @@ object FastStartByteCache {
             val isGoogleVideo = key.contains("googlevideo.com", ignoreCase = true)
             val clen = extractClen(key)
             val clampedTarget = if (clen > 0L) minOf(targetBytes.toLong(), clen).toInt() else targetBytes
-            if (clampedTarget < 16_384) return false
+            if (clampedTarget < 8_192) return false
             val reqUrl = if (isGoogleVideo && !key.contains("range=", ignoreCase = true)) {
                 val sep = if (key.contains("?")) "&" else "?"
                 "${key}${sep}range=0-${clampedTarget - 1}"
             } else {
                 key
             }
+            val effectiveUa = InnerTubeFallback.resolveUserAgentForStreamUrl(key, userAgent)
             val rb = Request.Builder()
                 .url(reqUrl)
-                .header("User-Agent", userAgent)
+                .header("User-Agent", effectiveUa)
                 .header("Accept", "*/*")
                 .get()
             if (!isGoogleVideo) {
@@ -134,7 +135,7 @@ object FastStartByteCache {
                     out.write(buf, 0, n)
                 }
                 val bytes = out.toByteArray()
-                if (bytes.size >= 16_384) {
+                if (bytes.size >= 8_192) {
                     put(key, bytes, totalLen)
                     return true
                 }

@@ -221,6 +221,11 @@ fun NothingWatchedVideoCard(
     val cardInteraction = remember { MutableInteractionSource() }
     val isPressed by cardInteraction.collectIsPressedAsState()
     val isFocused by cardInteraction.collectIsFocusedAsState()
+    LaunchedEffect(isPressed, isFocused, resolvedQuickUrl) {
+        if ((isPressed || isFocused) && !resolvedQuickUrl.isNullOrBlank()) {
+            com.nothingtube.app.data.YouTubeRepository.prefetchStreamAsync(resolvedQuickUrl, urgent = true)
+        }
+    }
     val cardScale by animateFloatAsState(
         targetValue = when {
             isFocused && isTvCard -> 1.045f

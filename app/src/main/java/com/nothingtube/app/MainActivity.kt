@@ -1144,17 +1144,18 @@ private fun NothingTubeApp() {
         if (liteModeEnabled || activeVideo != null || feedListState.isScrollInProgress) return@LaunchedEffect
         val pool = if (extraFeedItems.isEmpty()) feedItems else feedItems + extraFeedItems
         if (pool.isEmpty()) return@LaunchedEffect
-        delay(250L)
+        delay(110L)
         val idx = feedListState.firstVisibleItemIndex.coerceIn(0, (pool.size - 1).coerceAtLeast(0))
         pool.getOrNull(idx)?.url?.let { YouTubeRepository.prefetchStreamAsync(it) }
-        if (AppSettings.isWifiConnected(context)) {
-            pool.getOrNull(idx + 1)?.url?.let { YouTubeRepository.prefetchStreamAsync(it) }
+        pool.getOrNull(idx + 1)?.url?.let { YouTubeRepository.prefetchStreamAsync(it) }
+        if (AppSettings.isWifiConnected(context) || NothingDpiProxy.isAnyTunnelActive()) {
+            pool.getOrNull(idx + 2)?.url?.let { YouTubeRepository.prefetchStreamAsync(it) }
         }
     }
     LaunchedEffect(searchItems, isSearchOpen, liteModeEnabled) {
         if (!isSearchOpen || liteModeEnabled || searchItems.isEmpty()) return@LaunchedEffect
-        delay(280L)
-        searchItems.take(2).forEach { YouTubeRepository.prefetchStreamAsync(it.url) }
+        delay(140L)
+        searchItems.take(3).forEach { YouTubeRepository.prefetchStreamAsync(it.url) }
     }
     LaunchedEffect(
         feedListState.isScrollInProgress,
@@ -4605,6 +4606,14 @@ private fun ErrorCard(
     onDiagnostics: () -> Unit
 ) {
     val dpiState by com.nothingtube.app.data.DpiAutoReconnect.state.collectAsState()
+    LaunchedEffect(message) {
+        if (NothingDpiProxy.isByeDpiOnlyActive() && !dpiState.isReconnecting) {
+            delay(450L)
+            if (NothingDpiProxy.isByeDpiOnlyActive()) {
+                com.nothingtube.app.data.DpiAutoReconnect.forceReconnectAndSwitchAsync()
+            }
+        }
+    }
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = NothingColors.Surface.copy(alpha = if (NothingColors.isLightTheme) 1f else 0.95f),
@@ -4612,13 +4621,22 @@ private fun ErrorCard(
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(18.dp)) {
-            Text(
-                text = if (dpiState.isReconnecting) "Подбираем рабочий обход" else "Не удалось загрузить ленту",
-                color = NothingColors.TextPrimary,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 17.sp,
-                letterSpacing = (-0.25).sp
-            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (dpiState.isReconnecting) {
+                    androidx.compose.material3.CircularProgressIndicator(
+                        color = Color(0xFFFFB300),
+                        strokeWidth = 2.2.dp,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Text(
+                    text = if (dpiState.isReconnecting) "Автопилот подбирает обход" else "Не удалось загрузить ленту",
+                    color = NothingColors.TextPrimary,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 17.sp,
+                    letterSpacing = (-0.25).sp
+                )
+            }
             Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = if (dpiState.isReconnecting && dpiState.statusText.isNotBlank()) dpiState.statusText else message,
@@ -4630,45 +4648,28 @@ private fun ErrorCard(
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(text = dpiState.statusText, color = Color(0xFF30D158), fontSize = 13.sp, fontWeight = FontWeight.Medium)
             }
-            Spacer(modifier = Modifier.height(16.dp))
-            Column(
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.fillMaxWidth()
+            Spacer(modifier = Modifier.height(14.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 NothingPillTag(
-                    text = if (dpiState.isReconnecting) "Подбираем обход..." else "Починить обход",
+                    text = "Повторить",
                     accent = true,
-                    onClick = { com.nothingtube.app.data.DpiAutoReconnect.forceReconnectAndSwitchAsync() }
+                    onClick = onRetry
                 )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(20.dp)
-                ) {
-                    Text(
-                        text = "Повторить",
-                        color = NothingColors.TextPrimary,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 14.sp,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable(onClick = onRetry)
-                            .padding(horizontal = 2.dp, vertical = 4.dp)
-                    )
-                    Text(
-                        text = "Настройки",
-                        color = NothingColors.TextSecondary,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 14.sp,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable(onClick = onDiagnostics)
-                            .padding(horizontal = 2.dp, vertical = 4.dp)
-                    )
-                }
+                Text(
+                    text = "Настройки",
+                    color = NothingColors.TextSecondary,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 14.sp,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onDiagnostics)
+                        .padding(horizontal = 4.dp, vertical = 6.dp)
+                )
             }
         }
     }
