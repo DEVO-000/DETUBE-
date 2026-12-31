@@ -133,6 +133,9 @@ internal data class PlayerAppSettings(
     val ambilightEnabled: Boolean = true,
     val ambilightIntensity: Float = 0.58f,
     val ambilightLiveMode: Boolean = true,
+    val ambilightMode: String = "video",
+    val ambilightReach: Float = 0.65f,
+    val ambilightBlur: Int = 32,
     val liteModeEnabled: Boolean = false,
     val miniPlayerStyle: String = "docked",
     val backgroundPlaybackEnabled: Boolean = false,
@@ -162,6 +165,9 @@ internal fun rememberPlayerAppSettings(): PlayerAppSettings {
     val ambilightEnabled by AppSettings.ambilightEnabled.collectAsState()
     val ambilightIntensity by AppSettings.ambilightIntensity.collectAsState()
     val ambilightLiveMode by AppSettings.ambilightLiveMode.collectAsState()
+    val ambilightMode by AppSettings.ambilightMode.collectAsState()
+    val ambilightReach by AppSettings.ambilightReach.collectAsState()
+    val ambilightBlur by AppSettings.ambilightBlur.collectAsState()
     val liteModeEnabled by AppSettings.liteModeEnabled.collectAsState()
     val miniPlayerStyle by AppSettings.miniPlayerStyle.collectAsState()
     val backgroundPlaybackEnabled by AppSettings.backgroundPlaybackEnabled.collectAsState()
@@ -188,6 +194,9 @@ internal fun rememberPlayerAppSettings(): PlayerAppSettings {
         ambilightEnabled = ambilightEnabled,
         ambilightIntensity = ambilightIntensity,
         ambilightLiveMode = ambilightLiveMode,
+        ambilightMode = ambilightMode,
+        ambilightReach = ambilightReach,
+        ambilightBlur = ambilightBlur,
         liteModeEnabled = liteModeEnabled,
         miniPlayerStyle = miniPlayerStyle,
         backgroundPlaybackEnabled = backgroundPlaybackEnabled,
@@ -374,8 +383,22 @@ internal fun PlayerPortraitFeedSection(
     val screenCfg = androidx.compose.ui.platform.LocalConfiguration.current
     val useNarrowScrollBar = screenCfg.screenWidthDp < 370 || screenCfg.fontScale > 1.12f
     val isLight = NothingColors.isLightTheme
-    val ytCardBg = if (isLight) Color(0xFFF1F1F6) else Color(0xCC1B1B20)
-    val ytSubtleBorder = if (isLight) Color(0xFFE0E0EA) else Color(0x16FFFFFF)
+    val ambOnNow by AppSettings.ambilightEnabled.collectAsState()
+    val ambModeNow by AppSettings.ambilightMode.collectAsState()
+    val uiPresetFeed by com.nothingtube.app.data.UiStyleManager.uiPreset.collectAsState()
+    val seamlessGlassCards = ambOnNow && ambModeNow == "video" && uiPresetFeed != "youtube"
+    val ytCardBg = when {
+        seamlessGlassCards && isLight -> Color(0xBAFFFFFF)
+        seamlessGlassCards -> Color(0x8A14161D)
+        isLight -> Color(0xFFF1F1F6)
+        else -> Color(0xCC1B1B20)
+    }
+    val ytSubtleBorder = when {
+        seamlessGlassCards && isLight -> Color(0x55FFFFFF)
+        seamlessGlassCards -> Color(0x28FFFFFF)
+        isLight -> Color(0xFFE0E0EA)
+        else -> Color(0x16FFFFFF)
+    }
 
     val firstPrefetchUrl = data.relatedItems.getOrNull(0)?.url
     val secondPrefetchUrl = data.relatedItems.getOrNull(1)?.url
@@ -585,7 +608,12 @@ internal fun PlayerPortraitFeedSection(
                 }
                 val expActiveBg = NothingColors.ButtonBg
                 val expActiveFg = NothingColors.ButtonFg
-                val deckBg = if (isLight) Color.White else Color(0xFF1C1D20)
+                val deckBg = when {
+                    seamlessGlassCards && isLight -> Color(0xBAFFFFFF)
+                    seamlessGlassCards -> Color(0x8A14161D)
+                    isLight -> Color.White
+                    else -> Color(0xFF1C1D20)
+                }
                 val deckWell = NothingColors.ButtonIdleBg
                 val idleIconColor = NothingColors.IconTint
                 val subFill by animateColorAsState(

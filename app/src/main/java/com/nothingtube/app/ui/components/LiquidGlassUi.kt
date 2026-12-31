@@ -123,7 +123,9 @@ fun CustomMainNavBar(
     }
     val isLight = NothingColors.isLightTheme
     val accentColor = rememberLiquidGlassAccentColor()
-    when (style) {
+    val savedNavStyle by AppSettings.navBarStyle.collectAsState()
+    val effectiveStyle = if (style == "liquid" && savedNavStyle == "glass") "glass" else style
+    when (effectiveStyle) {
         "youtube" -> {
             val bg = if (isLight) Color(0xFFFFFFFF) else Color(0xFF0F0F0F)
             val divCol = if (isLight) Color(0xFFE5E5E5) else Color(0x1EFFFFFF)
@@ -420,6 +422,16 @@ fun CustomMainNavBar(
                 }
             }
         }
+        "glass" -> {
+            LiquidGlassFloatingNavBar(
+                items = items,
+                activeTab = activeTab,
+                onSelectTab = onSelectTab,
+                modifier = modifier,
+                chatsBadgeCount = chatsBadgeCount,
+                minimized = minimized && !isTopBar
+            )
+        }
         else -> {
             ExpressivePillDockNavBar(
                 items = items,
@@ -456,15 +468,10 @@ fun ExpressivePillDockNavBar(
     val appLang by AppSettings.appLanguage.collectAsState()
     val activeBg = NothingColors.ButtonBg
     val activeFg = NothingColors.ButtonFg
-    val inactiveBg = if (NothingColors.isButtonsColored) {
-        NothingColors.ButtonBg.copy(alpha = if (isLight) 0.12f else 0.16f)
-    } else if (isLight) Color(0xFFF6F6F4) else Color(0xFF1B1C20)
+    val inactiveBg = if (isLight) Color(0xFFF2F2F0) else Color(0xFF1B1C20)
     val inactiveFg = if (NothingColors.accentIconsEnabled) {
         NothingColors.IconSecondaryTint
     } else if (isLight) Color(0xFF5B5D66) else Color(0xFF93969F)
-    val inactiveBorder = if (NothingColors.isButtonsColored) {
-        BorderStroke(0.7.dp, NothingColors.ButtonBg.copy(alpha = 0.35f))
-    } else if (isLight) BorderStroke(0.7.dp, Color(0xFFE2E2DE)) else BorderStroke(0.5.dp, Color(0xFF28292E))
     val compactSlot = items.size >= 6
     val tileHeight = if (compactSlot) 48.dp else 52.dp
     val inactiveWidth = if (compactSlot) 44.dp else 50.dp
@@ -533,8 +540,8 @@ fun ExpressivePillDockNavBar(
             Surface(
                 shape = shape,
                 color = if (selected) activeBg else inactiveBg,
-                border = if (selected) null else inactiveBorder,
-                shadowElevation = if (selected) 8.dp else 3.dp,
+                border = null,
+                shadowElevation = 0.dp,
                 modifier = Modifier
                     .height(tileHeight)
                     .then(if (selected) Modifier else Modifier.width(inactiveWidth))
@@ -600,7 +607,8 @@ fun LiquidGlassFloatingNavBar(
     val currentActiveTab by rememberUpdatedState(activeTab)
     val liteMode by AppSettings.liteModeEnabled.collectAsState()
     val isLight = NothingColors.isLightTheme
-    val accentColor = rememberLiquidGlassAccentColor()
+    val baseAccent = rememberLiquidGlassAccentColor()
+    val accentColor = if (NothingColors.isButtonsColored) NothingColors.ButtonBg else baseAccent
     val count = items.size.coerceAtLeast(1)
     val selectedIdx = items.indexOfFirst { it.first == activeTab }.coerceAtLeast(0)
 
@@ -824,16 +832,6 @@ fun LiquidGlassFloatingNavBar(
                         }
                         .clip(CircleShape)
                         .background(Brush.verticalGradient(listOf(glassFillTop, glassFillBottom)))
-                        .border(
-                            0.95.dp,
-                            Brush.verticalGradient(
-                                listOf(
-                                    if (isHoldingDrag) Color.White.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.52f),
-                                    if (isHoldingDrag) accentColor else glassRim
-                                )
-                            ),
-                            CircleShape
-                        )
                 )
             }
 
@@ -864,17 +862,7 @@ fun LiquidGlassFloatingNavBar(
                             .weight(1f)
                             .fillMaxHeight()
                     ) {
-                        if (glowAlpha > 0.02f && !liteMode) {
-                            Canvas(modifier = Modifier.size(34.dp)) {
-                                drawCircle(
-                                    brush = Brush.radialGradient(
-                                        colors = listOf(accentColor.copy(alpha = 0.30f * glowAlpha), Color.Transparent),
-                                        center = Offset(size.width / 2f, size.height / 2f),
-                                        radius = size.minDimension / 2f
-                                    )
-                                )
-                            }
-                        }
+
                         Box(
                             modifier = Modifier.graphicsLayer {
                                 scaleX = itemScale

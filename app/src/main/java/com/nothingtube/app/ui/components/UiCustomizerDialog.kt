@@ -973,11 +973,19 @@ fun UiCustomizerDialog(
                                 )
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                                     ChoiceChipButton(
-                                        text = "Liquid Glass",
+                                        text = "Стеклянное",
+                                        selected = navBarStyle == "glass",
+                                        onClick = { AppSettings.setNavBarStyle("glass") },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    ChoiceChipButton(
+                                        text = "Обычное",
                                         selected = navBarStyle == "liquid",
                                         onClick = { AppSettings.setNavBarStyle("liquid") },
                                         modifier = Modifier.weight(1f)
                                     )
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                                     ChoiceChipButton(
                                         text = "Во всю шир.",
                                         selected = navBarStyle == "dock",

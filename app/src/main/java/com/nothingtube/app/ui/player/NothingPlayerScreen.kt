@@ -3694,6 +3694,10 @@ fun NothingPlayerScreen(
                 enabled = appCfg.ambilightEnabled,
                 intensity = appCfg.ambilightIntensity,
                 liveCapture = appCfg.ambilightLiveMode && !appCfg.liteModeEnabled,
+                mode = appCfg.ambilightMode,
+                reach = appCfg.ambilightReach,
+                blurDp = appCfg.ambilightBlur,
+                topInsetPx = with(densityLocal) { portraitTopSafeDp.toPx() },
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
@@ -3860,11 +3864,12 @@ fun NothingPlayerScreen(
             }
         ) {
             if (!isFullscreen && !compactMini && !inPip) {
+                val seamlessTopAmbient = !isYtUiMode && appCfg.ambilightEnabled && appCfg.ambilightMode == "video"
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(portraitTopSafeDp)
-                        .background(Color.Black)
+                        .background(if (seamlessTopAmbient) Color.Transparent else Color.Black)
                 )
             }
             val nonFullMaxHeight = if (screenOrientation == Configuration.ORIENTATION_LANDSCAPE) {

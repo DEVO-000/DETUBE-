@@ -86,6 +86,9 @@ object AppSettings {
     private const val KEY_AMBILIGHT_ENABLED = "ui_ambilight_enabled"
     private const val KEY_AMBILIGHT_INTENSITY = "ui_ambilight_intensity"
     private const val KEY_AMBILIGHT_LIVE = "ui_ambilight_live"
+    private const val KEY_AMBILIGHT_MODE = "ui_ambilight_mode"
+    private const val KEY_AMBILIGHT_REACH = "ui_ambilight_reach"
+    private const val KEY_AMBILIGHT_BLUR = "ui_ambilight_blur"
     private const val KEY_TOP_GLOW_ENABLED = "ui_top_glow_enabled"
     private const val KEY_WALLPAPER_PATH = "ui_wallpaper_path"
     private const val KEY_WALLPAPER_DIM = "ui_wallpaper_dim"
@@ -362,6 +365,15 @@ object AppSettings {
     private val _ambilightLiveMode = MutableStateFlow(true)
     val ambilightLiveMode: StateFlow<Boolean> = _ambilightLiveMode.asStateFlow()
 
+    private val _ambilightMode = MutableStateFlow("video")
+    val ambilightMode: StateFlow<String> = _ambilightMode.asStateFlow()
+
+    private val _ambilightReach = MutableStateFlow(0.65f)
+    val ambilightReach: StateFlow<Float> = _ambilightReach.asStateFlow()
+
+    private val _ambilightBlur = MutableStateFlow(32)
+    val ambilightBlur: StateFlow<Int> = _ambilightBlur.asStateFlow()
+
     private val _topGlowEnabled = MutableStateFlow(true)
     val topGlowEnabled: StateFlow<Boolean> = _topGlowEnabled.asStateFlow()
 
@@ -543,7 +555,7 @@ object AppSettings {
             val pos = sp.getString(KEY_NAV_BAR_POSITION, "bottom") ?: "bottom"
             _navBarPosition.value = if (pos in listOf("bottom", "top")) pos else "bottom"
             val style = sp.getString(KEY_NAV_BAR_STYLE, "liquid") ?: "liquid"
-            _navBarStyle.value = if (style in listOf("liquid", "dock", "compact")) style else "liquid"
+            _navBarStyle.value = if (style in listOf("liquid", "glass", "dock", "compact")) style else "liquid"
             val corner = sp.getString(KEY_MINI_PLAYER_CORNER, "bottom_end") ?: "bottom_end"
             _miniPlayerCorner.value = if (corner in listOf("bottom_end", "bottom_start", "top_end", "top_start")) corner else "bottom_end"
             _compactFeedCards.value = sp.getBoolean(KEY_COMPACT_FEED_CARDS, false)
@@ -630,6 +642,10 @@ object AppSettings {
             _ambilightEnabled.value = sp.getBoolean(KEY_AMBILIGHT_ENABLED, true)
             _ambilightIntensity.value = sp.getFloat(KEY_AMBILIGHT_INTENSITY, 0.58f).coerceIn(0.15f, 1.0f)
             _ambilightLiveMode.value = sp.getBoolean(KEY_AMBILIGHT_LIVE, true)
+            val savedAmbMode = sp.getString(KEY_AMBILIGHT_MODE, "video") ?: "video"
+            _ambilightMode.value = if (savedAmbMode in listOf("video", "glow")) savedAmbMode else "video"
+            _ambilightReach.value = sp.getFloat(KEY_AMBILIGHT_REACH, 0.65f).coerceIn(0.25f, 1.0f)
+            _ambilightBlur.value = sp.getInt(KEY_AMBILIGHT_BLUR, 32).coerceIn(10, 64)
             _topGlowEnabled.value = sp.getBoolean(KEY_TOP_GLOW_ENABLED, true)
             _wallpaperPath.value = sp.getString(KEY_WALLPAPER_PATH, "") ?: ""
             _wallpaperDim.value = sp.getFloat(KEY_WALLPAPER_DIM, 0.68f).coerceIn(0.25f, 0.92f)
@@ -975,6 +991,24 @@ object AppSettings {
         prefs?.edit()?.putBoolean(KEY_AMBILIGHT_LIVE, live)?.apply()
     }
 
+    fun setAmbilightMode(mode: String) {
+        val safe = if (mode in listOf("video", "glow")) mode else "video"
+        _ambilightMode.value = safe
+        prefs?.edit()?.putString(KEY_AMBILIGHT_MODE, safe)?.apply()
+    }
+
+    fun setAmbilightReach(reach: Float) {
+        val safe = reach.coerceIn(0.25f, 1.0f)
+        _ambilightReach.value = safe
+        prefs?.edit()?.putFloat(KEY_AMBILIGHT_REACH, safe)?.apply()
+    }
+
+    fun setAmbilightBlur(blurDp: Int) {
+        val safe = blurDp.coerceIn(10, 64)
+        _ambilightBlur.value = safe
+        prefs?.edit()?.putInt(KEY_AMBILIGHT_BLUR, safe)?.apply()
+    }
+
     fun setTopGlowEnabled(enabled: Boolean) {
         _topGlowEnabled.value = enabled
         prefs?.edit()?.putBoolean(KEY_TOP_GLOW_ENABLED, enabled)?.apply()
@@ -1304,7 +1338,7 @@ object AppSettings {
     }
 
     fun setNavBarStyle(style: String) {
-        val safe = if (style in listOf("liquid", "dock", "compact")) style else "liquid"
+        val safe = if (style in listOf("liquid", "glass", "dock", "compact")) style else "liquid"
         _navBarStyle.value = safe
         prefs?.edit()?.putString(KEY_NAV_BAR_STYLE, safe)?.apply()
     }
@@ -1458,6 +1492,9 @@ object AppSettings {
         setAmbilightEnabled(true)
         setAmbilightIntensity(0.58f)
         setAmbilightLiveMode(true)
+        setAmbilightMode("video")
+        setAmbilightReach(0.65f)
+        setAmbilightBlur(32)
         setTopGlowEnabled(true)
         setMiniPlayerStyle("docked")
         setLiteModeEnabled(false)
@@ -1577,6 +1614,9 @@ object AppSettings {
             put(KEY_AMBILIGHT_ENABLED, _ambilightEnabled.value)
             put(KEY_AMBILIGHT_INTENSITY, _ambilightIntensity.value.toDouble())
             put(KEY_AMBILIGHT_LIVE, _ambilightLiveMode.value)
+            put(KEY_AMBILIGHT_MODE, _ambilightMode.value)
+            put(KEY_AMBILIGHT_REACH, _ambilightReach.value.toDouble())
+            put(KEY_AMBILIGHT_BLUR, _ambilightBlur.value)
             put(KEY_TOP_GLOW_ENABLED, _topGlowEnabled.value)
             put(KEY_WALLPAPER_DIM, _wallpaperDim.value.toDouble())
             put(KEY_LITE_MODE, _liteModeEnabled.value)
@@ -1735,6 +1775,9 @@ object AppSettings {
             if (s.has(KEY_AMBILIGHT_ENABLED)) { setAmbilightEnabled(s.optBoolean(KEY_AMBILIGHT_ENABLED, true)); count++ }
             if (s.has(KEY_AMBILIGHT_INTENSITY)) { setAmbilightIntensity(s.optDouble(KEY_AMBILIGHT_INTENSITY, 0.58).toFloat()); count++ }
             if (s.has(KEY_AMBILIGHT_LIVE)) { setAmbilightLiveMode(s.optBoolean(KEY_AMBILIGHT_LIVE, true)); count++ }
+            if (s.has(KEY_AMBILIGHT_MODE)) { setAmbilightMode(s.optString(KEY_AMBILIGHT_MODE, "video")); count++ }
+            if (s.has(KEY_AMBILIGHT_REACH)) { setAmbilightReach(s.optDouble(KEY_AMBILIGHT_REACH, 0.65).toFloat()); count++ }
+            if (s.has(KEY_AMBILIGHT_BLUR)) { setAmbilightBlur(s.optInt(KEY_AMBILIGHT_BLUR, 32)); count++ }
             if (s.has(KEY_TOP_GLOW_ENABLED)) { setTopGlowEnabled(s.optBoolean(KEY_TOP_GLOW_ENABLED, true)); count++ }
             if (s.has(KEY_WALLPAPER_DIM)) { setWallpaperDim(s.optDouble(KEY_WALLPAPER_DIM, 0.68).toFloat()); count++ }
             if (s.has(KEY_LITE_MODE)) { setLiteModeEnabled(s.optBoolean(KEY_LITE_MODE, false)); count++ }

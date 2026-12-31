@@ -511,13 +511,13 @@ private fun MiniNavBarPreview(
                 }
             }
         }
-        else -> {
+        "glass" -> {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = modifier
                     .clip(CircleShape)
-                    .background(bg)
+                    .background(bg.copy(alpha = 0.82f))
                     .border(0.8.dp, border, CircleShape)
                     .padding(horizontal = 6.dp, vertical = 3.dp)
             ) {
@@ -527,10 +527,28 @@ private fun MiniNavBarPreview(
                         modifier = Modifier
                             .clip(CircleShape)
                             .background(if (i == 0) accent.copy(alpha = 0.28f) else Color.Transparent)
-                            .border(if (i == 0) 0.7.dp else 0.dp, if (i == 0) accent.copy(alpha = 0.65f) else Color.Transparent, CircleShape)
                             .padding(horizontal = 8.dp, vertical = 3.dp)
                     ) {
                         Icon(ic, contentDescription = null, tint = if (i == 0) (if (isLight) accent else Color.White) else Color(0xFF888896), modifier = Modifier.size(12.dp))
+                    }
+                }
+            }
+        }
+        else -> {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+            ) {
+                icons.forEachIndexed { i, ic ->
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .clip(if (i == 0) CircleShape else RoundedCornerShape(7.dp))
+                            .background(if (i == 0) accent else bg)
+                            .padding(horizontal = if (i == 0) 9.dp else 5.dp, vertical = 4.dp)
+                    ) {
+                        Icon(ic, contentDescription = null, tint = if (i == 0) Color.White else Color(0xFF888896), modifier = Modifier.size(11.dp))
                     }
                 }
             }

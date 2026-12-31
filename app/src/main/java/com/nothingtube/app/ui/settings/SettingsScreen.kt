@@ -606,6 +606,10 @@ fun SettingsScreen(
                 val ambEnabled by AppSettings.ambilightEnabled.collectAsState()
                 val ambIntensity by AppSettings.ambilightIntensity.collectAsState()
                 val ambLive by AppSettings.ambilightLiveMode.collectAsState()
+                val ambMode by AppSettings.ambilightMode.collectAsState()
+                val ambReach by AppSettings.ambilightReach.collectAsState()
+                val ambBlur by AppSettings.ambilightBlur.collectAsState()
+                val navBarStylePref by AppSettings.navBarStyle.collectAsState()
                 val miniStyle by AppSettings.miniPlayerStyle.collectAsState()
                 val compactCards by AppSettings.compactFeedCards.collectAsState()
                 val newYearMode by AppSettings.newYearModeEnabled.collectAsState()
@@ -647,6 +651,19 @@ fun SettingsScreen(
                                         selectedId = themeMode,
                                         onSelect = { AppSettings.setThemeMode(it) }
                                     )
+                                    if (!isYtMode) {
+                                        Text("Нижнее меню", color = secondaryFg, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                                        SmoothSegmentedControl(
+                                            options = listOf("liquid" to "Обычное", "glass" to "Стеклянное"),
+                                            selectedId = if (navBarStylePref == "glass") "glass" else "liquid",
+                                            onSelect = {
+                                                AppSettings.setNavBarStyle(it)
+                                                if (uiPreset == "custom" && customNav != "liquid") {
+                                                    UiStyleManager.setCustomNavStyle("liquid")
+                                                }
+                                            }
+                                        )
+                                    }
                                 }
                                 if (!com.nothingtube.app.BuildConfig.IS_TV_BUILD) {
                                     Text("Режим ТВ (пульт D-Pad)", color = secondaryFg, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
@@ -826,7 +843,7 @@ fun SettingsScreen(
                                 isLight = isLight,
                                 feedStyle = customFeed,
                                 compactCards = compactCards,
-                                navStyle = customNav,
+                                navStyle = if (customNav == "liquid" && navBarStylePref == "glass") "glass" else customNav,
                                 showDotGrid = customDots,
                                 avatarShape = avatarShape,
                                 ambEnabled = ambEnabled,
@@ -853,14 +870,20 @@ fun SettingsScreen(
                                     Spacer(modifier = Modifier.height(2.dp))
                                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                         Text("Стиль нижней панели", color = primaryFg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                                        Text("Expressive — отдельные плитки с белой капсулой активной вкладки", color = secondaryFg, fontSize = 11.5.sp)
+                                        Text("Выбери обычную панель или стеклянную Liquid Glass", color = secondaryFg, fontSize = 11.5.sp)
                                     }
                                     SmoothSegmentedControl(
-                                        options = listOf("liquid" to "Expressive", "dock" to "Док", "compact" to "Компакт", "youtube" to "YouTube"),
-                                        selectedId = customNav,
+                                        options = listOf("liquid" to "Обычное", "glass" to "Стекло", "dock" to "Док", "compact" to "Компакт"),
+                                        selectedId = if (customNav == "liquid" && navBarStylePref == "glass") "glass" else customNav,
                                         onSelect = {
-                                            UiStyleManager.setCustomNavStyle(it)
-                                            if (uiPreset != "custom") UiStyleManager.setUiPreset("custom")
+                                            if (it == "glass") {
+                                                AppSettings.setNavBarStyle("glass")
+                                                UiStyleManager.setCustomNavStyle("liquid")
+                                            } else {
+                                                AppSettings.setNavBarStyle(it)
+                                                UiStyleManager.setCustomNavStyle(it)
+                                                if (it != "liquid" && uiPreset != "custom") UiStyleManager.setUiPreset("custom")
+                                            }
                                         }
                                     )
                                 }
@@ -1035,20 +1058,41 @@ fun SettingsScreen(
                                     }
                                 }
                                 AdaptiveDivider(isYtMode, isLight, indented = false)
-                                AdaptiveSwitchRow("Подсветка Ambilight", "Мягкое свечение вокруг видео", ambEnabled, primaryFg, secondaryFg, switchAccent) {
+                                AdaptiveSwitchRow("Амбиент-свет (Ambilight)", "Кадр видео плавно уходит за края плеера без шва и рамки", ambEnabled, primaryFg, secondaryFg, switchAccent) {
                                     previewMode = "player"
                                     AppSettings.setAmbilightEnabled(it)
                                 }
                                 AnimatedVisibility(visible = ambEnabled, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
                                     Column {
                                         AdaptiveDivider(isYtMode, isLight, indented = false)
-                                        AdaptiveSwitchRow("Живые кадры Ambilight", "Переливание в реальном времени", ambLive, primaryFg, secondaryFg, switchAccent) { AppSettings.setAmbilightLiveMode(it) }
-                                        Column(modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 8.dp)) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                                            Text("Режим амбиента", color = secondaryFg, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                                            SmoothSegmentedControl(
+                                                options = listOf("video" to "Видео продолжается", "glow" to "Просто свечение"),
+                                                selectedId = ambMode,
+                                                onSelect = { AppSettings.setAmbilightMode(it) }
+                                            )
+                                        }
+                                        AdaptiveDivider(isYtMode, isLight, indented = false)
+                                        AdaptiveSwitchRow("Живые кадры в реальном времени", "Подсветка плавно повторяет движение в видео", ambLive, primaryFg, secondaryFg, switchAccent) { AppSettings.setAmbilightLiveMode(it) }
+                                        Column(modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 10.dp)) {
                                             Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                                                Text("Яркость подсветки", color = secondaryFg, fontSize = 12.5.sp)
-                                                Text("${(ambIntensity * 100f).roundToInt()}%", color = primaryFg, fontSize = 12.5.sp)
+                                                Text("Яркость", color = secondaryFg, fontSize = 12.5.sp)
+                                                Text("${(ambIntensity * 100f).roundToInt()}%", color = primaryFg, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
                                             }
                                             Slider(value = ambIntensity, onValueChange = { AppSettings.setAmbilightIntensity(it) }, valueRange = 0.15f..1.0f, colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = switchAccent, inactiveTrackColor = if (isLight) Color(0xFFE0E0E8) else Color(0xFF2C2C34)))
+                                            Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                                                Text("Как далеко тянется", color = secondaryFg, fontSize = 12.5.sp)
+                                                Text("${(ambReach * 100f).roundToInt()}%", color = primaryFg, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                                            }
+                                            Slider(value = ambReach, onValueChange = { AppSettings.setAmbilightReach(it) }, valueRange = 0.25f..1.0f, colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = switchAccent, inactiveTrackColor = if (isLight) Color(0xFFE0E0E8) else Color(0xFF2C2C34)))
+                                            if (ambMode == "video") {
+                                                Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                                                    Text("Размытие", color = secondaryFg, fontSize = 12.5.sp)
+                                                    Text("${ambBlur}dp", color = primaryFg, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                                                }
+                                                Slider(value = ambBlur.toFloat(), onValueChange = { AppSettings.setAmbilightBlur(it.roundToInt()) }, valueRange = 10f..64f, colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = switchAccent, inactiveTrackColor = if (isLight) Color(0xFFE0E0E8) else Color(0xFF2C2C34)))
+                                            }
                                         }
                                     }
                                 }
@@ -2596,12 +2640,12 @@ private fun AdaptiveNavRow(
                 modifier = Modifier
                     .size(36.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(if (isLight) Color(0xFFE9E9E6) else Color(0xFF25262A))
+                    .background(NothingColors.ButtonIdleBg)
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = if (isLight) Color(0xFF191A1D) else Color(0xFFE4E5E9),
+                    tint = NothingColors.IconTint,
                     modifier = Modifier.size(19.dp)
                 )
             }
@@ -2680,16 +2724,16 @@ private fun AdaptiveActionRow(title: String, subtitle: String, actionLabel: Stri
 
 @Composable
 private fun AdaptiveChip(label: String, selected: Boolean, accent: Color, isLight: Boolean, isYtMode: Boolean, onClick: () -> Unit) {
-    val accentBtns by AppSettings.accentButtonsEnabled.collectAsState()
     val bg = when {
-        selected && accentBtns && !isYtMode -> accent
+        selected && !isYtMode -> NothingColors.ButtonBg
         selected && isLight -> Color(0xFF141518)
         selected -> Color(0xFFFFFFFF)
+        !isYtMode && NothingColors.isButtonsColored -> NothingColors.ButtonIdleBg
         isLight -> Color(0xFFE9E9E6)
         else -> Color(0xFF25262A)
     }
     val fg = when {
-        selected && accentBtns && !isYtMode -> if (accent.luminance() > 0.62f) Color(0xFF121316) else Color.White
+        selected && !isYtMode -> NothingColors.ButtonFg
         selected && isLight -> Color(0xFFFFFFFF)
         selected -> Color(0xFF121316)
         isLight -> Color(0xFF1C1D20)
@@ -3046,23 +3090,23 @@ private fun ExpressiveProfileTopBar(
                     modifier = Modifier
                         .size(38.dp)
                         .clip(CircleShape)
-                        .background(btnBg)
+                        .background(NothingColors.ButtonIdleBg)
                         .bounceClickable(scaleDown = 0.92f, onClick = onClickCustomize)
                 ) {
-                    Icon(Icons.Rounded.Tune, contentDescription = "Панели", tint = primaryFg, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.Tune, contentDescription = "Панели", tint = NothingColors.IconTint, modifier = Modifier.size(18.dp))
                 }
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .size(38.dp)
                         .clip(CircleShape)
-                        .background(if (searchActive) primaryFg else btnBg)
+                        .background(if (searchActive) NothingColors.ButtonBg else NothingColors.ButtonIdleBg)
                         .bounceClickable(scaleDown = 0.92f, onClick = onToggleSearch)
                 ) {
                     Icon(
                         imageVector = if (searchActive) Icons.Rounded.Close else Icons.Rounded.Search,
                         contentDescription = "Поиск",
-                        tint = if (searchActive) (if (isLight) Color.White else Color(0xFF121316)) else primaryFg,
+                        tint = if (searchActive) NothingColors.ButtonFg else NothingColors.IconTint,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -3089,7 +3133,7 @@ private fun ExpressiveSettingsTileCard(
 ) {
     val shape = RoundedCornerShape(22.dp)
     val cardBg = if (item.isLight) Color(0xFFFFFFFF) else Color(0xFF1C1D20)
-    val iconWell = if (item.isLight) Color(0xFFE9E9E6) else Color(0xFF2B2D31)
+    val iconWell = NothingColors.ButtonIdleBg
     val fg = if (item.isLight) Color(0xFF121316) else Color(0xFFF2F3F5)
     Surface(
         shape = shape,
@@ -3119,7 +3163,7 @@ private fun ExpressiveSettingsTileCard(
                     Icon(
                         imageVector = item.icon,
                         contentDescription = item.title,
-                        tint = fg,
+                        tint = NothingColors.IconTint,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -3156,19 +3200,9 @@ private fun SmoothSegmentedControl(
     onSelect: (String) -> Unit
 ) {
     val isLight = NothingColors.isLightTheme
-    val accentBtns by AppSettings.accentButtonsEnabled.collectAsState()
-    val liveAccent = rememberLiquidGlassAccentColor()
     val trackBg = if (isLight) Color(0xFFE9E9E6) else Color(0xFF25262A)
-    val activeBg = when {
-        accentBtns -> liveAccent
-        isLight -> Color(0xFF141518)
-        else -> Color(0xFFFFFFFF)
-    }
-    val activeFg = when {
-        accentBtns -> if (liveAccent.luminance() > 0.62f) Color(0xFF121316) else Color.White
-        isLight -> Color(0xFFFFFFFF)
-        else -> Color(0xFF121316)
-    }
+    val activeBg = NothingColors.ButtonBg
+    val activeFg = NothingColors.ButtonFg
     val inactiveFg = if (isLight) Color(0xFF4B4D54) else Color(0xFFA8ABB3)
     Row(
         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -3389,6 +3423,31 @@ private fun ExpressiveAppearancePreviewCard(
                                     ) {
                                         listOf(Icons.Rounded.PlayArrow, Icons.Rounded.ChatBubbleOutline, Icons.Rounded.Download, Icons.Rounded.Person, Icons.Rounded.Tune).forEachIndexed { i, ic ->
                                             Icon(ic, contentDescription = null, tint = if (i == 0) ink else sub, modifier = Modifier.size(13.dp))
+                                        }
+                                    }
+                                }
+                                "glass" -> {
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxWidth()) {
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(surfaceBg.copy(alpha = 0.78f))
+                                                .border(0.7.dp, Color(0x38FFFFFF), CircleShape)
+                                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                                        ) {
+                                            listOf(Icons.Rounded.PlayArrow, Icons.Rounded.ChatBubbleOutline, Icons.Rounded.Download, Icons.Rounded.Person, Icons.Rounded.Tune).forEachIndexed { i, ic ->
+                                                Box(
+                                                    contentAlignment = Alignment.Center,
+                                                    modifier = Modifier
+                                                        .clip(CircleShape)
+                                                        .background(if (i == 0) accentColor.copy(alpha = 0.28f) else Color.Transparent)
+                                                        .padding(horizontal = 7.dp, vertical = 3.dp)
+                                                ) {
+                                                    Icon(ic, contentDescription = null, tint = if (i == 0) Color.White else sub, modifier = Modifier.size(12.dp))
+                                                }
+                                            }
                                         }
                                     }
                                 }
