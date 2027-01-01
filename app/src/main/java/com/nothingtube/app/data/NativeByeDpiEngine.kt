@@ -50,7 +50,7 @@ data class AutoPickResult(
 object NativeByeDpiEngine {
     private const val SCORE_PREFS = "nothingtube_dpi_scores_v1"
     private const val KEY_MIGRATION_VER = "_dpi_migration_ver"
-    private const val CURRENT_MIGRATION_VER = 7
+    private const val CURRENT_MIGRATION_VER = 8
     private val watchdogScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     @Volatile private var scorePrefs: SharedPreferences? = null
@@ -69,7 +69,7 @@ object NativeByeDpiEngine {
             if (savedVer < CURRENT_MIGRATION_VER) {
                 scoreCache.clear()
                 sp.edit().clear().putInt(KEY_MIGRATION_VER, CURRENT_MIGRATION_VER).apply()
-                val bestId = presets.firstOrNull { it.id == "pq_tls13_universal_2026" }?.id ?: presets.first().id
+                val bestId = presets.firstOrNull { it.id == "universal_2026_cascade" }?.id ?: presets.first().id
                 if (AppSettings.nativeDpiPresetWifi.value != "custom") {
                     AppSettings.setPresetForNetwork("wifi", bestId, triggerRestart = false)
                 }
@@ -185,24 +185,48 @@ object NativeByeDpiEngine {
     }
 
     fun getPresetScore(netType: String, presetId: String): Int {
-        return scoreCache["${netType}_$presetId"] ?: 0
+        val scopedKey = "${NothingDpiProxy.currentNetworkKey()}_$presetId"
+        return scoreCache[scopedKey] ?: scoreCache["${netType}_$presetId"] ?: 0
     }
 
     fun recordPresetOutcome(netType: String, presetId: String?, ok: Boolean) {
         if (presetId.isNullOrBlank() || presetId == "custom") return
-        val key = "${netType}_$presetId"
-        val cur = scoreCache[key] ?: 0
-        val next = if (ok) (cur + 3).coerceAtMost(30) else (cur - 4).coerceAtLeast(-20)
-        scoreCache[key] = next
-        scorePrefs?.edit()?.putInt(key, next)?.apply()
+        val netKey = NothingDpiProxy.currentNetworkKey()
+        val scopedKey = "${netKey}_$presetId"
+        val fallbackKey = "${netType}_$presetId"
+        val curScoped = scoreCache[scopedKey] ?: 0
+        val nextScoped = if (ok) (curScoped + 4).coerceAtMost(32) else (curScoped - 5).coerceAtLeast(-24)
+        scoreCache[scopedKey] = nextScoped
+        val ed = scorePrefs?.edit()?.putInt(scopedKey, nextScoped)
+        if (scopedKey != fallbackKey) {
+            val curBase = scoreCache[fallbackKey] ?: 0
+            val nextBase = if (ok) (curBase + 2).coerceAtMost(24) else (curBase - 3).coerceAtLeast(-18)
+            scoreCache[fallbackKey] = nextBase
+            ed?.putInt(fallbackKey, nextBase)
+        }
+        ed?.apply()
     }
 
     private val builtInPresets: List<ByeDpiPreset> = listOf(
         ByeDpiPreset(
             id = "universal_2026_cascade",
             title = "Универсал 2026 (Все сети)",
-            desc = "TLSRec+Split SNI -> Disorder -> OOB -> DisOOB -> Fake ya.ru TTL4",
-            args = listOf("-r1+s", "-s1+s", "-s3+s", "-a1", "-At,r,s", "-d1", "-r1+s", "-s1+s", "-a1", "-At,r,s", "-o1", "-r1+s", "-s2+s", "-a1", "-At,r,s", "-q1+s", "-r-5+se", "-s-1+se", "-a1", "-At,r,s", "-f-1", "-t4", "-n", "ya.ru", "-r1+s", "-s1+s", "-d1", "-a1"),
+            desc = "Строгий каскад без split-cancel: TLSRec+Split -> Disorder+SNI -> OOB -> Fake ya.ru TTL4",
+            args = listOf("-r1+s", "-s1+s", "-s3+s", "-a1", "-At,r,s", "-r1+s", "-d1", "-s1+s", "-s4+s", "-a1", "-At,r,s", "-r1+s", "-o1", "-s2+s", "-a1", "-At,r,s", "-r1+s", "-f1", "-t4", "-n", "ya.ru", "-d2", "-s1+s", "-a1"),
+            mobilePriority = 1
+        ),
+        ByeDpiPreset(
+            id = "tcp_buf_sni_2026",
+            title = "TCP-Буфер + SNI Анти-16КБ",
+            desc = "Мелкий TCP-буфер 1024Б + Disorder + многослойный срез SNI (против ТСПУ на 4G/Wi-Fi)",
+            args = listOf("-b1024", "-r1+s", "-r3+s", "-d1", "-s1+s", "-s4+s", "-a1", "-At,r,s", "-b1024", "-r1+s", "-o1", "-s2+s", "-s6+s", "-a1", "-At,r,s", "-b2048", "-r1+s", "-f1", "-t5", "-n", "ya.ru", "-s1+s", "-a1"),
+            mobilePriority = 1
+        ),
+        ByeDpiPreset(
+            id = "fake_ya_ordered_2026",
+            title = "Fake Белый SNI (Чистый)",
+            desc = "Фейк в начале пакета (ya.ru TTL4 / vk.com TTL5 / max.ru TTL6) + Disorder + срез SNI",
+            args = listOf("-r1+s", "-f1", "-t4", "-n", "ya.ru", "-d2", "-s1+s", "-a1", "-At,r,s", "-r1+s", "-f1", "-t5", "-n", "vk.com", "-d2", "-s2+s", "-a1", "-At,r,s", "-r1+s", "-f1", "-t6", "-n", "max.ru", "-o2", "-s1+s", "-a1"),
             mobilePriority = 1
         ),
         ByeDpiPreset(
@@ -540,7 +564,116 @@ object NativeByeDpiEngine {
                 idx++
             }
         }
-        return safe
+        return normalizeDesyncOrder(safe)
+    }
+
+    private data class TcpDesyncOp(
+        val flag: String,
+        val offset: Int,
+        val step: String,
+        val anchor: String,
+        val bucket: Int
+    )
+
+    private val tcpDesyncRegex = Regex("^-(s|d|o|q|f)(-?[0-9]{1,4})((?::[0-9]{1,3}:[0-9]{1,3})?)((?:\\+[a-z]{1,4})?)$")
+
+    private fun normalizeDesyncOrder(tokens: List<String>): List<String> {
+        if (tokens.isEmpty()) return tokens
+        val result = ArrayList<String>(tokens.size)
+        val group = ArrayList<String>()
+        fun flushGroup() {
+            if (group.isEmpty()) return
+            val meta = ArrayList<String>()
+            val tlsRecs = ArrayList<String>()
+            val rawTcp = ArrayList<TcpDesyncOp>()
+            var i = 0
+            while (i < group.size) {
+                val tok = group[i]
+                if (tok == "-n" && i + 1 < group.size) {
+                    meta.add(tok)
+                    meta.add(group[i + 1])
+                    i += 2
+                    continue
+                }
+                if (tok.startsWith("-r")) {
+                    if (!tlsRecs.contains(tok)) tlsRecs.add(tok)
+                    i++
+                    continue
+                }
+                val m = tcpDesyncRegex.matchEntire(tok)
+                if (m != null) {
+                    val flag = m.groupValues[1]
+                    val off = m.groupValues[2].toIntOrNull() ?: 1
+                    val step = m.groupValues[3]
+                    val anchor = m.groupValues[4]
+                    val bucket = when {
+                        anchor == "+s" -> 1
+                        anchor == "+se" -> 2
+                        anchor.isEmpty() && off >= 0 -> 0
+                        anchor.isEmpty() && off < 0 -> 3
+                        else -> 1
+                    }
+                    rawTcp.add(TcpDesyncOp(flag, off, step, anchor, bucket))
+                } else {
+                    meta.add(tok)
+                }
+                i++
+            }
+            val adjustedTcp = if (rawTcp.size > 1) {
+                rawTcp.map { op ->
+                    when {
+                        op.flag == "f" && op.anchor.isEmpty() && op.offset < 0 -> TcpDesyncOp("f", 1, "", "", 0)
+                        op.anchor == "+se" && op.offset == -1 -> op.copy(offset = -3)
+                        else -> op
+                    }
+                }
+            } else {
+                rawTcp
+            }
+            val sortedTcp = adjustedTcp.sortedWith(
+                compareBy<TcpDesyncOp> { it.bucket }
+                    .thenBy { it.offset }
+                    .thenBy { if (it.flag == "f") 0 else 1 }
+            )
+            result.addAll(meta)
+            result.addAll(tlsRecs)
+            var lastBucket = -1
+            var lastOffset = Int.MIN_VALUE
+            var hadTailOp = false
+            for (op in sortedTcp) {
+                if (op.bucket >= 2) {
+                    if (hadTailOp) continue
+                    hadTailOp = true
+                    result.add("-${op.flag}${op.offset}${op.step}${op.anchor}")
+                    lastBucket = op.bucket
+                    lastOffset = op.offset
+                    continue
+                }
+                var useOffset = op.offset
+                if (op.bucket == lastBucket && useOffset <= lastOffset) {
+                    val maxBump = if (op.bucket == 0) 12 else 30
+                    if (lastOffset + 1 <= maxBump) {
+                        useOffset = lastOffset + 1
+                    } else {
+                        continue
+                    }
+                }
+                result.add("-${op.flag}${useOffset}${op.step}${op.anchor}")
+                lastBucket = op.bucket
+                lastOffset = useOffset
+            }
+            group.clear()
+        }
+        for (tok in tokens) {
+            if (tok.startsWith("-A")) {
+                flushGroup()
+                result.add(tok)
+            } else {
+                group.add(tok)
+            }
+        }
+        flushGroup()
+        return result
     }
 
     fun findPreset(id: String): ByeDpiPreset {
@@ -565,7 +698,7 @@ object NativeByeDpiEngine {
         if (allNegative) {
             for (p in curList) scoreCache.remove("${netType}_${p.id}")
         }
-        val fastFirstIds = listOf("pq_tls13_universal_2026", "atomic_split_tls_deep", "weak_signal_4g_ultra", "atomic_disorder_tls", "universal_2026_cascade")
+        val fastFirstIds = listOf("universal_2026_cascade", "tcp_buf_sni_2026", "fake_ya_ordered_2026", "pq_tls13_universal_2026", "atomic_split_tls_deep", "weak_signal_4g_ultra")
         val base = curList.sortedWith(
             compareByDescending<ByeDpiPreset> { getPresetScore(netType, it.id) }
                 .thenBy { val idx = fastFirstIds.indexOf(it.id); if (idx >= 0) idx else 100 }
@@ -925,7 +1058,7 @@ object NativeByeDpiEngine {
         if (!img.ok) return false
         val gv = probeHttpsThroughSocks5(port, "manifest.googlevideo.com", gvIp, 2_400, tries)
         if (!gv.ok) return false
-        val realNode = mediaProbeHost?.trim()?.lowercase(java.util.Locale.US)?.takeIf {
+        val realNode = NothingDpiProxy.getSmartMediaProbeHost(mediaProbeHost).trim().lowercase(java.util.Locale.US).takeIf {
             it.endsWith(".googlevideo.com") && it.contains("---sn-")
         }
         if (realNode != null) {
@@ -988,7 +1121,7 @@ object NativeByeDpiEngine {
         }
 
         try {
-            val realMediaNode = mediaProbeHost?.trim()?.lowercase(java.util.Locale.US)?.takeIf {
+            val realMediaNode = NothingDpiProxy.getSmartMediaProbeHost(mediaProbeHost).trim().lowercase(java.util.Locale.US).takeIf {
                 it.endsWith(".googlevideo.com") && it.contains("---sn-")
             }
             val nodeShort = realMediaNode?.substringBefore('.')?.take(18) ?: "media"
@@ -1066,8 +1199,8 @@ object NativeByeDpiEngine {
                                                 resolvedIpv4 = imgIp,
                                                 timeoutMs = 2_800,
                                                 attempts = tries,
-                                                path = "/vi/dQw4w9WgXcQ/sddefault.jpg",
-                                                minPayloadBytes = 24_576
+                                                path = "/vi/dQw4w9WgXcQ/maxresdefault.jpg",
+                                                minPayloadBytes = 32_768
                                             )
                                         }
                                         val gvDef = async(Dispatchers.IO) {

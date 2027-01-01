@@ -97,8 +97,19 @@ object NothingDpiProxy {
     private val _isLoginDpiPaused = MutableStateFlow(false)
     val isLoginDpiPaused: StateFlow<Boolean> = _isLoginDpiPaused.asStateFlow()
 
-    private val dnsCache = LruCache<String, Pair<InetAddress, Long>>(300)
+    private class DnsCacheEntry(val addrs: List<InetAddress>, val cachedAtMs: Long) {
+        val cursor = AtomicInteger(0)
+        fun current(): InetAddress = addrs[(cursor.get() and 0x7FFFFFFF) % addrs.size]
+    }
+
+    private val dnsCache = LruCache<String, DnsCacheEntry>(300)
     private const val DNS_TTL_MS = 600_000L
+
+    @Volatile
+    private var smartFailoverVpnActive: Boolean = false
+
+    @Volatile
+    private var smartFailoverNetSig: String = ""
 
     @Volatile
     private var lastObservedMediaNode: String? = null
@@ -199,6 +210,32 @@ object NothingDpiProxy {
     }
 
     fun currentNetType(): String = _networkType.value
+
+    fun currentNetworkKey(ctx: Context? = appContext): String {
+        val netType = _networkType.value
+        if (ctx == null) return netType
+        return try {
+            if (netType == "mobile") {
+                val tm = ctx.getSystemService(Context.TELEPHONY_SERVICE) as? android.telephony.TelephonyManager
+                val op = tm?.networkOperator?.trim().orEmpty()
+                if (op.length in 5..6 && op.all { it.isDigit() }) "mob_$op" else "mobile"
+            } else {
+                val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                if (cm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    val active = cm.activeNetwork
+                    val lp = active?.let { cm.getLinkProperties(it) }
+                    val gw = lp?.routes?.firstOrNull { it.isDefaultRoute }?.gateway?.hostAddress.orEmpty()
+                    val dns = lp?.dnsServers?.mapNotNull { it.hostAddress }?.sorted()?.joinToString(",").orEmpty()
+                    val fp = "$gw|$dns".trim('|')
+                    if (fp.isNotBlank()) "wifi_${(fp.hashCode() and 0xFFFF).toString(16)}" else "wifi"
+                } else {
+                    "wifi"
+                }
+            }
+        } catch (_: Throwable) {
+            netType
+        }
+    }
 
     fun isAnyTunnelActive(): Boolean {
         return _isVpnActive.value || activeMode == "custom_vpn" || activeMode == "custom_proxy"
@@ -430,12 +467,24 @@ object NothingDpiProxy {
         val vpn = _isVpnActive.value
         val netType = _networkType.value
         val overSysVpn = CustomProxyEngine.useOverSystemVpn.value
+        val curSig = appContext?.let { currentNetworkSignature(it) }.orEmpty()
+        if (smartFailoverVpnActive) {
+            val leftFailoverNet = netTypeChanged || (networkChanged && curSig.isNotEmpty() && smartFailoverNetSig.isNotEmpty() && curSig != smartFailoverNetSig)
+            if (loginBypassPaused || configuredMode != "auto_free" || (autoVpnEnabled && vpn) || leftFailoverNet) {
+                smartFailoverVpnActive = false
+                smartFailoverNetSig = ""
+                if (leftFailoverNet && configuredMode == "auto_free" && !vpn) {
+                    NetworkClient.log("Умный резерв: смена сети -> возврат на автопилот ByeDPI")
+                }
+            }
+        }
         val target = when {
             loginBypassPaused -> "off"
             configuredMode == "off" -> "off"
             configuredMode == "custom_proxy" -> if (vpn && !overSysVpn) "off" else "custom_proxy"
             configuredMode == "custom_vpn" -> if (vpn && !overSysVpn) "off" else "custom_vpn"
             autoVpnEnabled && vpn -> "off"
+            smartFailoverVpnActive -> "custom_vpn"
             else -> "native_byedpi"
         }
         val modeChanged = target != activeMode
@@ -590,7 +639,8 @@ object NothingDpiProxy {
                 waitLoops++
             }
             if (_isVpnActive.value || activeMode != "native_byedpi") return@launch
-            if (NativeByeDpiEngine.getRunningPort() > 0 && NativeByeDpiEngine.checkActiveHealth()) {
+            val probeNode = getSmartMediaProbeHost()
+            if (NativeByeDpiEngine.getRunningPort() > 0 && NativeByeDpiEngine.checkActiveHealth(mediaProbeHost = probeNode)) {
                 consecutiveFailures.set(0)
                 val title = NativeByeDpiEngine.activePresetTitle.value
                 NetworkClient.log("$reason: стратегия «$title» работает OK")
@@ -606,10 +656,13 @@ object NothingDpiProxy {
             val res = NativeByeDpiEngine.autoPickBestPreset(
                 context = ctx,
                 netType = _networkType.value,
-                excludePresetId = NativeByeDpiEngine.activePresetId
+                excludePresetId = NativeByeDpiEngine.activePresetId,
+                mediaProbeHost = probeNode
             )
             if (res.success && res.preset != null) {
                 DpiAutoReconnect.notifyExternalReconnect(res.preset.title)
+            } else if (!res.success) {
+                tryActivateSmartFailover(ctx, reason)
             }
             consecutiveFailures.set(0)
         }
@@ -680,10 +733,46 @@ object NothingDpiProxy {
                 excludePresetId = curPreset,
                 mediaProbeHost = lowHost
             )
-            if (res.preset != null) {
+            if (res.success && res.preset != null) {
                 DpiAutoReconnect.notifyExternalReconnect(res.preset.title)
+            } else if (!res.success) {
+                if (!tryActivateSmartFailover(ctx, "сбой на $host") && res.preset != null) {
+                    DpiAutoReconnect.notifyExternalReconnect(res.preset.title)
+                }
             }
         }
+    }
+
+    private fun tryActivateSmartFailover(ctx: Context, reason: String): Boolean {
+        if (configuredMode != "auto_free" || _isVpnActive.value || loginBypassPaused) return false
+        val rawKey = CustomProxyEngine.getSavedVpnKeyRaw().trim()
+        if (rawKey.isBlank()) return false
+        val port = NativeVpnEngine.start(
+            ctx,
+            rawKey,
+            CustomProxyEngine.allowInsecureTls.value,
+            CustomProxyEngine.selectedVpnNodeIndex.value
+        )
+        if (port <= 0) return false
+        NativeByeDpiEngine.stop()
+        smartFailoverVpnActive = true
+        smartFailoverNetSig = currentNetworkSignature(ctx)
+        activeMode = "custom_vpn"
+        _effectiveMode.value = "custom_vpn"
+        val httpPort = ensureServerStarted()
+        if (httpPort > 0) {
+            val rule = "http://127.0.0.1:$httpPort"
+            if (lastAppliedWebViewRule != "$rule#failover") {
+                lastAppliedWebViewRule = "$rule#failover"
+                applyWebViewProxyRule(rule)
+            }
+        }
+        dnsCache.evictAll()
+        YouTubeRepository.clearStreamCache()
+        NetworkClient.evictAllConnections(prewarm = true)
+        NetworkClient.log("Умный резерв: ByeDPI не пробил ($reason) -> авто-VPN sing-box (:$port)")
+        DpiAutoReconnect.notifyExternalReconnect("Авто-VPN (sing-box)")
+        return true
     }
 
     private fun registerNetworkWatcher(ctx: Context) {
@@ -787,6 +876,9 @@ object NothingDpiProxy {
         }
         if (vpn) {
             return "VPN активен • Автопилот на паузе"
+        }
+        if (smartFailoverVpnActive && NativeVpnEngine.getRunningPort() > 0) {
+            return "$netLbl • Авто-резерв VPN (sing-box)"
         }
         if (NativeByeDpiEngine.isHealing.value) {
             return "$netLbl • Подбор рабочей стратегии..."
@@ -976,8 +1068,11 @@ object NothingDpiProxy {
                     if (isTarget) {
                         if (bytesDown > 0L) {
                             onProxyConnectionSuccess()
-                        } else if (bytesUp > 40L && (downTimedOut.get() || !isVideoHost)) {
-                            onProxyConnectionFailure(host, immediate = false)
+                        } else if (bytesUp > 40L) {
+                            rotateHostIp(host)
+                            if (downTimedOut.get() || !isVideoHost) {
+                                onProxyConnectionFailure(host, immediate = false)
+                            }
                         }
                     }
                 }
@@ -1049,24 +1144,28 @@ object NothingDpiProxy {
     @Volatile private var preferredDohIdx: Int = 0
     private val deadDohUntilMs = LongArray(4)
 
-    private fun parseDohAnswerIp(raw: String, ansCode: Int): InetAddress? {
-        if (!raw.startsWith("{")) return null
-        val answers = org.json.JSONObject(raw).optJSONArray("Answer") ?: return null
+    private fun parseDohAnswerIps(raw: String, ansCode: Int): List<InetAddress> {
+        if (!raw.startsWith("{")) return emptyList()
+        val answers = org.json.JSONObject(raw).optJSONArray("Answer") ?: return emptyList()
+        val out = ArrayList<InetAddress>()
         for (i in 0 until answers.length()) {
             val item = answers.optJSONObject(i) ?: continue
             if (item.optInt("type", 0) == ansCode) {
                 val ip = item.optString("data", "").trim()
                 if (ip.isNotBlank()) {
-                    val parsed = InetAddress.getByName(ip)
-                    if (!isBogusIpv4(parsed)) return parsed
+                    try {
+                        val parsed = InetAddress.getByName(ip)
+                        if (!isBogusIpv4(parsed) && !out.contains(parsed)) out.add(parsed)
+                    } catch (_: Throwable) {
+                    }
                 }
             }
         }
-        return null
+        return out
     }
 
-    private fun resolveViaDoh(host: String): InetAddress? {
-        if (!strictHostRegex.matches(host)) return null
+    private fun resolveViaDohList(host: String): List<InetAddress> {
+        if (!strictHostRegex.matches(host)) return emptyList()
         val now = System.currentTimeMillis()
         val wantV6 = CustomProxyEngine.ipStrategy.value == "ipv6"
         val qTypes = if (wantV6) listOf("AAAA" to 28, "A" to 1) else listOf("A" to 1)
@@ -1093,8 +1192,8 @@ object NothingDpiProxy {
                             deadDohUntilMs[idx] = System.currentTimeMillis() + 45_000L
                             return@use
                         }
-                        val parsed = parseDohAnswerIp(resp.body?.string().orEmpty(), ansCode)
-                        if (parsed != null) {
+                        val parsed = parseDohAnswerIps(resp.body?.string().orEmpty(), ansCode)
+                        if (parsed.isNotEmpty()) {
                             preferredDohIdx = idx
                             return parsed
                         }
@@ -1126,45 +1225,58 @@ object NothingDpiProxy {
                             maxResponseBytes = 64 * 1024
                         )
                         if (code in 200..299) {
-                            val parsed = parseDohAnswerIp(body, ansCode)
-                            if (parsed != null) return parsed
+                            val parsed = parseDohAnswerIps(body, ansCode)
+                            if (parsed.isNotEmpty()) return parsed
                         }
                     } catch (_: Throwable) {
                     }
                 }
             }
         }
-        return null
+        return emptyList()
+    }
+
+    private fun resolveViaDoh(host: String): InetAddress? = resolveViaDohList(host).firstOrNull()
+
+    fun rotateHostIp(host: String) {
+        val entry = dnsCache.get(host) ?: return
+        if (entry.addrs.size > 1) {
+            entry.cursor.incrementAndGet()
+        } else {
+            dnsCache.remove(host)
+        }
     }
 
     private fun resolveHostFast(host: String): InetAddress? {
         val now = System.currentTimeMillis()
         val cached = dnsCache.get(host)
-        if (cached != null && now - cached.second < DNS_TTL_MS) {
-            return cached.first
+        if (cached != null && now - cached.cachedAtMs < DNS_TTL_MS && cached.addrs.isNotEmpty()) {
+            return cached.current()
         }
         val useDohFirst = preferDohForTargets && isSniTargetHost(host)
-        fun pickSystemAddr(): InetAddress? = try {
-            val addrs = InetAddress.getAllByName(host)
-            val chosen = if (CustomProxyEngine.ipStrategy.value == "ipv6") {
-                addrs.firstOrNull { it is java.net.Inet6Address } ?: addrs.firstOrNull()
+        fun pickSystemAddrs(): List<InetAddress> = try {
+            val addrs = InetAddress.getAllByName(host).filter { !isBogusIpv4(it) }
+            val v4 = addrs.filterIsInstance<Inet4Address>()
+            val v6 = addrs.filterIsInstance<java.net.Inet6Address>()
+            if (CustomProxyEngine.ipStrategy.value == "ipv6") {
+                (v6 + v4).distinct()
             } else {
-                addrs.firstOrNull { it is Inet4Address } ?: addrs.firstOrNull()
+                (v4 + v6).distinct()
             }
-            if (!isBogusIpv4(chosen)) chosen else null
         } catch (_: Throwable) {
-            null
+            emptyList()
         }
         val resolved = if (useDohFirst) {
-            resolveViaDoh(host) ?: pickSystemAddr()
+            resolveViaDohList(host).ifEmpty { pickSystemAddrs() }
         } else {
-            pickSystemAddr() ?: resolveViaDoh(host)
+            pickSystemAddrs().ifEmpty { resolveViaDohList(host) }
         }
-        if (resolved != null) {
-            dnsCache.put(host, resolved to now)
-            return resolved
+        if (resolved.isNotEmpty()) {
+            val entry = DnsCacheEntry(resolved, now)
+            dnsCache.put(host, entry)
+            return entry.current()
         }
-        return cached?.first
+        return cached?.addrs?.firstOrNull()
     }
 
     private fun connectUpstream(host: String, port: Int, isMediaHost: Boolean): UpstreamConn? {
@@ -1262,7 +1374,7 @@ object NothingDpiProxy {
                 }
                 UpstreamConn(s, needsKotlinTlsSplit = true)
             } catch (_: Throwable) {
-                dnsCache.remove(host)
+                rotateHostIp(host)
                 null
             }
         }
@@ -1275,7 +1387,7 @@ object NothingDpiProxy {
             }
             UpstreamConn(s, false)
         } catch (_: Throwable) {
-            dnsCache.remove(host)
+            rotateHostIp(host)
             null
         }
     }
