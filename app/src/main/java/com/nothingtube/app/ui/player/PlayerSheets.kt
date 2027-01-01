@@ -1017,7 +1017,7 @@ internal fun YouTubeCommentsSheet(
                                     Text(
                                         text = YouTubeInteractionsApi.formatShortCount(totalCount.toLong()),
                                         color = NothingColors.TextSecondary,
-                                        fontFamily = FontFamily.Monospace,
+                                        fontFamily = NothingColors.MonoFont,
                                         fontWeight = FontWeight.SemiBold,
                                         fontSize = 11.sp
                                     )
@@ -1831,7 +1831,7 @@ private fun buildRichYouTubeText(raw: String, accentColor: Color) = buildAnnotat
                 append(rawTime)
                 if (sec != null) {
                     addStyle(
-                        style = SpanStyle(color = accentColor, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold),
+                        style = SpanStyle(color = accentColor, fontFamily = NothingColors.MonoFont, fontWeight = FontWeight.Bold),
                         start = timeStart,
                         end = length
                     )

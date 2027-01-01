@@ -157,7 +157,7 @@ internal fun ScrubPreviewOverlay(
                     Text(
                         text = deltaLabel,
                         color = Color.White,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = NothingColors.MonoFont,
                         fontWeight = FontWeight.Bold,
                         fontSize = 8.5.sp
                     )
@@ -174,7 +174,7 @@ internal fun ScrubPreviewOverlay(
                 Text(
                     text = YouTubeRepository.formatDuration(dragSec.toLong()),
                     color = Color.White,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = NothingColors.MonoFont,
                     fontWeight = FontWeight.Bold,
                     fontSize = 10.sp
                 )
@@ -377,7 +377,7 @@ internal fun ChaptersSheetOverlay(
                                     Text(
                                         text = YouTubeRepository.formatDuration(chapter.startSec.toLong()),
                                         color = if (isCurrent) Color.White else Color(0xFF3EA6FF),
-                                        fontFamily = FontFamily.Monospace,
+                                        fontFamily = NothingColors.MonoFont,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 11.sp
                                     )
@@ -396,7 +396,7 @@ internal fun ChaptersSheetOverlay(
                                         Text(
                                             text = "Глава ${idx + 1} • ${YouTubeRepository.formatDuration(chapterLenSec.toLong())}",
                                             color = NothingColors.TextMuted,
-                                            fontFamily = FontFamily.Monospace,
+                                            fontFamily = NothingColors.MonoFont,
                                             fontSize = 9.5.sp
                                         )
                                     }

@@ -5259,7 +5259,7 @@ fun NothingPlayerScreen(
                         Text(
                             text = "${if (hudCfg.holdSpeedRate % 1f == 0f) hudCfg.holdSpeedRate.toInt() else hudCfg.holdSpeedRate}X УСКОРЕНИЕ",
                             color = Color.White,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = NothingColors.MonoFont,
                             fontWeight = FontWeight.Bold,
                             fontSize = 10.sp,
                             letterSpacing = 1.1.sp
@@ -5314,7 +5314,7 @@ fun NothingPlayerScreen(
                         Text(
                             text = "${(animGestureFrac * 100).toInt()}%",
                             color = Color.White,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = NothingColors.MonoFont,
                             fontWeight = FontWeight.Bold,
                             fontSize = (10.5f * sc).sp
                         )
@@ -6377,7 +6377,7 @@ private fun PlayerSettingsOverlay(
                                 else -> "СУБТИТРЫ"
                             },
                             color = NothingColors.White,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = NothingColors.MonoFont,
                             fontWeight = FontWeight.Bold,
                             fontSize = 12.sp,
                             letterSpacing = 1.2.sp
@@ -6429,7 +6429,7 @@ private fun PlayerSettingsOverlay(
                                 Text(
                                     text = "Для этого видео субтитры недоступны",
                                     color = NothingColors.TextMuted,
-                                    fontFamily = FontFamily.Monospace,
+                                    fontFamily = NothingColors.MonoFont,
                                     fontSize = 11.sp,
                                     modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp)
                                 )
@@ -6563,7 +6563,7 @@ private fun SettingsMenuRow(
                 Text(
                     text = value,
                     color = NothingColors.TextSecondary,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = NothingColors.MonoFont,
                     fontSize = 11.sp
                 )
             }
@@ -6599,7 +6599,7 @@ private fun SettingsOptionRow(
         Text(
             text = label,
             color = if (selected) NothingColors.Red else NothingColors.White,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = NothingColors.MonoFont,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
             fontSize = 13.sp
         )
@@ -6759,7 +6759,7 @@ private fun DownloadQualityOverlay(
                         Text(
                             text = "ПОИСК ДОСТУПНЫХ РАЗРЕШЕНИЙ...",
                             color = NothingColors.TextSecondary,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = NothingColors.MonoFont,
                             fontSize = 10.sp
                         )
                     }
@@ -6767,7 +6767,7 @@ private fun DownloadQualityOverlay(
                     Text(
                         text = errTgMsg ?: errorText ?: "Потоки для скачивания не получены на текущем IP.",
                         color = if (errTgMsg?.startsWith("Ошибка отправлена") == true) Color(0xFF30D158) else NothingColors.Red,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = NothingColors.MonoFont,
                         fontSize = 11.sp,
                         lineHeight = 16.sp
                     )
@@ -6802,7 +6802,7 @@ private fun DownloadQualityOverlay(
                     Text(
                         text = "ВЫБЕРИ РАЗРЕШЕНИЕ:",
                         color = NothingColors.TextMuted,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = NothingColors.MonoFont,
                         fontSize = 10.sp,
                         letterSpacing = 1.4.sp
                     )
@@ -6829,7 +6829,7 @@ private fun DownloadQualityOverlay(
                                 Text(
                                     text = opt.label,
                                     color = NothingColors.White,
-                                    fontFamily = FontFamily.Monospace,
+                                    fontFamily = NothingColors.MonoFont,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 12.sp,
                                     letterSpacing = 1.sp
@@ -6837,7 +6837,7 @@ private fun DownloadQualityOverlay(
                                 Text(
                                     text = tag,
                                     color = if (opt.height >= 720) NothingColors.Red else NothingColors.TextSecondary,
-                                    fontFamily = FontFamily.Monospace,
+                                    fontFamily = NothingColors.MonoFont,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 10.sp
                                 )
@@ -6856,7 +6856,7 @@ private fun DownloadQualityOverlay(
                             Text(
                                 text = "Ищем 720P / 1080P...",
                                 color = NothingColors.TextMuted,
-                                fontFamily = FontFamily.Monospace,
+                                fontFamily = NothingColors.MonoFont,
                                 fontSize = 10.sp
                             )
                         }
@@ -7360,7 +7360,7 @@ private fun NothingPlayerHud(
                 Text(
                     text = "РАЗБЛОКИРОВАТЬ",
                     color = Color.White,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = NothingColors.MonoFont,
                     fontWeight = FontWeight.Bold,
                     fontSize = 10.sp,
                     letterSpacing = 1.2.sp
@@ -7422,7 +7422,7 @@ private fun NothingPlayerHud(
                                 Text(
                                     text = channel,
                                     color = Color(0xFFB8B8C2),
-                                    fontFamily = FontFamily.Monospace,
+                                    fontFamily = NothingColors.MonoFont,
                                     fontSize = 10.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -7454,7 +7454,7 @@ private fun NothingPlayerHud(
                                 Text(
                                     text = qualityBadge,
                                     color = Color.White,
-                                    fontFamily = FontFamily.Monospace,
+                                    fontFamily = NothingColors.MonoFont,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 9.5.sp,
                                     letterSpacing = 0.6.sp,
@@ -7479,7 +7479,7 @@ private fun NothingPlayerHud(
                                 Text(
                                     text = qualityBadge,
                                     color = Color.White,
-                                    fontFamily = FontFamily.Monospace,
+                                    fontFamily = NothingColors.MonoFont,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 9.5.sp,
                                     letterSpacing = 0.6.sp,
@@ -7722,7 +7722,7 @@ private fun NothingPlayerHud(
                             Text(
                                 text = "${YouTubeRepository.formatDuration(displaySec.toLong())} / ${YouTubeRepository.formatDuration(durationSec.toLong())}",
                                 color = Color.White,
-                                fontFamily = FontFamily.Monospace,
+                                fontFamily = NothingColors.MonoFont,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 10.sp,
                                 letterSpacing = 0.8.sp,

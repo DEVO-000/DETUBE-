@@ -541,7 +541,7 @@ internal fun TranscriptSearchSheet(
                         Text(
                             text = if (query.isBlank()) "Фрагменты субтитров (${cues.size})" else "Найдено совпадений: ${matches.size}",
                             color = NothingColors.TextMuted,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = NothingColors.MonoFont,
                             fontSize = 10.sp,
                             modifier = Modifier.padding(bottom = 6.dp)
                         )
@@ -574,7 +574,7 @@ internal fun TranscriptSearchSheet(
                                         Text(
                                             text = YouTubeRepository.formatDuration(cue.startSec.toLong()),
                                             color = accent,
-                                            fontFamily = FontFamily.Monospace,
+                                            fontFamily = NothingColors.MonoFont,
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 11.sp
                                         )
@@ -715,7 +715,7 @@ internal fun HeatmapPeaksSheet(
                     Text(
                         text = if (isDigestActive) "ОСТАНОВИТЬ ДАЙДЖЕСТ" else "РЕЖИМ ДАЙДЖЕСТ (ТОП-${peaks.size} СЦЕН ПО 18С)",
                         color = if (isDigestActive) accent else Color.White,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = NothingColors.MonoFont,
                         fontWeight = FontWeight.Bold,
                         fontSize = 10.sp
                     )
@@ -749,7 +749,7 @@ internal fun HeatmapPeaksSheet(
                                 Text(
                                     text = YouTubeRepository.formatDuration(pk.startSec.toLong()),
                                     color = Color(0xFFFF6B35),
-                                    fontFamily = FontFamily.Monospace,
+                                    fontFamily = NothingColors.MonoFont,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 11.5.sp
                                 )
@@ -781,7 +781,7 @@ internal fun HeatmapPeaksSheet(
                             Text(
                                 text = "$pct%",
                                 color = Color(0xFFFF6B35),
-                                fontFamily = FontFamily.Monospace,
+                                fontFamily = NothingColors.MonoFont,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 11.sp
                             )
@@ -815,7 +815,7 @@ internal fun DigestModeBanner(
         Text(
             text = "ДАЙДЖЕСТ ${currentIdx + 1}/$total • ${secondsLeft}с",
             color = Color.White,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = NothingColors.MonoFont,
             fontWeight = FontWeight.Bold,
             fontSize = 9.5.sp
         )
@@ -911,7 +911,7 @@ fun AntiSpoilerSettingsDialog(
                     )
                 }
 
-                Text("СТОП-СЛОВА (${words.size})", color = NothingColors.TextMuted, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                Text("СТОП-СЛОВА (${words.size})", color = NothingColors.TextMuted, fontFamily = NothingColors.MonoFont, fontWeight = FontWeight.Bold, fontSize = 10.sp)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = wordInput,
@@ -969,7 +969,7 @@ fun AntiSpoilerSettingsDialog(
                     }
                 }
 
-                Text("СКРЫТЫЕ КАНАЛЫ (${channels.size})", color = NothingColors.TextMuted, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                Text("СКРЫТЫЕ КАНАЛЫ (${channels.size})", color = NothingColors.TextMuted, fontFamily = NothingColors.MonoFont, fontWeight = FontWeight.Bold, fontSize = 10.sp)
                 if (channels.isEmpty()) {
                     Text(
                         text = "Чтобы скрыть канал, нажми ⋮ или удержи любую карточку видео в ленте -> «Скрыть канал».",
