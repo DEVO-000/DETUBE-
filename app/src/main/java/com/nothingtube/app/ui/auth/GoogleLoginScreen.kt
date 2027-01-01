@@ -614,6 +614,20 @@ fun GoogleLoginScreen(
                                 if (checkAndFinish()) return
                                 val desc = error?.description?.toString().orEmpty()
                                 val url = request.url?.toString().orEmpty()
+                                val isDnsErr = desc.contains("ERR_NAME_NOT_RESOLVED", ignoreCase = true)
+                                if (isDnsErr && !NothingDpiProxy.isVpnActive.value && !autoTunnelFallbackTried) {
+                                    autoTunnelFallbackTried = true
+                                    NothingDpiProxy.enableDohPreferred()
+                                    if (NothingDpiProxy.isLoginDpiPaused.value) {
+                                        NothingDpiProxy.setLoginBypassPaused(false)
+                                    }
+                                    errorText = null
+                                    failedUrl = null
+                                    statusHint = "Сбой DNS провайдера — переключаем на DoH..."
+                                    val target = url.ifBlank { LOGIN_URL }
+                                    view?.postDelayed({ view.loadUrl(target) }, 500L)
+                                    return
+                                }
                                 val isTunnelErr = desc.contains("TUNNEL", ignoreCase = true) ||
                                     desc.contains("PROXY", ignoreCase = true)
                                 if (isTunnelErr && !NothingDpiProxy.isVpnActive.value && !NothingDpiProxy.isLoginDpiPaused.value && !autoTunnelFallbackTried) {

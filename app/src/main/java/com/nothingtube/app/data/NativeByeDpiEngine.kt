@@ -50,7 +50,7 @@ data class AutoPickResult(
 object NativeByeDpiEngine {
     private const val SCORE_PREFS = "nothingtube_dpi_scores_v1"
     private const val KEY_MIGRATION_VER = "_dpi_migration_ver"
-    private const val CURRENT_MIGRATION_VER = 9
+    private const val CURRENT_MIGRATION_VER = 10
     private val watchdogScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     @Volatile private var scorePrefs: SharedPreferences? = null
@@ -211,8 +211,15 @@ object NativeByeDpiEngine {
         ByeDpiPreset(
             id = "dis_split_ladder_2026",
             title = "Лесенка Disorder+Split (2026)",
-            desc = "TLS/HTTP-фильтр + чередование Disorder/Split по всему SNI -> каскад TLSRec + OOB",
-            args = listOf("-Kt,h", "-d1", "-d3+s", "-s6+s", "-d9+s", "-s12+s", "-d15+s", "-s20+s", "-d25+s", "-s30+s", "-a1", "-At,r,s", "-Kt,h", "-r1+s", "-d1", "-s2+s", "-s6+s", "-a1", "-At,r,s", "-Kt,h", "-r1+s", "-o1", "-s2+s", "-a1"),
+            desc = "Строгий TLS-фильтр + чередование Disorder/Split по всему SNI -> каскад TLSRec + OOB",
+            args = listOf("-Kt", "-d1", "-d3+s", "-s6+s", "-d9+s", "-s12+s", "-d15+s", "-s20+s", "-d25+s", "-s30+s", "-a1", "-At,r,s", "-Kt", "-r1+s", "-d1", "-s2+s", "-s6+s", "-a1", "-At,r,s", "-Kt", "-r1+s", "-o1", "-s2+s", "-a1"),
+            mobilePriority = 1
+        ),
+        ByeDpiPreset(
+            id = "ru_sni_disorder_clean_2026",
+            title = "Чистый TLS-Каскад 2026 (Без Fake)",
+            desc = "Без фейков и TTL: Disorder + SNI Split -> TLSRec+Disorder -> OOB+TLSRec (стабильный для РФ)",
+            args = listOf("-Kt", "-d1", "-s1+s", "-s4+s", "-s10+s", "-a1", "-At,r,s", "-Kt", "-r1+s", "-d1", "-s2+s", "-s8+s", "-a1", "-At,r,s", "-Kt", "-r1+s", "-o1", "-s2+s", "-a1"),
             mobilePriority = 1
         ),
         ByeDpiPreset(
@@ -514,7 +521,11 @@ object NativeByeDpiEngine {
 
     fun isStrategyLockedFresh(): Boolean {
         val ts = lastVerifiedOkAtMs
-        return ts > 0L && getRunningPort() > 0 && (System.currentTimeMillis() - ts) < 150_000L
+        return ts > 0L && getRunningPort() > 0 && (System.currentTimeMillis() - ts) < 45_000L
+    }
+
+    fun invalidateVerificationLock() {
+        lastVerifiedOkAtMs = 0L
     }
 
     private val _isHealing = MutableStateFlow(false)
@@ -639,10 +650,20 @@ object NativeByeDpiEngine {
                     .thenBy { it.offset }
                     .thenBy { if (it.flag == "f") 0 else 1 }
             )
-            if (meta.none { it.startsWith("-K") }) {
+            val hasTlsOps = tlsRecs.isNotEmpty() ||
+                sortedTcp.any { it.anchor == "+s" || it.anchor == "+se" } ||
+                meta.contains("-n")
+            val cleanMeta = if (hasTlsOps) {
+                meta.filterNot { it.startsWith("-K") }
+            } else {
+                meta
+            }
+            if (hasTlsOps) {
+                result.add("-Kt")
+            } else if (cleanMeta.none { it.startsWith("-K") }) {
                 result.add("-Kt,h")
             }
-            result.addAll(meta)
+            result.addAll(cleanMeta)
             result.addAll(tlsRecs)
             var lastBucket = -1
             var lastOffset = Int.MIN_VALUE
@@ -705,7 +726,7 @@ object NativeByeDpiEngine {
         if (allNegative) {
             for (p in curList) scoreCache.remove("${netType}_${p.id}")
         }
-        val fastFirstIds = listOf("dis_split_ladder_2026", "universal_2026_cascade", "tcp_buf_sni_2026", "fake_ya_ordered_2026", "atomic_split_tls_deep", "weak_signal_4g_ultra")
+        val fastFirstIds = listOf("dis_split_ladder_2026", "ru_sni_disorder_clean_2026", "universal_2026_cascade", "tcp_buf_sni_2026", "fake_ya_ordered_2026", "atomic_split_tls_deep", "weak_signal_4g_ultra")
         val base = curList.sortedWith(
             compareByDescending<ByeDpiPreset> { getPresetScore(netType, it.id) }
                 .thenBy { val idx = fastFirstIds.indexOf(it.id); if (idx >= 0) idx else 100 }

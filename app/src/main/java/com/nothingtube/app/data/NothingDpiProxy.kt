@@ -145,8 +145,8 @@ object NothingDpiProxy {
 
     private val pool = java.util.concurrent.ThreadPoolExecutor(
         0,
-        192,
-        15L,
+        96,
+        10L,
         java.util.concurrent.TimeUnit.SECONDS,
         java.util.concurrent.SynchronousQueue<Runnable>(),
         java.util.concurrent.ThreadFactory { r ->
@@ -383,6 +383,11 @@ object NothingDpiProxy {
         NetworkClient.log("DPI: DNS-кэш очищен")
     }
 
+    fun enableDohPreferred() {
+        preferDohForTargets = true
+        dnsCache.evictAll()
+    }
+
     fun getDnsCacheSize(): Int = dnsCache.size()
 
     fun resolveHostForProbe(host: String): InetAddress? = resolveHostFast(host)
@@ -552,7 +557,6 @@ object NothingDpiProxy {
                         else -> "Обновление сети (${networkLabel(netType)})"
                     }
                     autoScope.launch {
-                        if (modeChanged) delay(280L)
                         if (_isVpnActive.value || activeMode != "native_byedpi") return@launch
                         NativeByeDpiEngine.hotSwap(ctx, desiredPreset)
                         if (resetNeeded) {
@@ -712,13 +716,18 @@ object NothingDpiProxy {
     private fun onProxyConnectionFailure(host: String, immediate: Boolean = false) {
         if (activeMode != "native_byedpi" || _isVpnActive.value || loginBypassPaused) return
         if (VideoDownloadManager.hasActiveDownloads()) return
-        if (!immediate && NativeByeDpiEngine.isStrategyLockedFresh()) return
+        if (immediate) {
+            NativeByeDpiEngine.invalidateVerificationLock()
+        } else if (NativeByeDpiEngine.isStrategyLockedFresh()) {
+            return
+        }
         val fails = consecutiveFailures.incrementAndGet()
         val threshold = 2
         if (!immediate && fails < threshold) return
         val now = System.currentTimeMillis()
         val prev = lastAutoHealAtMs.get()
-        if (now - prev < 18_000L) return
+        val cooldownMs = if (immediate) 7_000L else 18_000L
+        if (now - prev < cooldownMs) return
         if (!lastAutoHealAtMs.compareAndSet(prev, now)) return
         consecutiveFailures.set(0)
 
@@ -996,10 +1005,10 @@ object NothingDpiProxy {
         try {
             if (client.inetAddress?.isLoopbackAddress != true) return
             client.tcpNoDelay = true
-            client.receiveBufferSize = 262_144
-            client.sendBufferSize = 262_144
+            client.receiveBufferSize = 65_536
+            client.sendBufferSize = 65_536
             client.soTimeout = 35_000
-            val cIn = BufferedInputStream(client.getInputStream(), 32_768)
+            val cIn = BufferedInputStream(client.getInputStream(), 16_384)
             val cOut = client.getOutputStream()
 
             val headerBytes = readHttpHeader(cIn) ?: return
@@ -1025,6 +1034,9 @@ object NothingDpiProxy {
                 val isMediaHost = host.contains("googlevideo.com", ignoreCase = true) || host.contains("ytimg.com", ignoreCase = true)
                 val isTarget = isSniTargetHost(host)
                 val upstreamConn = connectUpstream(host, port, isMediaHost) ?: run {
+                    try { Thread.sleep(220L) } catch (_: InterruptedException) {}
+                    connectUpstream(host, port, isMediaHost)
+                } ?: run {
                     if (isTarget) onProxyConnectionFailure(host)
                     cOut.write("HTTP/1.1 502 Bad Gateway\r\n\r\n".toByteArray())
                     cOut.flush()
@@ -1292,7 +1304,7 @@ object NothingDpiProxy {
 
     private fun connectUpstream(host: String, port: Int, isMediaHost: Boolean): UpstreamConn? {
         if (isBlockedTargetHost(host)) return null
-        val sockBuf = if (isMediaHost) 524_288 else 262_144
+        val sockBuf = if (isMediaHost) 262_144 else 65_536
         val isTunnelMode = activeMode == "custom_proxy" || activeMode == "custom_vpn"
         val lowHost = host.lowercase(Locale.US)
         val tryHybridByeDpi = isTunnelMode &&
@@ -1332,7 +1344,10 @@ object NothingDpiProxy {
                 }
             }
             if (sbPort > 0) {
-                val s = NativeVpnEngine.openTunnel(host, port, 9_000)?.apply {
+                val s = (NativeVpnEngine.openTunnel(host, port, 9_000) ?: run {
+                    try { Thread.sleep(250L) } catch (_: InterruptedException) {}
+                    if (NativeVpnEngine.getRunningPort() > 0) NativeVpnEngine.openTunnel(host, port, 9_000) else null
+                })?.apply {
                     receiveBufferSize = sockBuf
                     sendBufferSize = sockBuf
                 }
@@ -1340,7 +1355,7 @@ object NothingDpiProxy {
             }
             return null
         }
-        val addr = resolveHostFast(host)
+        val addr = resolveHostFast(host) ?: resolveViaDoh(host)
         if (addr == null || isBogusIpv4(addr)) return null
         if (isSniTargetHost(host) && activeMode == "native_byedpi") {
             var socksPort = NativeByeDpiEngine.getRunningPort()
@@ -1358,20 +1373,22 @@ object NothingDpiProxy {
                     }
                     return UpstreamConn(s, false)
                 } catch (_: Throwable) {
-                    if (NativeByeDpiEngine.getRunningPort() <= 0) {
+                    try { Thread.sleep(160L) } catch (_: InterruptedException) {}
+                    var retryPort = NativeByeDpiEngine.getRunningPort()
+                    if (retryPort <= 0) {
                         val ctx = appContext
                         if (ctx != null) {
-                            val restarted = NativeByeDpiEngine.hotSwap(ctx, AppSettings.getPresetForNetwork(_networkType.value))
-                            if (restarted > 0) {
-                                try {
-                                    val s = NativeByeDpiEngine.openSocks5Tunnel(restarted, host, port, addr, 5_500).apply {
-                                        receiveBufferSize = sockBuf
-                                        sendBufferSize = sockBuf
-                                    }
-                                    return UpstreamConn(s, false)
-                                } catch (_: Throwable) {
-                                }
+                            retryPort = NativeByeDpiEngine.hotSwap(ctx, AppSettings.getPresetForNetwork(_networkType.value))
+                        }
+                    }
+                    if (retryPort > 0) {
+                        try {
+                            val s = NativeByeDpiEngine.openSocks5Tunnel(retryPort, host, port, addr, 5_500).apply {
+                                receiveBufferSize = sockBuf
+                                sendBufferSize = sockBuf
                             }
+                            return UpstreamConn(s, false)
+                        } catch (_: Throwable) {
                         }
                     }
                 }

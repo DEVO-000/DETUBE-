@@ -304,7 +304,7 @@ private class YouTubeChunkedDataSource(
         baseUrl = rawUrl
         currentPos = start
         endPos = targetEnd
-        chunkIndex = 0
+        chunkIndex = if (start > 0L) 1 else 0
         chunked = true
 
         return try {
@@ -325,15 +325,15 @@ private class YouTubeChunkedDataSource(
         val onDpi = com.nothingtube.app.data.NothingDpiProxy.isByeDpiOnlyActive()
         val step = if (onDpi) {
             when (chunkIndex) {
-                0 -> 160L * 1024L
-                1 -> 768L * 1024L
-                else -> 1_536L * 1024L
+                0 -> 384L * 1024L
+                1 -> 1_536L * 1024L
+                else -> 2_560L * 1024L
             }
         } else {
             when (chunkIndex) {
-                0 -> 224L * 1024L
-                1 -> 1_536L * 1024L
-                else -> 4L * 1024L * 1024L
+                0 -> 512L * 1024L
+                1 -> 2_048L * 1024L
+                else -> 6L * 1024L * 1024L
             }
         }
         val chunkEnd = minOf(currentPos + step - 1L, endPos - 1L)
@@ -1235,12 +1235,12 @@ fun NothingPlayerScreen(
         val isLite = AppSettings.liteModeEnabled.value
         val fastLoadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                if (isLite) 8_000 else 14_000,
-                if (isLite) 28_000 else 50_000,
-                100,
-                450
+                if (isLite) 12_000 else 25_000,
+                if (isLite) 35_000 else 65_000,
+                80,
+                250
             )
-            .setBackBuffer(if (isLite) 8_000 else 20_000, true)
+            .setBackBuffer(if (isLite) 6_000 else 15_000, true)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
         val renderersFactory = androidx.media3.exoplayer.DefaultRenderersFactory(context)
@@ -1251,6 +1251,8 @@ fun NothingPlayerScreen(
             .setAudioAttributes(audioAttrs, true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
+            .setReleaseTimeoutMs(3_000L)
+            .setDetachSurfaceTimeoutMs(4_000L)
             .build()
             .apply {
                 videoChangeFrameRateStrategy = C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF
@@ -1614,11 +1616,30 @@ fun NothingPlayerScreen(
                     cause = cause.cause
                     depth++
                 }
+                val isTimeoutErr = error.cause is androidx.media3.exoplayer.ExoTimeoutException ||
+                    error.errorCode == PlaybackException.ERROR_CODE_TIMEOUT
+                if (isTimeoutErr) {
+                    NetworkClient.log("EXO TIMEOUT: ${error.errorCodeName}")
+                    return
+                }
                 val isExpiredHttp = httpCode == 403 || httpCode == 410
+                val isParserErr = error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ||
+                    error.cause is androidx.media3.exoplayer.source.UnrecognizedInputFormatException ||
+                    error.cause is androidx.media3.common.ParserException
                 val logTag = if (httpCode > 0) "${error.errorCodeName} (HTTP $httpCode)" else error.errorCodeName
                 NetworkClient.log("EXO ERR: $logTag")
                 if (!isLocalFile) {
                     val nonHlsVids = curDirectDetails?.qualities?.filter { it.height >= 144 && !it.isHls }.orEmpty()
+                    if (isParserErr && nativeErrorCount < 2) {
+                        val hlsAlt = curDirectDetails?.qualities?.firstOrNull { it.isHls && it.videoUrl != curSelectedDirectQ?.videoUrl }
+                        if (hlsAlt != null) {
+                            nativeErrorCount++
+                            NetworkClient.log("EXO парсер ($logTag) -> переход на HLS")
+                            selectedDirectQuality = hlsAlt
+                            return
+                        }
+                    }
                     if (curUseMasterHls && nonHlsVids.isNotEmpty()) {
                         NetworkClient.log("EXO HLS $logTag -> переход на MP4")
                         forceSkipHls = true
@@ -1629,8 +1650,13 @@ fun NothingPlayerScreen(
                         }
                         return
                     }
-                    if (isExpiredHttp && !retriedAfter403) {
+                    if ((isExpiredHttp || isParserErr) && !retriedAfter403) {
                         retriedAfter403 = true
+                        val curPosMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                        if (curPosMs > 1_000L) {
+                            savedResumePosMs = curPosMs
+                            effectiveStartSec = curPosMs / 1000f
+                        }
                         NetworkClient.log("EXO $logTag -> авто-обновление ссылки")
                         YouTubeRepository.invalidateStream(initialVideo.url)
                         directDetails = null
@@ -1647,6 +1673,7 @@ fun NothingPlayerScreen(
                     if (isDecoderErr && nativeErrorCount < 2) {
                         val mp4Alt = nonHlsVids.firstOrNull { it.isMp4 && it.videoUrl != curSelectedDirectQ?.videoUrl && it.height <= (curSelectedDirectQ?.height ?: 1080) }
                             ?: nonHlsVids.firstOrNull { it.height <= 720 && it.videoUrl != curSelectedDirectQ?.videoUrl }
+                            ?: nonHlsVids.firstOrNull { it.videoUrl != curSelectedDirectQ?.videoUrl && it.height < (curSelectedDirectQ?.height ?: 1080) }
                         if (mp4Alt != null) {
                             nativeErrorCount++
                             forceSkipHls = true
@@ -1683,7 +1710,15 @@ fun NothingPlayerScreen(
             MainActivity.isVideoPlayingForPip = false
             BackgroundAudioService.stop(context)
             exitFullscreen()
-            exoPlayer.release()
+            try {
+                playerViewRef?.player = null
+                exoPlayer.playWhenReady = false
+                exoPlayer.stop()
+                exoPlayer.clearMediaItems()
+            } catch (_: Throwable) {}
+            try {
+                exoPlayer.release()
+            } catch (_: Throwable) {}
         }
     }
 
@@ -1910,6 +1945,8 @@ fun NothingPlayerScreen(
                 qualitySwitchToast = if (com.nothingtube.app.data.NothingDpiProxy.isVpnActive.value) "VPN подключён" else "Обход DPI подключён"
             }
             try { exoPlayer.setSeekParameters(SeekParameters.CLOSEST_SYNC) } catch (_: Throwable) {}
+            delay(220L)
+            if (swapFreezeFrame == null) lastSwapFreezeBmp = null
         }
     }
     LaunchedEffect(swapFreezeFrame, awaitingSwapFrame, webQualitySwapInProgress, transportHandoffActive) {
@@ -2071,7 +2108,9 @@ fun NothingPlayerScreen(
             mp4QualityKey.isHls ||
                 mp4QualityKey.videoUrl.contains(".m3u8", ignoreCase = true) ||
                 mp4QualityKey.videoUrl.contains("/hls_playlist", ignoreCase = true) ||
-                mp4QualityKey.videoUrl.contains("/hls_variant", ignoreCase = true)
+                mp4QualityKey.videoUrl.contains("/hls_variant", ignoreCase = true) ||
+                mp4QualityKey.videoUrl.contains("manifest.googlevideo.com", ignoreCase = true) ||
+                mp4QualityKey.videoUrl.contains("yt_live_broadcast", ignoreCase = true)
             )
         val useHlsTransport = !hlsMaster.isNullOrBlank() || isMp4KeyHls
         val ua = if (!hlsMaster.isNullOrBlank()) {
@@ -3254,7 +3293,8 @@ fun NothingPlayerScreen(
                         effectiveStartSec = posMs / 1000f
                     }
                     val inSysPip = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && activity?.isInPictureInPictureMode == true) || curInPip
-                    val willEnterPip = curPipEnabled && !curRoadMode && !curIsMinimized && MainActivity.isVideoPlayingForPip
+                    val screenGoingOff = isScreenOffOrLocked()
+                    val willEnterPip = !screenGoingOff && curPipEnabled && !curRoadMode && !curIsMinimized && MainActivity.isVideoPlayingForPip
                     if (!curRoadMode && !inSysPip && !willEnterPip) {
                         val playingNow = curPlayingState || (curUsingExo && exoPlayer.playWhenReady)
                         if (playingNow && (curBgPlay || curScreenOffPlay)) {
@@ -3346,10 +3386,11 @@ fun NothingPlayerScreen(
                             exoPlayer.seekTo(restorePosMs)
                         }
                         exoPlayer.setPlaybackSpeed(restoreRate)
-                        if (wasTrackSuspended || playerViewRef?.player !== exoPlayer || shouldResume || keepBgPlaying) {
+                        if (wasTrackSuspended || playerViewRef?.player !== exoPlayer) {
                             playerViewRef?.let { pv ->
-                                pv.player = null
-                                pv.player = exoPlayer
+                                if (pv.player !== exoPlayer) {
+                                    pv.player = exoPlayer
+                                }
                                 pv.requestLayout()
                             }
                         }
@@ -4897,6 +4938,7 @@ fun NothingPlayerScreen(
                 if (!compactMini && !inPip) {
                     if (loadTimedOut && showLoadingPoster) {
                         var dpiReportBusy by remember(initialVideo.url, streamReloadNonce) { mutableStateOf(false) }
+                        var dpiReportSent by remember(initialVideo.url, streamReloadNonce) { mutableStateOf(false) }
                         var dpiReportMsg by remember(initialVideo.url, streamReloadNonce) { mutableStateOf<String?>(null) }
                         Box(
                             contentAlignment = Alignment.Center,
@@ -4978,7 +5020,7 @@ fun NothingPlayerScreen(
                                         modifier = Modifier
                                             .background(Color(0xFF1D2330), CircleShape)
                                             .border(0.8.dp, Color(0x44FFFFFF), CircleShape)
-                                            .tvClickable(shape = CircleShape, scaleOnFocus = 1.07f, accentColor = Color.White, enabled = !dpiReportBusy) {
+                                            .tvClickable(shape = CircleShape, scaleOnFocus = 1.07f, accentColor = Color.White, enabled = !dpiReportBusy && !dpiReportSent) {
                                                 dpiReportBusy = true
                                                 dpiReportMsg = "Отправка отчёта..."
                                                 scope.launch {
@@ -4987,13 +5029,14 @@ fun NothingPlayerScreen(
                                                         reason = "Таймаут загрузки видео • ${resolvedTitle.take(48)}${directError?.let { " | $it" } ?: ""}",
                                                         videoId = videoId
                                                     )
+                                                    if (res.isSuccess) dpiReportSent = true
                                                     dpiReportMsg = res.getOrElse { it.message ?: "Ошибка отправки" }
                                                     dpiReportBusy = false
                                                 }
                                             }
                                             .padding(horizontal = 11.dp, vertical = 7.dp)
                                     ) {
-                                        Text(if (dpiReportBusy) "..." else "В Telegram", color = Color.White, fontWeight = FontWeight.Medium, fontSize = 11.sp)
+                                        Text(when { dpiReportBusy -> "..."; dpiReportSent -> "Отправлено ✓"; else -> "В Telegram" }, color = Color.White, fontWeight = FontWeight.Medium, fontSize = 11.sp)
                                     }
                                 }
                             }

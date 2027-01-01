@@ -89,7 +89,12 @@ object AppUpdater {
 
     private val ipv4FirstDns = object : Dns {
         override fun lookup(hostname: String): List<InetAddress> {
-            val all = Dns.SYSTEM.lookup(hostname)
+            val all = try {
+                Dns.SYSTEM.lookup(hostname)
+            } catch (e: java.net.UnknownHostException) {
+                val dohIp = NothingDpiProxy.resolveViaDohPublic(hostname)
+                if (dohIp != null) listOf(dohIp) else throw e
+            }
             val v4 = all.filterIsInstance<Inet4Address>()
             val other = all.filter { it !is Inet4Address }
             return if (v4.isNotEmpty()) v4 + other else all
@@ -684,12 +689,7 @@ object AppUpdater {
 
     private fun isTvApkName(fileName: String): Boolean {
         val low = fileName.trim().lowercase(Locale.US)
-        return low.startsWith("tv-") ||
-            low.startsWith("tv_") ||
-            low.contains("-tv-") ||
-            low.contains("_tv_") ||
-            low.endsWith("-tv.apk") ||
-            low.endsWith("_tv.apk")
+        return Regex("(^|[^a-z0-9])tv([^a-z0-9]|$)|nothingtubetv").containsMatchIn(low)
     }
 
     private fun parseReleaseJson(json: JSONObject): UpdateReleaseInfo? {

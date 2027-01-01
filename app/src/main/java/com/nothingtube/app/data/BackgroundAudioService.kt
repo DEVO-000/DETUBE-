@@ -476,7 +476,10 @@ class BackgroundAudioService : Service() {
             } catch (t: Throwable) {
                 pendingStart = false
                 NetworkClient.log("Фоновый звук: ${t.javaClass.simpleName}")
-                if (!(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && t is android.app.ForegroundServiceStartNotAllowedException)) {
+                val isExpectedBgRestriction =
+                    (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && t is android.app.ForegroundServiceStartNotAllowedException) ||
+                        t is IllegalStateException
+                if (!isExpectedBgRestriction) {
                     CrashBugTracker.recordNonFatal("BackgroundAudioService.start", t)
                 }
             }
