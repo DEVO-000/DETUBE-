@@ -1,3 +1,8 @@
+## [v2.5.1-beta20]
+### Обход для отчётов в Telegram/Firebase без VPN, отложенная очередь и фикс `tlsrec/split cancel`
+- **Отчёты в Telegram и Firebase на обходе без VPN:** домены `telegram.org`, `t.me`, `workers.dev`, `github.com` и `firebasedatabase.app` пущены через `NothingDpiProxy` (ByeDPI + DoH + Kotlin TLS split + `sing-box`), добавлена отложенная очередь доотправки в Telegram при временной глушилке.
+- **Устранение `tlsrec cancel` и `split cancel` в `ciadpi`:** убраны отрицательные смещения `-r-` / `+se`, включён строгий фильтр `-Kt,h`, добавлена стратегия «Лесенка Disorder+Split (2026)».
+
 ## [v2.5.1-beta19]
 ### Усиление обходов ByeDPI: фикс split-cancel, проверка GGC-узлов, ротация IP и Smart Failover
 - **Устранён баг `split cancel` в `ciadpi`:** в `sanitizeArgs()` встроен авто-нормализатор порядка флагов десинхронизации (выправляет все встроенные и облачные пресеты, заменяя `-f-1` в начале группы на `-f1` и выстраивая позиции строго по возрастанию); добавлены новые пресеты с мелким TCP-буфером (`-b1024`) и чистым фейком белых SNI.

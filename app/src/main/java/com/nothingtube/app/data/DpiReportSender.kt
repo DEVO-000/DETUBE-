@@ -47,6 +47,7 @@ object DpiReportSender {
     private const val KEY_TOKEN_B64 = "tg_token_b64"
     private const val KEY_CHAT_ID = "tg_chat_id"
     private const val KEY_WEBHOOK_URL = "tg_webhook_url"
+    private const val KEY_PENDING_TG = "pending_tg_queue_v1"
     private const val DB_BASE_URL = "https://nothingtube-sync-default-rtdb.europe-west1.firebasedatabase.app"
     private const val RELEASES_API_URL = "https://api.github.com/repos/goglasima704-png/NothingTube/releases?per_page=100"
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
@@ -56,10 +57,19 @@ object DpiReportSender {
     @Volatile private var prefs: SharedPreferences? = null
     @Volatile private var cachedChatId: String = ""
     @Volatile private var cachedWebhookUrl: String = ""
+    @Volatile private var hasPendingTg: Boolean = false
+    @Volatile private var lastFlushMs: Long = 0L
+    private val flushInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val pendingQueueLock = Any()
 
     private val ipv4FirstDns = object : Dns {
         override fun lookup(hostname: String): List<InetAddress> {
-            val all = Dns.SYSTEM.lookup(hostname)
+            val all = try {
+                Dns.SYSTEM.lookup(hostname)
+            } catch (e: java.net.UnknownHostException) {
+                val dohIp = NothingDpiProxy.resolveViaDohPublic(hostname)
+                if (dohIp != null) listOf(dohIp) else throw e
+            }
             val v4 = all.filterIsInstance<Inet4Address>()
             val other = all.filter { it !is Inet4Address }
             return if (v4.isNotEmpty()) v4 + other else all
@@ -95,11 +105,14 @@ object DpiReportSender {
                 .ifBlank { AppSettings.devTgChatId.value.trim() }
             cachedWebhookUrl = sp.getString(KEY_WEBHOOK_URL, "").orEmpty().trim()
                 .takeIf { it.startsWith("https://") }.orEmpty()
+            hasPendingTg = !sp.getString(KEY_PENDING_TG, "").isNullOrBlank()
         }
     }
 
     fun prefetchConfigAsync(context: Context) {
-        init(context.applicationContext)
+        val appCtx = context.applicationContext
+        init(appCtx)
+        flushPendingTelegramAsync(appCtx)
     }
 
     fun getSavedChatId(context: Context): String {
@@ -194,6 +207,27 @@ object DpiReportSender {
         }
     }
 
+    private fun executeViaAppProxyHttp(
+        method: String,
+        url: String,
+        jsonBody: String? = null,
+        extraAccept: String = "application/json"
+    ): Pair<Int, String> {
+        val rb = Request.Builder()
+            .url(url)
+            .header("User-Agent", "NothingTube-Report/2.5")
+            .header("Accept", extraAccept)
+            .header(DpiAutoReconnect.INTERNAL_PROBE_HEADER, "1")
+        when (method) {
+            "POST" -> rb.post((jsonBody ?: "").toRequestBody(JSON_MEDIA)).header("Content-Type", "application/json")
+            "PUT" -> rb.put((jsonBody ?: "").toRequestBody(JSON_MEDIA)).header("Content-Type", "application/json")
+            else -> rb.get()
+        }
+        return NetworkClient.probeHttpClient.newCall(rb.build()).execute().use { resp ->
+            resp.code to resp.body?.string().orEmpty()
+        }
+    }
+
     private fun executeHttpSmart(
         context: Context,
         method: String,
@@ -203,15 +237,28 @@ object DpiReportSender {
         extraAccept: String = "application/json"
     ): Pair<Int, String> {
         val vpn = NothingDpiProxy.isVpnActive.value
+        val effMode = NothingDpiProxy.effectiveMode.value
+        val useAppTunnel = effMode == "custom_vpn" || effMode == "custom_proxy"
         val canUseByeDpi = !vpn && (NativeByeDpiEngine.getRunningPort() > 0 || NativeByeDpiEngine.isBinaryAvailable(context))
-        if (preferBypassWhenNoVpn && canUseByeDpi) {
-            val socksAttempt = try { httpsViaByeDpiSocks(context, method, url, jsonBody, extraAccept) } catch (_: Throwable) { null }
-            if (socksAttempt != null && socksAttempt.first in 200..499) return socksAttempt
+        if (useAppTunnel) {
+            val tunAttempt = try { executeViaAppProxyHttp(method, url, jsonBody, extraAccept) } catch (_: Throwable) { null }
+            if (tunAttempt != null && tunAttempt.first in 200..499) return tunAttempt
+            return executeDirectHttp(method, url, jsonBody, extraAccept)
+        }
+        if (preferBypassWhenNoVpn && !vpn) {
+            val proxyAttempt = try { executeViaAppProxyHttp(method, url, jsonBody, extraAccept) } catch (_: Throwable) { null }
+            if (proxyAttempt != null && proxyAttempt.first in 200..499) return proxyAttempt
+            if (canUseByeDpi) {
+                val socksAttempt = try { httpsViaByeDpiSocks(context, method, url, jsonBody, extraAccept) } catch (_: Throwable) { null }
+                if (socksAttempt != null && socksAttempt.first in 200..499) return socksAttempt
+            }
             return executeDirectHttp(method, url, jsonBody, extraAccept)
         }
         return try {
             executeDirectHttp(method, url, jsonBody, extraAccept)
         } catch (directErr: Throwable) {
+            val proxyAttempt = try { executeViaAppProxyHttp(method, url, jsonBody, extraAccept) } catch (_: Throwable) { null }
+            if (proxyAttempt != null && proxyAttempt.first in 200..499) return proxyAttempt
             if (canUseByeDpi) {
                 try { httpsViaByeDpiSocks(context, method, url, jsonBody, extraAccept) } catch (_: Throwable) { throw directErr }
             } else {
@@ -276,7 +323,7 @@ object DpiReportSender {
             return@withContext Result.failure(IllegalStateException("Сначала введи Bot Token + Chat ID (или HTTPS Webhook)"))
         }
         val txt = "NothingTube — тест Telegram-бота прошёл успешно.\nУстройство: ${buildDeviceSummary(context)}\nСеть: ${buildNetworkSummary()}"
-        deliverToTelegramOrWebhook(context, txt)
+        deliverToTelegramOrWebhook(context, txt, enqueueOnFailure = false)
     }
 
     private fun pushToBugWatchQueue(
@@ -635,11 +682,76 @@ object DpiReportSender {
         Result.failure(IllegalStateException("Чтение NT_DPI_REPORTS закрыто правилами безопасности — смотри отчёты в Firebase Console"))
     }
 
-    private fun deliverToTelegramOrWebhook(context: Context, text: String): Result<String> {
+    private fun enqueuePendingTelegram(context: Context, text: String) {
+        init(context)
+        val sp = prefs ?: return
+        synchronized(pendingQueueLock) {
+            val arr = try { JSONArray(sp.getString(KEY_PENDING_TG, "[]") ?: "[]") } catch (_: Throwable) { JSONArray() }
+            val list = ArrayList<String>(arr.length() + 1)
+            for (i in 0 until arr.length()) {
+                arr.optString(i).takeIf { it.isNotBlank() }?.let { list.add(it) }
+            }
+            val trimmed = text.take(3900)
+            if (list.lastOrNull() != trimmed) list.add(trimmed)
+            val capped = if (list.size > 6) list.takeLast(6) else list
+            sp.edit().putString(KEY_PENDING_TG, JSONArray(capped).toString()).apply()
+            hasPendingTg = capped.isNotEmpty()
+        }
+    }
+
+    fun flushPendingTelegramAsync(context: Context) {
+        val appCtx = context.applicationContext
+        init(appCtx)
+        if (!hasPendingTg || !isConfiguredLocally(appCtx)) return
+        val now = System.currentTimeMillis()
+        if (now - lastFlushMs < 8_000L) return
+        if (!flushInFlight.compareAndSet(false, true)) return
+        lastFlushMs = now
+        bgScope.launch {
+            try {
+                val sp = prefs ?: return@launch
+                val pending = synchronized(pendingQueueLock) {
+                    val arr = try { JSONArray(sp.getString(KEY_PENDING_TG, "[]") ?: "[]") } catch (_: Throwable) { JSONArray() }
+                    List(arr.length()) { i -> arr.optString(i) }.filter { it.isNotBlank() }
+                }
+                if (pending.isEmpty()) {
+                    hasPendingTg = false
+                    return@launch
+                }
+                val remaining = ArrayList<String>()
+                var failed = false
+                for (msg in pending) {
+                    if (failed) {
+                        remaining.add(msg)
+                        continue
+                    }
+                    val res = deliverToTelegramOrWebhook(appCtx, msg, enqueueOnFailure = false)
+                    if (res.isFailure) {
+                        remaining.add(msg)
+                        failed = true
+                    }
+                }
+                synchronized(pendingQueueLock) {
+                    if (remaining.isEmpty()) {
+                        sp.edit().remove(KEY_PENDING_TG).apply()
+                        hasPendingTg = false
+                    } else {
+                        sp.edit().putString(KEY_PENDING_TG, JSONArray(remaining).toString()).apply()
+                        hasPendingTg = true
+                    }
+                }
+            } catch (_: Throwable) {
+            } finally {
+                flushInFlight.set(false)
+            }
+        }
+    }
+
+    private fun deliverToTelegramOrWebhook(context: Context, text: String, enqueueOnFailure: Boolean = true): Result<String> {
         val tok = AppSettings.devTgBotToken.value.trim()
         val chat = getSavedChatId(context)
-        if (tok.isNotBlank() && chat.isNotBlank()) {
-            return try {
+        val res = if (tok.isNotBlank() && chat.isNotBlank()) {
+            try {
                 val payload = JSONObject().apply {
                     put("chat_id", chat)
                     put("text", text.take(3900))
@@ -652,8 +764,13 @@ object DpiReportSender {
             } catch (t: Throwable) {
                 Result.failure(t)
             }
+        } else {
+            postToWebhook(context, text)
         }
-        return postToWebhook(context, text)
+        if (res.isFailure && enqueueOnFailure && isConfiguredLocally(context)) {
+            enqueuePendingTelegram(context, text)
+        }
+        return res
     }
 
     private fun postToWebhook(context: Context, text: String): Result<String> {

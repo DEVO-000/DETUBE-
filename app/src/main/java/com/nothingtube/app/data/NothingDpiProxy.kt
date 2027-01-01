@@ -176,7 +176,8 @@ object NothingDpiProxy {
         "workers.dev",
         "pages.dev",
         "github.com",
-        "githubusercontent.com"
+        "githubusercontent.com",
+        "firebasedatabase.app"
     )
 
     private val prewarmHosts = listOf(
@@ -348,6 +349,7 @@ object NothingDpiProxy {
     fun onAppResumed() {
         autoScope.launch {
             refreshNetworkState(forceReset = false)
+            appContext?.let { DpiReportSender.flushPendingTelegramAsync(it) }
             if (activeMode == "custom_vpn" && NativeVpnEngine.getRunningPort() <= 0) {
                 val ctx = appContext
                 val rawKey = CustomProxyEngine.getSavedVpnKeyRaw()
@@ -515,6 +517,9 @@ object NothingDpiProxy {
                     if (vpn) "VPN активен -> Автопилот на паузе"
                     else "Без VPN (${networkLabel(netType)}) -> Автопилот включён"
                 )
+            }
+            if (vpn || modeChanged) {
+                appContext?.let { DpiReportSender.flushPendingTelegramAsync(it) }
             } else if (netTypeChanged && !vpn && configuredMode != "off") {
                 val pTitle = NativeByeDpiEngine.findPreset(AppSettings.getPresetForNetwork(netType)).title
                 NetworkClient.log("Сеть -> ${networkLabel(netType)} • профиль $pTitle")
