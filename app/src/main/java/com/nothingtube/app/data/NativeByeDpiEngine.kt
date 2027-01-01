@@ -50,7 +50,7 @@ data class AutoPickResult(
 object NativeByeDpiEngine {
     private const val SCORE_PREFS = "nothingtube_dpi_scores_v1"
     private const val KEY_MIGRATION_VER = "_dpi_migration_ver"
-    private const val CURRENT_MIGRATION_VER = 8
+    private const val CURRENT_MIGRATION_VER = 9
     private val watchdogScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     @Volatile private var scorePrefs: SharedPreferences? = null
@@ -69,7 +69,7 @@ object NativeByeDpiEngine {
             if (savedVer < CURRENT_MIGRATION_VER) {
                 scoreCache.clear()
                 sp.edit().clear().putInt(KEY_MIGRATION_VER, CURRENT_MIGRATION_VER).apply()
-                val bestId = presets.firstOrNull { it.id == "universal_2026_cascade" }?.id ?: presets.first().id
+                val bestId = presets.firstOrNull { it.id == "dis_split_ladder_2026" }?.id ?: presets.first().id
                 if (AppSettings.nativeDpiPresetWifi.value != "custom") {
                     AppSettings.setPresetForNetwork("wifi", bestId, triggerRestart = false)
                 }
@@ -208,6 +208,13 @@ object NativeByeDpiEngine {
     }
 
     private val builtInPresets: List<ByeDpiPreset> = listOf(
+        ByeDpiPreset(
+            id = "dis_split_ladder_2026",
+            title = "Лесенка Disorder+Split (2026)",
+            desc = "TLS/HTTP-фильтр + чередование Disorder/Split по всему SNI -> каскад TLSRec + OOB",
+            args = listOf("-Kt,h", "-d1", "-d3+s", "-s6+s", "-d9+s", "-s12+s", "-d15+s", "-s20+s", "-d25+s", "-s30+s", "-a1", "-At,r,s", "-Kt,h", "-r1+s", "-d1", "-s2+s", "-s6+s", "-a1", "-At,r,s", "-Kt,h", "-r1+s", "-o1", "-s2+s", "-a1"),
+            mobilePriority = 1
+        ),
         ByeDpiPreset(
             id = "universal_2026_cascade",
             title = "Универсал 2026 (Все сети)",
@@ -596,7 +603,8 @@ object NativeByeDpiEngine {
                     continue
                 }
                 if (tok.startsWith("-r")) {
-                    if (!tlsRecs.contains(tok)) tlsRecs.add(tok)
+                    val safeR = if (tok.contains("+se") || tok.startsWith("-r-")) "-r1+s" else tok
+                    if (!tlsRecs.contains(safeR)) tlsRecs.add(safeR)
                     i++
                     continue
                 }
@@ -619,22 +627,21 @@ object NativeByeDpiEngine {
                 }
                 i++
             }
-            val adjustedTcp = if (rawTcp.size > 1) {
-                rawTcp.map { op ->
-                    when {
-                        op.flag == "f" && op.anchor.isEmpty() && op.offset < 0 -> TcpDesyncOp("f", 1, "", "", 0)
-                        op.anchor == "+se" && op.offset == -1 -> op.copy(offset = -3)
-                        else -> op
-                    }
+            val adjustedTcp = rawTcp.map { op ->
+                when {
+                    op.flag == "f" && op.anchor.isEmpty() && op.offset < 0 -> TcpDesyncOp("f", 1, "", "", 0)
+                    op.anchor == "+se" -> TcpDesyncOp(op.flag, 2, "", "+s", 1)
+                    else -> op
                 }
-            } else {
-                rawTcp
             }
             val sortedTcp = adjustedTcp.sortedWith(
                 compareBy<TcpDesyncOp> { it.bucket }
                     .thenBy { it.offset }
                     .thenBy { if (it.flag == "f") 0 else 1 }
             )
+            if (meta.none { it.startsWith("-K") }) {
+                result.add("-Kt,h")
+            }
             result.addAll(meta)
             result.addAll(tlsRecs)
             var lastBucket = -1
@@ -698,7 +705,7 @@ object NativeByeDpiEngine {
         if (allNegative) {
             for (p in curList) scoreCache.remove("${netType}_${p.id}")
         }
-        val fastFirstIds = listOf("universal_2026_cascade", "tcp_buf_sni_2026", "fake_ya_ordered_2026", "pq_tls13_universal_2026", "atomic_split_tls_deep", "weak_signal_4g_ultra")
+        val fastFirstIds = listOf("dis_split_ladder_2026", "universal_2026_cascade", "tcp_buf_sni_2026", "fake_ya_ordered_2026", "atomic_split_tls_deep", "weak_signal_4g_ultra")
         val base = curList.sortedWith(
             compareByDescending<ByeDpiPreset> { getPresetScore(netType, it.id) }
                 .thenBy { val idx = fastFirstIds.indexOf(it.id); if (idx >= 0) idx else 100 }

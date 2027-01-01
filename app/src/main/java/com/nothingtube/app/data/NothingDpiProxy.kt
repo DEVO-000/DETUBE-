@@ -170,7 +170,13 @@ object NothingDpiProxy {
         "googleusercontent.com",
         "gstatic.com",
         "gvt1.com",
-        "gvt2.com"
+        "gvt2.com",
+        "telegram.org",
+        "t.me",
+        "workers.dev",
+        "pages.dev",
+        "github.com",
+        "githubusercontent.com"
     )
 
     private val prewarmHosts = listOf(
