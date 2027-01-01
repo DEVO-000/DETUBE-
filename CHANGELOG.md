@@ -1,3 +1,8 @@
+## [v2.5.1-beta23]
+### Пересборка релиза и пересылка отчётов Bug-Watch в Telegram
+- **Чистая пересборка APK:** синхронизированы тег `v2.5.1-beta23`, `versionCode = 250` и все правки обходов/отчётов.
+- **Bug-Watch Bot -> Telegram:** настроена автоматическая пересылка отчётов пользователей и сообщений поддержки из Firebase в Telegram каждые 20 минут с защитой от дублей.
+
 ## [v2.5.1-beta20]
 ### Обход для отчётов в Telegram/Firebase без VPN, отложенная очередь и фикс `tlsrec/split cancel`
 - **Отчёты в Telegram и Firebase на обходе без VPN:** домены `telegram.org`, `t.me`, `workers.dev`, `github.com` и `firebasedatabase.app` пущены через `NothingDpiProxy` (ByeDPI + DoH + Kotlin TLS split + `sing-box`), добавлена отложенная очередь доотправки в Telegram при временной глушилке.
