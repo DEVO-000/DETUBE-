@@ -17,6 +17,7 @@ object InvidiousFallback {
     private val bgScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val defaultInstances = listOf(
         "https://inv.nadeko.net",
+        "https://yt.chocolatemoo53.com",
         "https://yewtu.be",
         "https://invidious.fdn.fr",
         "https://invidious.jing.rocks"

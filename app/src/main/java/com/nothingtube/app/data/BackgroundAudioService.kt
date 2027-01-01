@@ -57,7 +57,13 @@ class BackgroundAudioService : Service() {
             startForegroundCompat(buildNotification())
             isForegroundNow = true
         } catch (t: Throwable) {
-            CrashBugTracker.recordNonFatal("BackgroundAudioService.onCreate", t)
+            isForegroundNow = false
+            NetworkClient.log("Фоновый сервис onCreate: ${t.javaClass.simpleName}")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && t is android.app.ForegroundServiceStartNotAllowedException) {
+                stopSelf()
+            } else {
+                CrashBugTracker.recordNonFatal("BackgroundAudioService.onCreate", t)
+            }
         }
     }
 
@@ -96,18 +102,7 @@ class BackgroundAudioService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        ensureChannel()
-        acquireLocks()
-        initMediaSession()
-        if (!isForegroundNow) {
-            try {
-                startForegroundCompat(buildNotification())
-                isForegroundNow = true
-            } catch (t: Throwable) {
-                CrashBugTracker.recordNonFatal("BackgroundAudioService.startFg", t)
-            }
-        }
-        if (stopWhenStarted || intent?.action == ACTION_STOP) {
+        if (intent == null || stopWhenStarted || intent.action == ACTION_STOP) {
             stopWhenStarted = false
             if (intent?.action == ACTION_STOP) {
                 mainHandler.post { onStopCallback?.invoke() }
@@ -116,34 +111,51 @@ class BackgroundAudioService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        when (intent?.action) {
+        ensureChannel()
+        acquireLocks()
+        initMediaSession()
+        if (!isForegroundNow) {
+            try {
+                startForegroundCompat(buildNotification())
+                isForegroundNow = true
+            } catch (t: Throwable) {
+                isForegroundNow = false
+                NetworkClient.log("Фоновый сервис startFg: ${t.javaClass.simpleName}")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && t is android.app.ForegroundServiceStartNotAllowedException) {
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                CrashBugTracker.recordNonFatal("BackgroundAudioService.startFg", t)
+            }
+        }
+        when (intent.action) {
             ACTION_TOGGLE -> {
                 curPlaying = !curPlaying
                 mainHandler.post { onTogglePlayCallback?.invoke() }
                 syncSessionAndNotification()
-                return START_STICKY
+                return START_NOT_STICKY
             }
             ACTION_REWIND -> {
                 mainHandler.post { onSeekByCallback?.invoke(-15f) }
-                return START_STICKY
+                return START_NOT_STICKY
             }
             ACTION_FORWARD -> {
                 mainHandler.post { onSeekByCallback?.invoke(15f) }
-                return START_STICKY
+                return START_NOT_STICKY
             }
             else -> {
-                intent?.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() }?.let { curTitle = it }
-                intent?.getStringExtra(EXTRA_CHANNEL)?.takeIf { it.isNotBlank() }?.let { curChannel = it }
-                if (intent?.hasExtra(EXTRA_PLAYING) == true) {
+                intent.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() }?.let { curTitle = it }
+                intent.getStringExtra(EXTRA_CHANNEL)?.takeIf { it.isNotBlank() }?.let { curChannel = it }
+                if (intent.hasExtra(EXTRA_PLAYING)) {
                     curPlaying = intent.getBooleanExtra(EXTRA_PLAYING, true)
                 }
-                if (intent?.hasExtra(EXTRA_POSITION_MS) == true) {
+                if (intent.hasExtra(EXTRA_POSITION_MS)) {
                     curPositionMs = intent.getLongExtra(EXTRA_POSITION_MS, curPositionMs).coerceAtLeast(0L)
                 }
-                if (intent?.hasExtra(EXTRA_DURATION_MS) == true) {
+                if (intent.hasExtra(EXTRA_DURATION_MS)) {
                     curDurationMs = intent.getLongExtra(EXTRA_DURATION_MS, curDurationMs).coerceAtLeast(0L)
                 }
-                val newThumb = intent?.getStringExtra(EXTRA_THUMB_URL)?.takeIf { it.isNotBlank() }
+                val newThumb = intent.getStringExtra(EXTRA_THUMB_URL)?.takeIf { it.isNotBlank() }
                 if (newThumb != null && newThumb != curThumbUrl) {
                     curThumbUrl = newThumb
                     curThumbBitmap = null
@@ -152,7 +164,7 @@ class BackgroundAudioService : Service() {
                 syncSessionAndNotification()
             }
         }
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     private fun loadCoverAsync(url: String) {
@@ -464,7 +476,9 @@ class BackgroundAudioService : Service() {
             } catch (t: Throwable) {
                 pendingStart = false
                 NetworkClient.log("Фоновый звук: ${t.javaClass.simpleName}")
-                CrashBugTracker.recordNonFatal("BackgroundAudioService.start", t)
+                if (!(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && t is android.app.ForegroundServiceStartNotAllowedException)) {
+                    CrashBugTracker.recordNonFatal("BackgroundAudioService.start", t)
+                }
             }
         }
 

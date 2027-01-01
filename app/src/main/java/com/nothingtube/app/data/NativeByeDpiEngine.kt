@@ -223,7 +223,7 @@ object NativeByeDpiEngine {
             id = "whitelist_sni_max_2026",
             title = "Белый SNI Max/Rutube + OOB",
             desc = "Фейк max.ru TTL5 -> rutube.ru TTL9 -> Fake MD5 + OOB конец SNI (против жёсткого ТСПУ)",
-            args = listOf("-f-1", "-t5", "-n", "max.ru", "-o1", "-r1+s", "-s1+s", "-a1", "-At,r,s", "-f-1", "-t9", "-n", "rutube.ru", "-d1", "-r1+s", "-s2+s", "-a1", "-At,r,s", "-f-1", "-S", "-n", "ya.ru", "-d1", "-r-5+se", "-s-1+se", "-a1"),
+            args = listOf("-f-1", "-t5", "-n", "max.ru", "-o1", "-r1+s", "-s1+s", "-a1", "-At,r,s", "-f-1", "-t9", "-n", "rutube.ru", "-d1", "-r1+s", "-s2+s", "-a1", "-At,r,s", "-f-1", "-t4", "-n", "ya.ru", "-d1", "-r1+s", "-s2+s", "-a1"),
             mobilePriority = 1
         ),
         ByeDpiPreset(
@@ -258,7 +258,7 @@ object NativeByeDpiEngine {
             id = "tspu_anti_16kb_heavy_2026",
             title = "ТСПУ Анти-16КБ (Усиленный)",
             desc = "Двойной TLSRec + Disorder -> Fake gosuslugi.ru TTL6 -> Fake MD5 -> OOB SNI-End",
-            args = listOf("-d1", "-r1+s", "-r3+s", "-s1+s", "-s3+s", "-a1", "-At,r,s", "-f-1", "-t6", "-n", "gosuslugi.ru", "-d1", "-r1+s", "-s1+s", "-a1", "-At,r,s", "-f-1", "-S", "-d1", "-r1+s", "-a1", "-At,r,s", "-o1", "-r-5+se", "-s-1+se", "-a1"),
+            args = listOf("-d1", "-r1+s", "-r3+s", "-s1+s", "-s3+s", "-a1", "-At,r,s", "-f-1", "-t6", "-n", "gosuslugi.ru", "-d1", "-r1+s", "-s1+s", "-a1", "-At,r,s", "-f-1", "-t4", "-n", "ya.ru", "-d1", "-r1+s", "-a1", "-At,r,s", "-o1", "-r1+s", "-s2+s", "-a1"),
             mobilePriority = 1
         ),
         ByeDpiPreset(
@@ -272,7 +272,7 @@ object NativeByeDpiEngine {
             id = "pq_tls13_universal_2026",
             title = "TLS 1.3 PQ + SNI-End",
             desc = "Нарезка начала и конца SNI под постквантовый TLS 1.3 (Android 14–17 и 4G/Wi-Fi)",
-            args = listOf("-r1+s", "-r-3+se", "-s1+s", "-s-1+se", "-a1", "-At,r,s", "-d1", "-r-5+se", "-s-1+se", "-a1"),
+            args = listOf("-r1+s", "-r3+s", "-s1+s", "-s3+s", "-a1", "-At,r,s", "-d1", "-r1+s", "-s2+s", "-a1"),
             mobilePriority = 1
         ),
         ByeDpiPreset(
@@ -319,9 +319,9 @@ object NativeByeDpiEngine {
         ),
         ByeDpiPreset(
             id = "atomic_fake_md5",
-            title = "Fake MD5 + Disorder",
-            desc = "Фейк с невалидной MD5-подписью + Disorder + TLSRec",
-            args = listOf("-f-1", "-S", "-d1", "-r1+s", "-a1"),
+            title = "Fake Offset + Disorder",
+            desc = "Фейк TTL 5 + смещение + Disorder + TLSRec (совместимо с Android)",
+            args = listOf("-f-1", "-O1", "-t5", "-n", "ya.ru", "-d1", "-r1+s", "-s1+s", "-a1"),
             mobilePriority = 2
         ),
         ByeDpiPreset(
@@ -335,7 +335,7 @@ object NativeByeDpiEngine {
             id = "ru_fake_sni_2026",
             title = "Fake SNI + OOB (Универсал)",
             desc = "Каскад: Fake TTL4 + Disorder -> OOB конец SNI -> Fake MD5",
-            args = listOf("-f-1", "-t4", "-n", "www.google.com", "-r1+s", "-d1", "-a1", "-At,r,s", "-o1", "-r-5+se", "-s-1+se", "-a1", "-At,r,s", "-f-1", "-S", "-d1", "-r1+s", "-a1"),
+            args = listOf("-f-1", "-t4", "-n", "www.google.com", "-r1+s", "-d1", "-a1", "-At,r,s", "-o1", "-r1+s", "-s2+s", "-a1", "-At,r,s", "-f-1", "-t6", "-n", "vk.com", "-d1", "-r1+s", "-a1"),
             mobilePriority = 3
         ),
         ByeDpiPreset(
@@ -518,7 +518,7 @@ object NativeByeDpiEngine {
         return sanitizeArgs(out)
     }
 
-    private val safeBareFlagRegex = Regex("^(?:-S|-a[0-9]{1,2}|-A[a-z,]{1,16}|-t[0-9]{1,3}|-g[0-9]{1,3}|-T[0-9]{1,3}|-b[0-9]{3,6}|-M[a-z,]{1,8}|-K[a-z,]{1,8}|-e[a-zA-Z0-9]|-O-?[0-9]{1,4}(?:\\+[a-z]{1,4})?|-(?:s|d|o|q|f|r)-?[0-9]{1,4}(?::[0-9]{1,3}:[0-9]{1,3})?(?:\\+[a-z]{1,4})?)$")
+    private val safeBareFlagRegex = Regex("^(?:-a[0-9]{1,2}|-A[a-z,]{1,16}|-t[0-9]{1,3}|-g[0-9]{1,3}|-T[0-9]{1,3}|-b[0-9]{3,6}|-M[a-z,]{1,8}|-K[a-z,]{1,8}|-e[a-zA-Z0-9]|-O-?[0-9]{1,4}(?:\\+[a-z]{1,4})?|-(?:s|d|o|q|f|r)-?[0-9]{1,4}(?::[0-9]{1,3}:[0-9]{1,3})?(?:\\+[a-z]{1,4})?)$")
     private val safeSniHostRegex = Regex("^[a-zA-Z0-9][a-zA-Z0-9.-]{1,100}[a-zA-Z0-9]$")
 
     fun sanitizeArgs(rawArgs: List<String>): List<String> {
@@ -534,7 +534,7 @@ object NativeByeDpiEngine {
                 }
                 idx += 2
             } else if (safeBareFlagRegex.matches(tok)) {
-                safe.add(tok)
+                safe.add(if (tok == "-s-1+se") "-s-3+se" else tok)
                 idx++
             } else {
                 idx++

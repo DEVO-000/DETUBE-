@@ -1,3 +1,11 @@
+## [v2.5.1-beta18]
+### Исправление 5 критических багов из отчётов Bug-Watch
+- **Фоновый аудиосервис (`ForegroundServiceStartNotAllowedException`):** `BackgroundAudioService` переведён на `START_NOT_STICKY`, запускается заранее в `ON_PAUSE` для режима с выкл. экраном и корректно завершается при запрете FGS на Android 12–17.
+- **Субтитры Media3 (`Legacy decoding is disabled`):** убран устаревший `SingleSampleMediaSource`, субтитры подключаются через `DefaultMediaSourceFactory`.
+- **Прямые эфиры и HLS (`UnrecognizedInputFormatException`):** потоки `.m3u8` и HLS-качества всегда открываются через `HlsMediaSource`, а не `ProgressiveMediaSource`.
+- **Сбои аппаратного декодера VP9 (`MediaCodecVideoDecoderException`):** включён `setEnableDecoderFallback(true)` и автопереход на MP4/пониженное разрешение при ошибке декодера.
+- **ByeDPI и Invidious:** убран несовместимый с ядрами Android флаг `-S` (`TCP_MD5SIG`), исправлен срез `-s-1+se` (`split cancel`) и добавлен живой сервер `yt.chocolatemoo53.com`.
+
 ## [v2.5.1-beta17]
 ### Поиск HD-качеств на обходе и VPN (Piped API), стабильные офлайн-загрузки и локальный плеер
 - **Поиск 720P / 1080P / 4K для скачивания на обходе и VPN:** убрана ложная блокировка `IOS`/`ANDROID_VR` при таймауте пробы, добавлен откат на `HLS` при недоступном MP4, доразборка `hlsUrl` и мягкая проверка `NewPipe` на ByeDPI — поиск разрешений больше не зависает на `360P`.

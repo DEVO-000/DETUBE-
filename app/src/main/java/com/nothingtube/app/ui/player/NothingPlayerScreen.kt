@@ -1243,7 +1243,9 @@ fun NothingPlayerScreen(
             .setBackBuffer(if (isLite) 8_000 else 20_000, true)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
-        ExoPlayer.Builder(context)
+        val renderersFactory = androidx.media3.exoplayer.DefaultRenderersFactory(context)
+            .setEnableDecoderFallback(true)
+        ExoPlayer.Builder(context, renderersFactory)
             .setBandwidthMeter(bandwidthMeter)
             .setLoadControl(fastLoadControl)
             .setAudioAttributes(audioAttrs, true)
@@ -1637,6 +1639,21 @@ fun NothingPlayerScreen(
                         exoFirstFrame = false
                         streamReloadNonce++
                         return
+                    }
+                    val isDecoderErr = error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
+                        error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
+                        error.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED ||
+                        error.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES
+                    if (isDecoderErr && nativeErrorCount < 2) {
+                        val mp4Alt = nonHlsVids.firstOrNull { it.isMp4 && it.videoUrl != curSelectedDirectQ?.videoUrl && it.height <= (curSelectedDirectQ?.height ?: 1080) }
+                            ?: nonHlsVids.firstOrNull { it.height <= 720 && it.videoUrl != curSelectedDirectQ?.videoUrl }
+                        if (mp4Alt != null) {
+                            nativeErrorCount++
+                            forceSkipHls = true
+                            NetworkClient.log("EXO декодер ($logTag) -> переход на ${mp4Alt.label} MP4")
+                            selectedDirectQuality = mp4Alt
+                            return
+                        }
                     }
                     val curIdx = nonHlsVids.indexOfFirst { it.label == curSelectedDirectQ?.label }
                     val nextFallback = if (curIdx >= 0 && curIdx + 1 < nonHlsVids.size) nonHlsVids[curIdx + 1] else null
@@ -2050,6 +2067,13 @@ fun NothingPlayerScreen(
 
         val sources = ArrayList<MediaSource>()
         val hlsMaster = if (!useMasterHls) null else currentDetails.hlsUrl
+        val isMp4KeyHls = mp4QualityKey != null && (
+            mp4QualityKey.isHls ||
+                mp4QualityKey.videoUrl.contains(".m3u8", ignoreCase = true) ||
+                mp4QualityKey.videoUrl.contains("/hls_playlist", ignoreCase = true) ||
+                mp4QualityKey.videoUrl.contains("/hls_variant", ignoreCase = true)
+            )
+        val useHlsTransport = !hlsMaster.isNullOrBlank() || isMp4KeyHls
         val ua = if (!hlsMaster.isNullOrBlank()) {
             currentDetails.streamUserAgent
         } else {
@@ -2058,7 +2082,7 @@ fun NothingPlayerScreen(
         val httpFactory = OkHttpDataSource.Factory(NetworkClient.streamingHttpClient)
             .setUserAgent(ua)
             .setTransferListener(bandwidthMeter)
-        val dataSourceFactory: DataSource.Factory = if (!hlsMaster.isNullOrBlank()) {
+        val dataSourceFactory: DataSource.Factory = if (useHlsTransport) {
             httpFactory
         } else {
             DataSource.Factory {
@@ -2067,40 +2091,90 @@ fun NothingPlayerScreen(
                 )
             }
         }
+        val sub = selectedDirectSubtitle
+        val subConfig = sub?.let {
+            MediaItem.SubtitleConfiguration.Builder(Uri.parse(it.url))
+                .setMimeType(it.mimeType)
+                .setLanguage(it.languageTag)
+                .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                .build()
+        }
 
         if (!hlsMaster.isNullOrBlank()) {
-            sources.add(
-                HlsMediaSource.Factory(dataSourceFactory)
-                    .setAllowChunklessPreparation(true)
-                    .createMediaSource(MediaItem.fromUri(hlsMaster))
-            )
-        } else if (mp4QualityKey != null) {
-            sources.add(
-                ProgressiveMediaSource.Factory(dataSourceFactory)
-                    .createMediaSource(MediaItem.fromUri(mp4QualityKey.videoUrl))
-            )
-            if (mp4QualityKey.isVideoOnly && !mp4QualityKey.audioUrl.isNullOrBlank()) {
+            if (subConfig != null) {
+                val hlsItem = MediaItem.Builder()
+                    .setUri(hlsMaster)
+                    .setMimeType(androidx.media3.common.MimeTypes.APPLICATION_M3U8)
+                    .setSubtitleConfigurations(listOf(subConfig))
+                    .build()
                 sources.add(
-                    ProgressiveMediaSource.Factory(dataSourceFactory)
-                        .createMediaSource(MediaItem.fromUri(mp4QualityKey.audioUrl))
+                    androidx.media3.exoplayer.source.DefaultMediaSourceFactory(httpFactory)
+                        .createMediaSource(hlsItem)
                 )
+            } else {
+                sources.add(
+                    HlsMediaSource.Factory(httpFactory)
+                        .setAllowChunklessPreparation(true)
+                        .createMediaSource(MediaItem.fromUri(hlsMaster))
+                )
+            }
+        } else if (mp4QualityKey != null) {
+            if (isMp4KeyHls) {
+                if (subConfig != null) {
+                    val hlsItem = MediaItem.Builder()
+                        .setUri(mp4QualityKey.videoUrl)
+                        .setMimeType(androidx.media3.common.MimeTypes.APPLICATION_M3U8)
+                        .setSubtitleConfigurations(listOf(subConfig))
+                        .build()
+                    sources.add(
+                        androidx.media3.exoplayer.source.DefaultMediaSourceFactory(httpFactory)
+                            .createMediaSource(hlsItem)
+                    )
+                } else {
+                    sources.add(
+                        HlsMediaSource.Factory(httpFactory)
+                            .setAllowChunklessPreparation(true)
+                            .createMediaSource(MediaItem.fromUri(mp4QualityKey.videoUrl))
+                    )
+                }
+            } else {
+                if (subConfig != null) {
+                    val vItem = MediaItem.Builder()
+                        .setUri(mp4QualityKey.videoUrl)
+                        .setSubtitleConfigurations(listOf(subConfig))
+                        .build()
+                    sources.add(
+                        androidx.media3.exoplayer.source.DefaultMediaSourceFactory(dataSourceFactory)
+                            .createMediaSource(vItem)
+                    )
+                } else {
+                    sources.add(
+                        ProgressiveMediaSource.Factory(dataSourceFactory)
+                            .createMediaSource(MediaItem.fromUri(mp4QualityKey.videoUrl))
+                    )
+                }
+            }
+            if (mp4QualityKey.isVideoOnly && !mp4QualityKey.audioUrl.isNullOrBlank()) {
+                val aUrl = mp4QualityKey.audioUrl
+                val isAudioHls = aUrl.contains(".m3u8", ignoreCase = true) ||
+                    aUrl.contains("/hls_playlist", ignoreCase = true) ||
+                    aUrl.contains("/hls_variant", ignoreCase = true)
+                if (isAudioHls) {
+                    sources.add(
+                        HlsMediaSource.Factory(httpFactory)
+                            .setAllowChunklessPreparation(true)
+                            .createMediaSource(MediaItem.fromUri(aUrl))
+                    )
+                } else {
+                    sources.add(
+                        ProgressiveMediaSource.Factory(dataSourceFactory)
+                            .createMediaSource(MediaItem.fromUri(aUrl))
+                    )
+                }
             }
         } else {
             if (!videoId.isNullOrBlank()) useWebFallback = true
             return@LaunchedEffect
-        }
-
-        val sub = selectedDirectSubtitle
-        if (sub != null) {
-            val subConfig = MediaItem.SubtitleConfiguration.Builder(Uri.parse(sub.url))
-                .setMimeType(sub.mimeType)
-                .setLanguage(sub.languageTag)
-                .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
-                .build()
-            sources.add(
-                SingleSampleMediaSource.Factory(dataSourceFactory)
-                    .createMediaSource(subConfig, C.TIME_UNSET)
-            )
         }
 
         val finalSource = if (sources.size == 1) sources[0] else MergingMediaSource(*sources.toTypedArray())
@@ -3183,7 +3257,7 @@ fun NothingPlayerScreen(
                     val willEnterPip = curPipEnabled && !curRoadMode && !curIsMinimized && MainActivity.isVideoPlayingForPip
                     if (!curRoadMode && !inSysPip && !willEnterPip) {
                         val playingNow = curPlayingState || (curUsingExo && exoPlayer.playWhenReady)
-                        if (playingNow && curBgPlay) {
+                        if (playingNow && (curBgPlay || curScreenOffPlay)) {
                             wasPlayingBeforeStop = true
                             startBgAudioService()
                         }

@@ -941,12 +941,14 @@ object YouTubeRepository {
             }
         } ?: accRef.get()
         var combined = mergeDetails(merged, getCachedStream(videoUrl)) ?: merged ?: getCachedStream(videoUrl)
-        if (combined != null && combined.qualities.none { it.height >= 720 } && !combined.hlsUrl.isNullOrBlank()) {
+        val curCombined = combined
+        val curHlsUrl = curCombined?.hlsUrl
+        if (curCombined != null && curCombined.qualities.none { it.height >= 720 } && !curHlsUrl.isNullOrBlank()) {
             val hlsExtra = withTimeoutOrNull(4_000L) {
-                InnerTubeFallback.parseMasterHlsQualities(combined.hlsUrl!!, combined.streamUserAgent)
+                InnerTubeFallback.parseMasterHlsQualities(curHlsUrl, curCombined.streamUserAgent)
             }.orEmpty()
             if (hlsExtra.isNotEmpty()) {
-                combined = mergeDetails(combined, combined.copy(qualities = hlsExtra)) ?: combined
+                combined = mergeDetails(curCombined, curCombined.copy(qualities = hlsExtra)) ?: curCombined
             }
         }
         if (combined != null && combined.qualities.isNotEmpty()) {
