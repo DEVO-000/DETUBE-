@@ -499,7 +499,7 @@ def check_firebase_user_reports(findings: list[dict[str, str]]) -> list[str]:
     known_ids: set[str] = set()
     if REPO and GH_TOKEN:
         q = urllib.parse.quote(BOT_LABEL)
-        ic, issues = gh_api(f"/issues?state=all&labels={q}&per_page=50")
+        ic, issues = gh_api(f"/issues?state=all&labels={q}&per_page=100")
         if ic == 200 and isinstance(issues, list):
             for iss in issues:
                 blob = f"{iss.get('title', '')}\n{iss.get('body', '')}"
@@ -507,7 +507,7 @@ def check_firebase_user_reports(findings: list[dict[str, str]]) -> list[str]:
                     known_ids.add(m)
 
     recent.sort(key=lambda x: int(x.get("ts") or 0), reverse=True)
-    fresh = [r for r in recent if str(r.get("id", "")) not in known_ids][:6]
+    fresh = [r for r in recent if str(r.get("id", "")) not in known_ids][:10]
     for r in fresh:
         rid = redact(str(r.get("id", "")))
         lvl = str(r.get("level", "REPORT")).upper()
@@ -524,6 +524,7 @@ def check_firebase_user_reports(findings: list[dict[str, str]]) -> list[str]:
             detail_parts.append(f"Детали/лог:\n```\n{stack}\n```")
         findings.append({
             "severity": "ERROR" if lvl in {"CRASH", "USER_REPORT"} else "WARN",
+            "kind": "user_report",
             "title": f"Отчёт [{lvl}/{tag}]: {msg[:72]} ({rid})",
             "detail": "\n".join(detail_parts),
         })
@@ -583,27 +584,29 @@ def analyze_failed_workflow_run(findings: list[dict[str, str]]) -> dict[str, str
     return info
 
 
-def upsert_github_issue(title: str, body: str) -> str:
+def upsert_github_issue(title: str, body: str) -> tuple[str, bool]:
     if not REPO or not GH_TOKEN:
-        return ""
+        return "", False
     gh_api(
         "/labels",
         method="POST",
         body={"name": BOT_LABEL, "color": "D71921", "description": "Автоматические находки Bug-Watch бота"},
     )
     q = urllib.parse.quote(BOT_LABEL)
-    code, issues = gh_api(f"/issues?state=open&labels={q}&per_page=50")
+    code, issues = gh_api(f"/issues?state=open&labels={q}&per_page=100")
     if code == 200 and isinstance(issues, list):
         for issue in issues:
             if str(issue.get("title", "")).strip() == title.strip():
                 gh_api(f"/issues/{issue['number']}/comments", method="POST", body={"body": body})
-                return str(issue.get("html_url", ""))
+                return str(issue.get("html_url", "")), False
     code, created = gh_api(
         "/issues",
         method="POST",
         body={"title": title[:240], "body": body[:60000], "labels": [BOT_LABEL]},
     )
-    return str(created.get("html_url", "")) if code in (200, 201) and isinstance(created, dict) else ""
+    if code in (200, 201) and isinstance(created, dict):
+        return str(created.get("html_url", "")), True
+    return "", False
 
 
 def send_telegram(text: str) -> bool:
@@ -621,15 +624,18 @@ def send_telegram(text: str) -> bool:
     if cur:
         chunks.append(cur)
     url = f"https://api.telegram.org/bot{TG_TOKEN}/sendMessage"
-    return all(
-        200 <= http_request(
+    all_ok = True
+    for ch in chunks:
+        code, resp_text = http_request(
             url,
             method="POST",
             json_body={"chat_id": TG_CHAT_ID, "text": ch, "disable_web_page_preview": True},
             timeout=15,
-        )[0] < 300
-        for ch in chunks
-    )
+        )
+        if not (200 <= code < 300):
+            print(f"Telegram API error HTTP {code}: {redact(resp_text)[:200]}")
+            all_ok = False
+    return all_ok
 
 
 def main() -> int:
@@ -683,6 +689,7 @@ def main() -> int:
 
     should_alert = bool(findings) or TEST_NOTIFY
     issue_url = ""
+    issue_created = False
     if should_alert and (errors or EVENT_NAME in {"schedule", "workflow_run"} or TEST_NOTIFY):
         if findings:
             top = findings[0]["title"]
@@ -690,26 +697,33 @@ def main() -> int:
         else:
             issue_title = "[Bug-Watch] Тестовая проверка бота"
         if REPO and GH_TOKEN:
-            issue_url = upsert_github_issue(issue_title, report_md)
+            issue_url, issue_created = upsert_github_issue(issue_title, report_md)
 
-    if should_alert and TG_TOKEN and TG_CHAT_ID:
-        tg_lines = [
-            f"NothingTube Bug-Watch ({EVENT_NAME})",
-            f"Ref: {REF_NAME or 'main'} ({SHA[:7] or 'local'})",
-        ]
-        if meta_notes:
-            tg_lines.append(" | ".join(meta_notes))
-        if findings:
-            tg_lines.append(f"Ошибок: {len(errors)} | Предупреждений: {len(warns)}")
-            for f in findings[:8]:
-                tg_lines.append(f"\n[{f['severity']}] {f['title']}\n{f['detail'][:500]}")
+    has_user_reports = any(f.get("kind") == "user_report" for f in findings)
+    should_send_tg = TEST_NOTIFY or (
+        should_alert and (EVENT_NAME != "schedule" or has_user_reports or bool(errors) or issue_created)
+    )
+    if should_send_tg:
+        if not TG_TOKEN or not TG_CHAT_ID:
+            print("Telegram alert skipped: не заданы секреты TELEGRAM_BOT_TOKEN/TG_BOT_TOKEN или TELEGRAM_CHAT_ID/TG_CHAT_ID")
         else:
-            tg_lines.append("Тест пройден: проблем не найдено.")
-        if issue_url:
-            tg_lines.append(f"\nIssue: {issue_url}")
-        if run_url:
-            tg_lines.append(f"Run: {run_url}")
-        print(f"Telegram alert sent: {send_telegram(chr(10).join(tg_lines))}")
+            tg_lines = [
+                f"NothingTube Bug-Watch ({EVENT_NAME})",
+                f"Ref: {REF_NAME or 'main'} ({SHA[:7] or 'local'})",
+            ]
+            if meta_notes:
+                tg_lines.append(" | ".join(meta_notes))
+            if findings:
+                tg_lines.append(f"Ошибок: {len(errors)} | Предупреждений: {len(warns)}")
+                for f in findings[:10]:
+                    tg_lines.append(f"\n[{f['severity']}] {f['title']}\n{f['detail'][:1200]}")
+            else:
+                tg_lines.append("Тест пройден: проблем не найдено.")
+            if issue_url:
+                tg_lines.append(f"\nIssue: {issue_url}")
+            if run_url:
+                tg_lines.append(f"Run: {run_url}")
+            print(f"Telegram alert sent: {send_telegram(chr(10).join(tg_lines))}")
 
     return 1 if (errors and EVENT_NAME in {"push", "pull_request"}) else 0
 

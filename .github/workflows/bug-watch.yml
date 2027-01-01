@@ -13,7 +13,7 @@ on:
     types:
       - completed
   schedule:
-    - cron: '17 */2 * * *'
+    - cron: '*/20 * * * *'
   workflow_dispatch:
     inputs:
       test_notify:
@@ -43,8 +43,8 @@ jobs:
       - name: Run Bug Watch checks
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN || secrets.TG_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID || secrets.TG_CHAT_ID }}
           TEST_NOTIFY: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.test_notify) || 'false' }}
           CHECK_NETWORK: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.check_network) || 'auto' }}
         run: |
