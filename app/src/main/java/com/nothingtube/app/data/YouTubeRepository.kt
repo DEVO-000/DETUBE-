@@ -870,78 +870,92 @@ object YouTubeRepository {
     }
 
     suspend fun loadDownloadQualities(videoUrl: String, forceRefresh: Boolean = false): List<VideoQualityOption> {
+        val onDpiOnly = NothingDpiProxy.isByeDpiOnlyActive()
         if (!forceRefresh) {
             val cached = getCachedStream(videoUrl)
-            val directSample = cached?.qualities?.firstOrNull { !it.isHls && it.height >= 480 && isDirectGoogleVideoUrl(it.videoUrl) }
-            if (cached != null && directSample != null &&
-                InnerTubeFallback.isStreamReachableFast(directSample.videoUrl, directSample.userAgent, false, 2_000L)
-            ) {
-                return cached.qualities
+            val hdSample = cached?.qualities?.firstOrNull { it.height >= 720 && (isDirectGoogleVideoUrl(it.videoUrl) || it.isHls) }
+            if (cached != null && hdSample != null) {
+                val probeMs = if (onDpiOnly) 3_200L else 2_200L
+                if (hdSample.isHls || InnerTubeFallback.isStreamReachableFast(hdSample.videoUrl, hdSample.userAgent, false, probeMs)) {
+                    return cached.qualities
+                }
             }
         }
         ensureInitialized()
-        val merged = coroutineScope {
-            val ch = Channel<StreamDetails?>(3)
-            val jInner = launch(Dispatchers.IO) {
-                val r = try {
-                    withTimeoutOrNull(13_000L) { InnerTubeFallback.fetchStreamDetailsFast(videoUrl, forDownload = true) }
-                } catch (ce: CancellationException) {
-                    throw ce
-                } catch (_: Throwable) {
-                    null
+        val accRef = java.util.concurrent.atomic.AtomicReference<StreamDetails?>(null)
+        val merged = withTimeoutOrNull(14_000L) {
+            coroutineScope {
+                val ch = Channel<StreamDetails?>(3)
+                val jInner = launch(Dispatchers.IO) {
+                    val r = try {
+                        withTimeoutOrNull(12_000L) { InnerTubeFallback.fetchStreamDetailsFast(videoUrl, forDownload = true) }
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Throwable) {
+                        null
+                    }
+                    ch.trySend(r)
                 }
-                ch.trySend(r)
-            }
-            val jNewPipe = launch(Dispatchers.IO) {
-                val r = try {
-                    withTimeoutOrNull(13_000L) { tryNewPipeFast(videoUrl, skipProbe = false) }
-                } catch (ce: CancellationException) {
-                    throw ce
-                } catch (_: Throwable) {
-                    null
+                val jNewPipe = launch(Dispatchers.IO) {
+                    val r = try {
+                        withTimeoutOrNull(12_000L) { tryNewPipeFast(videoUrl, skipProbe = onDpiOnly) }
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Throwable) {
+                        null
+                    }
+                    ch.trySend(r)
                 }
-                ch.trySend(r)
-            }
-            val jInv = launch(Dispatchers.IO) {
-                val r = try {
-                    withTimeoutOrNull(12_000L) { InvidiousFallback.fetchStreamDetailsFast(videoUrl) }
-                } catch (ce: CancellationException) {
-                    throw ce
-                } catch (_: Throwable) {
-                    null
+                val jInv = launch(Dispatchers.IO) {
+                    val r = try {
+                        withTimeoutOrNull(10_500L) { InvidiousFallback.fetchStreamDetailsFast(videoUrl) }
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Throwable) {
+                        null
+                    }
+                    ch.trySend(r)
                 }
-                ch.trySend(r)
-            }
-            var acc: StreamDetails? = null
-            try {
-                for (i in 0 until 3) {
-                    val item = ch.receive()
-                    if (item != null) {
-                        acc = mergeDetails(item, acc)
-                        if (acc != null && acc.qualities.any { it.height >= 720 && isDirectGoogleVideoUrl(it.videoUrl) }) {
-                            jInner.cancel()
-                            jNewPipe.cancel()
-                            jInv.cancel()
-                            return@coroutineScope acc
+                var acc: StreamDetails? = null
+                try {
+                    for (i in 0 until 3) {
+                        val item = ch.receive()
+                        if (item != null) {
+                            acc = mergeDetails(item, acc)
+                            accRef.set(acc)
+                            if (acc != null && acc.qualities.any { it.height >= 720 && (isDirectGoogleVideoUrl(it.videoUrl) || it.isHls) }) {
+                                jInner.cancel()
+                                jNewPipe.cancel()
+                                jInv.cancel()
+                                return@coroutineScope acc
+                            }
                         }
                     }
+                } finally {
+                    jInner.cancel()
+                    jNewPipe.cancel()
+                    jInv.cancel()
+                    ch.close()
                 }
-            } finally {
-                jInner.cancel()
-                jNewPipe.cancel()
-                jInv.cancel()
-                ch.close()
+                acc
             }
-            acc
+        } ?: accRef.get()
+        var combined = mergeDetails(merged, getCachedStream(videoUrl)) ?: merged ?: getCachedStream(videoUrl)
+        if (combined != null && combined.qualities.none { it.height >= 720 } && !combined.hlsUrl.isNullOrBlank()) {
+            val hlsExtra = withTimeoutOrNull(4_000L) {
+                InnerTubeFallback.parseMasterHlsQualities(combined.hlsUrl!!, combined.streamUserAgent)
+            }.orEmpty()
+            if (hlsExtra.isNotEmpty()) {
+                combined = mergeDetails(combined, combined.copy(qualities = hlsExtra)) ?: combined
+            }
         }
-        if (merged != null && merged.qualities.isNotEmpty()) {
-            val combined = mergeDetails(merged, getCachedStream(videoUrl)) ?: merged
+        if (combined != null && combined.qualities.isNotEmpty()) {
             if (combined.qualities.any { it.height >= 480 }) {
                 synchronized(streamCache) { streamCache.put(videoUrl, Pair(System.currentTimeMillis(), combined)) }
             }
             return combined.qualities
         }
-        return getCachedStream(videoUrl)?.qualities.orEmpty()
+        return emptyList()
     }
 
     private fun mergeDetails(primary: StreamDetails?, secondary: StreamDetails?): StreamDetails? {
@@ -1032,13 +1046,14 @@ object YouTubeRepository {
         }
         val sample = rawNp.qualities.firstOrNull { !it.isHls && it.height in 360..1080 } ?: rawNp.qualities.firstOrNull()
         if (sample != null) {
+            val probeMs = if (NothingDpiProxy.isByeDpiOnlyActive()) 3_600L else 2_400L
             val ok = skipProbe || DevModeManager.skipStreamProbe.value || (
-                InnerTubeFallback.isStreamReachableFast(sample.videoUrl, sample.userAgent, sample.isHls, 2_200L) &&
+                InnerTubeFallback.isStreamReachableFast(sample.videoUrl, sample.userAgent, sample.isHls, probeMs) &&
                 (sample.audioUrl.isNullOrBlank() || InnerTubeFallback.isStreamReachableFast(
                     sample.audioUrl,
                     InnerTubeFallback.resolveUserAgentForStreamUrl(sample.audioUrl, sample.userAgent),
                     sample.isHls,
-                    2_200L
+                    probeMs
                 ))
             )
             if (ok) {

@@ -17,9 +17,15 @@ object InvidiousFallback {
     private val bgScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val defaultInstances = listOf(
         "https://inv.nadeko.net",
-        "https://invidious.nerdvpn.de",
         "https://yewtu.be",
-        "https://inv.perditum.com"
+        "https://invidious.fdn.fr",
+        "https://invidious.jing.rocks"
+    )
+    private val pipedInstances = listOf(
+        "https://pipedapi.kavin.rocks",
+        "https://api.piped.private.coffee",
+        "https://pipedapi.r4fo.com",
+        "https://pipedapi.darkness.services"
     )
 
     @Volatile
@@ -104,11 +110,14 @@ object InvidiousFallback {
         val videoId = InnerTubeFallback.extractVideoId(videoUrl)
             ?: throw IllegalStateException("Не удалось определить ID видео")
 
+        val now = System.currentTimeMillis()
         val targets = resolveInstancesImmediate()
-        val ch = Channel<StreamDetails?>(targets.size)
+        val activePiped = pipedInstances.filter { (deadInstancesUntilMs[it] ?: 0L) <= now }.ifEmpty { pipedInstances }.take(3)
+        val totalJobs = targets.size + activePiped.size
+        val ch = Channel<StreamDetails?>(totalJobs)
         val errors = Collections.synchronizedList(ArrayList<String>())
 
-        val jobs = targets.map { base ->
+        val invJobs = targets.map { base ->
             launch(Dispatchers.IO) {
                 val host = base.substringAfter("://")
                 try {
@@ -121,7 +130,7 @@ object InvidiousFallback {
                     NetworkClient.executeCancellable(NetworkClient.probeHttpClient, req).use { resp ->
                         val raw = resp.body?.string().orEmpty()
                         if (!resp.isSuccessful || !raw.startsWith("{")) {
-                            if (resp.code >= 500 || resp.code == 403 || resp.code == 429) {
+                            if (resp.code >= 500 || resp.code == 401 || resp.code == 403 || resp.code == 404 || resp.code == 429) {
                                 deadInstancesUntilMs[base] = System.currentTimeMillis() + 600_000L
                             }
                             errors.add("$host: HTTP ${resp.code}")
@@ -153,16 +162,60 @@ object InvidiousFallback {
             }
         }
 
+        val pipedJobs = activePiped.map { base ->
+            launch(Dispatchers.IO) {
+                val host = base.substringAfter("://")
+                try {
+                    val req = Request.Builder()
+                        .url("$base/streams/$videoId")
+                        .header("Accept", "application/json")
+                        .get()
+                        .build()
+                    var jsonObj: JSONObject? = null
+                    NetworkClient.executeCancellable(NetworkClient.probeHttpClient, req).use { resp ->
+                        val raw = resp.body?.string().orEmpty()
+                        if (!resp.isSuccessful || !raw.startsWith("{")) {
+                            if (resp.code >= 500 || resp.code == 401 || resp.code == 403 || resp.code == 404 || resp.code == 429) {
+                                deadInstancesUntilMs[base] = System.currentTimeMillis() + 600_000L
+                            }
+                            errors.add("$host: HTTP ${resp.code}")
+                            return@use
+                        }
+                        val json = JSONObject(raw)
+                        if (json.optString("error", "").isNotBlank() || json.optString("message", "").isNotBlank()) {
+                            errors.add("$host: ${json.optString("message").ifBlank { json.optString("error") }}")
+                            return@use
+                        }
+                        jsonObj = json
+                    }
+                    val parsed = jsonObj?.let { parsePipedResponse(videoUrl, it) }
+                    if (parsed != null && parsed!!.qualities.isNotEmpty()) {
+                        NetworkClient.log("Piped $host: OK (${parsed!!.qualities.size} кач.)")
+                        ch.trySend(parsed)
+                    } else {
+                        ch.trySend(null)
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    deadInstancesUntilMs[base] = System.currentTimeMillis() + 300_000L
+                    errors.add("$host: ${t.javaClass.simpleName}")
+                    ch.trySend(null)
+                }
+            }
+        }
+
+        val allJobs = invJobs + pipedJobs
         try {
-            for (i in 0 until targets.size) {
+            for (i in 0 until totalJobs) {
                 val res = ch.receive()
                 if (res != null) {
-                    jobs.forEach { it.cancel() }
+                    allJobs.forEach { it.cancel() }
                     return@coroutineScope res
                 }
             }
         } finally {
-            jobs.forEach { it.cancel() }
+            allJobs.forEach { it.cancel() }
             ch.close()
         }
 
@@ -373,6 +426,113 @@ object InvidiousFallback {
             description = description,
             channelUrl = channelUrl,
             likeCount = json.optLong("likeCount", -1L)
+        )
+    }
+
+    private suspend fun parsePipedResponse(videoUrl: String, json: JSONObject): StreamDetails? {
+        val ua = NetworkClient.USER_AGENT
+        val title = json.optString("title", "").trim()
+        val author = json.optString("uploader", "").trim()
+        val uploaderUrl = json.optString("uploaderUrl", "").trim()
+        val channelUrl = when {
+            uploaderUrl.startsWith("http") -> uploaderUrl
+            uploaderUrl.startsWith("/") -> "https://www.youtube.com$uploaderUrl"
+            else -> null
+        }
+        val description = json.optString("description", "").trim()
+        val views = json.optLong("views", -1L)
+        val meta = if (views >= 0L) YouTubeRepository.formatViews(views) else ""
+        val hlsUrl = json.optString("hls", "").trim().takeIf { it.startsWith("http") }
+
+        val audioArr = json.optJSONArray("audioStreams") ?: JSONArray()
+        var bestAudioUrl: String? = null
+        var bestAudioScore = -1L
+        for (i in 0 until audioArr.length()) {
+            val item = audioArr.optJSONObject(i) ?: continue
+            val url = item.optString("url", "").trim()
+            if (!url.startsWith("http")) continue
+            val mime = item.optString("mimeType", "").lowercase(Locale.US)
+            val br = item.optLong("bitrate", 0L)
+            val trackId = item.optString("audioTrackId", "")
+            val trackName = item.optString("audioTrackName", "")
+            val trackLocale = item.optString("audioTrackLocale", "")
+            val isRu = InnerTubeFallback.isExplicitRussianTrack(trackId.ifBlank { trackLocale }, trackName, "")
+            var score = br
+            if (mime.contains("mp4") || mime.contains("mp4a")) score += 400_000_000L
+            if (AppSettings.autoYtRuDub.value && isRu) score += 5_000_000_000L
+            if (score > bestAudioScore) {
+                bestAudioScore = score
+                bestAudioUrl = url
+            }
+        }
+
+        val videoArr = json.optJSONArray("videoStreams") ?: JSONArray()
+        val qualityMap = LinkedHashMap<Int, VideoQualityOption>()
+        data class PipedVid(val h: Int, val url: String, val videoOnly: Boolean, val isMp4: Boolean, val score: Int)
+        val vids = ArrayList<PipedVid>()
+        for (i in 0 until videoArr.length()) {
+            val item = videoArr.optJSONObject(i) ?: continue
+            val url = item.optString("url", "").trim()
+            if (!url.startsWith("http")) continue
+            val h = item.optInt("height", 0).takeIf { it >= 144 }
+                ?: parseQualityHeight(item.optString("quality", ""), "")
+            if (h < 144) continue
+            val mime = item.optString("mimeType", "").lowercase(Locale.US)
+            val isMp4 = mime.contains("mp4")
+            val vo = item.optBoolean("videoOnly", true)
+            val fps = item.optInt("fps", 30)
+            val score = (if (isMp4) 100 else 0) + (if (!vo) 30 else 0) + (if (fps >= 50) 10 else 0)
+            vids.add(PipedVid(h, url, vo, isMp4, score))
+        }
+        vids.sortedWith(compareByDescending<PipedVid> { it.h }.thenByDescending { it.score }).forEach { v ->
+            if (!qualityMap.containsKey(v.h)) {
+                if (v.videoOnly && bestAudioUrl.isNullOrBlank()) return@forEach
+                qualityMap[v.h] = VideoQualityOption(
+                    label = when { v.h >= 2160 -> "4K"; v.h >= 1440 -> "2K"; else -> "${v.h}P" },
+                    height = v.h,
+                    videoUrl = v.url,
+                    audioUrl = if (v.videoOnly) bestAudioUrl else null,
+                    isVideoOnly = v.videoOnly,
+                    isMp4 = v.isMp4,
+                    isHls = false,
+                    userAgent = ua
+                )
+            }
+        }
+        if (!bestAudioUrl.isNullOrBlank()) {
+            qualityMap[1] = VideoQualityOption(
+                label = "АУДИО",
+                height = 1,
+                videoUrl = bestAudioUrl,
+                audioUrl = null,
+                isVideoOnly = false,
+                isMp4 = false,
+                isHls = false,
+                userAgent = ua
+            )
+        }
+        val list = qualityMap.values.sortedByDescending { it.height }
+        val sample = list.firstOrNull { it.height in 360..1080 } ?: list.firstOrNull()
+        if (sample != null) {
+            val ok = InnerTubeFallback.isStreamReachableFast(sample.videoUrl, sample.userAgent, false, 2_200L)
+            if (!ok) return null
+        } else if (hlsUrl == null) {
+            return null
+        }
+        return StreamDetails(
+            url = videoUrl,
+            title = title,
+            channel = author,
+            avatarUrl = null,
+            metaText = meta,
+            hlsUrl = hlsUrl,
+            streamUserAgent = ua,
+            qualities = list,
+            subtitles = emptyList(),
+            related = emptyList(),
+            description = description,
+            channelUrl = channelUrl,
+            likeCount = json.optLong("likes", -1L)
         )
     }
 

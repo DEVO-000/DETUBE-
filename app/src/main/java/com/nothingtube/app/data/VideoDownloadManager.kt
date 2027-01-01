@@ -1361,7 +1361,8 @@ object VideoDownloadManager {
         url: String,
         userAgent: String,
         rangeHeader: String? = null,
-        forceHeaderRange: Boolean = false
+        forceHeaderRange: Boolean = false,
+        forceCloseConn: Boolean = false
     ): Request {
         var targetUrl = url
         var applyHeader = rangeHeader
@@ -1385,6 +1386,9 @@ object VideoDownloadManager {
             .get()
         if (!applyHeader.isNullOrBlank()) {
             b.header("Range", applyHeader)
+        }
+        if (forceCloseConn) {
+            b.header("Connection", "close")
         }
         return b.build()
     }
@@ -1439,7 +1443,8 @@ object VideoDownloadManager {
         } catch (seqErr: Throwable) {
             checkCancelled(taskId)
             val low = (seqErr.message ?: "").lowercase(Locale.US)
-            if (low.contains("403") || low.contains("416") || low.contains("503") || low.contains("reset")) {
+            val allowDirectGet = !NothingDpiProxy.isByeDpiOnlyActive() || low.contains("416")
+            if (allowDirectGet && (low.contains("403") || low.contains("416") || low.contains("503") || low.contains("reset"))) {
                 dest.delete()
                 doDownloadDirectGet(taskId, url, userAgent, dest, onProgress)
             } else {
@@ -1491,7 +1496,7 @@ object VideoDownloadManager {
                     checkCancelled(taskId)
                     val rangeStart = downloaded
                     if (rangeStart > endByte) break
-                    val call = newTrackedCall(taskId, buildMediaRequest(url, userAgent, "bytes=$rangeStart-$endByte"))
+                    val call = newTrackedCall(taskId, buildMediaRequest(url, userAgent, "bytes=$rangeStart-$endByte", forceCloseConn = attempt > 1))
                     try {
                         call.execute().use { resp ->
                             if (resp.code == 416) {
@@ -1597,7 +1602,7 @@ object VideoDownloadManager {
                     checkCancelled(taskId)
                     val rangeStart = downloaded
                     if (rangeStart > endByte) break
-                    val call = newTrackedCall(taskId, buildMediaRequest(url, userAgent, "bytes=$rangeStart-$endByte", forceHeaderRange = forceHeaderRange))
+                    val call = newTrackedCall(taskId, buildMediaRequest(url, userAgent, "bytes=$rangeStart-$endByte", forceHeaderRange = forceHeaderRange, forceCloseConn = attempt > 1))
                     try {
                         call.execute().use { resp ->
                             if (resp.code == 416 && downloaded > 0L) {
@@ -1652,8 +1657,8 @@ object VideoDownloadManager {
                         if (lowM.contains("http 503")) {
                             forceHeaderRange = !forceHeaderRange
                         }
-                        if (isDpi && adaptiveDpiStep > 384L * 1024L) {
-                            adaptiveDpiStep = 384L * 1024L
+                        if (isDpi) {
+                            adaptiveDpiStep = if (adaptiveDpiStep > 384L * 1024L) 384L * 1024L else 256L * 1024L
                         }
                         if (lowM.contains("http 403") || lowM.contains("http 410") || (lowM.contains("http 503") && attempt >= 3) || attempt >= 4) throw t
                         try { Thread.sleep(520L * attempt) } catch (_: InterruptedException) {}
@@ -2021,8 +2026,9 @@ object VideoDownloadManager {
     ) {
         val total = urls.size
         var done = 0
+        val segBatch = if (NothingDpiProxy.isByeDpiOnlyActive()) 2 else 6
         FileOutputStream(dest).use { out ->
-            for (batch in urls.chunked(6)) {
+            for (batch in urls.chunked(segBatch)) {
                 checkCancelled(taskId)
                 val chunks = coroutineScope {
                     batch.map { segUrl ->
@@ -2030,10 +2036,10 @@ object VideoDownloadManager {
                             val attempts = listOf(userAgent, SAFARI_UA)
                             var lastCode = 0
                             var bytes: ByteArray? = null
-                            for (tryIdx in 0 until 3) {
+                            for (tryIdx in 0 until 4) {
                                 val ua = attempts[tryIdx.coerceAtMost(attempts.lastIndex)]
                                 checkCancelled(taskId)
-                                val call = newTrackedCall(taskId, buildMediaRequest(segUrl, ua))
+                                val call = newTrackedCall(taskId, buildMediaRequest(segUrl, ua, forceCloseConn = tryIdx > 0))
                                 try {
                                     call.execute().use { resp ->
                                         lastCode = resp.code

@@ -973,10 +973,11 @@ private fun parseWebExtractedStreams(jsonStr: String, ua: String): List<VideoQua
     }
 
     val result = qualityMap.values.sortedByDescending { it.height }.toMutableList()
-    if (result.isEmpty() && hls.isNotBlank()) {
+    if (result.none { it.height >= 720 } && hls.isNotBlank()) {
         result.add(
+            0,
             VideoQualityOption(
-                label = "HLS",
+                label = "720P",
                 height = 720,
                 videoUrl = hls,
                 audioUrl = null,
@@ -987,7 +988,7 @@ private fun parseWebExtractedStreams(jsonStr: String, ua: String): List<VideoQua
             )
         )
     }
-    return result
+    return result.sortedByDescending { it.height }
 }
 
 private const val SAFE_MOBILE_CSS =

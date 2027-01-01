@@ -733,7 +733,11 @@ object InnerTubeFallback {
             rawProfiles
         }
         val healthyProfiles = baseProfiles.filterNot { isProfileTemporarilyBroken(it.label) }
-        val filteredProfiles = if (healthyProfiles.isNotEmpty()) healthyProfiles else rawProfiles
+        val filteredProfiles = when {
+            forDownload -> rawProfiles
+            healthyProfiles.isNotEmpty() -> healthyProfiles
+            else -> rawProfiles
+        }
         if (filteredProfiles.isEmpty()) {
             throw IllegalStateException("Прямые профили временно на паузе — быстрый резерв")
         }
@@ -884,8 +888,17 @@ object InnerTubeFallback {
 
         if (forDownload) {
             val sample = parsed.qualities.firstOrNull { !it.isHls && it.height in 360..1080 } ?: parsed.qualities.first()
-            if (!sample.isHls && !isStreamReachableFast(sample.videoUrl, sample.userAgent, false, 2_200L)) {
-                throw IllegalStateException("Stream HTTP 403")
+            val dlProbeMs = if (NothingDpiProxy.isAnyTunnelActive()) 2_600L else 4_200L
+            if (!sample.isHls && !isStreamReachableFast(sample.videoUrl, sample.userAgent, false, dlProbeMs)) {
+                val hlsBackup = parsed.hlsUrl?.takeIf { it.isNotBlank() }
+                if (!hlsBackup.isNullOrBlank()) {
+                    val hlsQs = withTimeoutOrNull(4_500L) { parseMasterHlsQualities(hlsBackup, profile.userAgent) }.orEmpty()
+                    if (hlsQs.isNotEmpty()) {
+                        NetworkClient.log("${profile.label}: DL MP4 недоступен -> HLS OK (${hlsQs.size} кач.)")
+                        return parsed.copy(qualities = hlsQs)
+                    }
+                }
+                throw IllegalStateException("Stream probe timeout")
             }
         } else if (!DevModeManager.skipStreamProbe.value) {
             val sample = parsed.qualities.firstOrNull { !it.isHls && it.height in 360..1080 } ?: parsed.qualities.first()
@@ -1127,7 +1140,8 @@ object InnerTubeFallback {
             }
         }
 
-        if (!rawHlsUrl.isNullOrBlank() && qualityMap.keys.none { it >= 480 }) {
+        val needHlsHd = if (forDownload) qualityMap.keys.none { it >= 720 } else qualityMap.keys.none { it >= 480 }
+        if (!rawHlsUrl.isNullOrBlank() && needHlsHd) {
             val hlsTimeoutMs = when {
                 forDownload -> 4_500L
                 NothingDpiProxy.isAnyTunnelActive() -> 2_400L
@@ -1211,7 +1225,7 @@ object InnerTubeFallback {
         )
     }
 
-    private suspend fun parseMasterHlsQualities(masterUrl: String, ua: String): List<VideoQualityOption> {
+    internal suspend fun parseMasterHlsQualities(masterUrl: String, ua: String): List<VideoQualityOption> {
         return try {
             val req = Request.Builder()
                 .url(masterUrl)

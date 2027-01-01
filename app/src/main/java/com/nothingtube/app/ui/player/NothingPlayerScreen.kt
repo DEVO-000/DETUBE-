@@ -1795,6 +1795,11 @@ fun NothingPlayerScreen(
                 useWebFallback = false
                 exoReady = false
                 exoFirstFrame = false
+                try {
+                    exoPlayer.stop()
+                    exoPlayer.clearMediaItems()
+                } catch (_: Throwable) {}
+                playerViewRef?.let { pv -> if (pv.player !== exoPlayer) pv.player = exoPlayer }
                 exoPlayer.setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
                 exoPlayer.prepare()
                 if (resumeMs > 500L) exoPlayer.seekTo(resumeMs)
@@ -1802,6 +1807,7 @@ fun NothingPlayerScreen(
                 exoPlayer.volume = if (exoMuted) 0f else 1f
                 val allowPlayNow = !blockedInBackground && (appInForeground || inPip || isRoadMode || (appCfg.backgroundPlaybackEnabled && wasPlayingBeforeStop))
                 exoPlayer.playWhenReady = allowPlayNow
+                if (allowPlayNow) exoPlayer.play()
                 if (hasOfflineCopy) {
                     NetworkClient.log("Офлайн-режим: открыт локальный файл ${file.name}")
                 }
@@ -2428,7 +2434,7 @@ fun NothingPlayerScreen(
         }
     }
     val isVideoReady = when {
-        usingExo -> exoFirstFrame || (playFromLocal && exoReady && exoLiveHeight > 0)
+        usingExo -> exoFirstFrame || (playFromLocal && exoReady)
         usingWeb -> webHadReady || (webVidMatches && webState.isReady && !webState.isAd && webState.actualHeight > 0)
         else -> false
     }
@@ -2438,7 +2444,8 @@ fun NothingPlayerScreen(
     val dpiHealStatusNow by com.nothingtube.app.data.NativeByeDpiEngine.healStatusText.collectAsState()
     var loadTimedOut by remember(initialVideo.url, streamReloadNonce) { mutableStateOf(false) }
     var wasDpiHealing by remember(initialVideo.url) { mutableStateOf(false) }
-    LaunchedEffect(dpiHealingNow, showLoadingPoster, loadTimedOut, appInForeground) {
+    LaunchedEffect(dpiHealingNow, showLoadingPoster, loadTimedOut, appInForeground, playFromLocal) {
+        if (playFromLocal) return@LaunchedEffect
         if (dpiHealingNow) {
             wasDpiHealing = true
         } else if (wasDpiHealing && appInForeground) {
@@ -2457,7 +2464,11 @@ fun NothingPlayerScreen(
             }
         }
     }
-    LaunchedEffect(showLoadingPoster, initialVideo.url, streamReloadNonce, useWebFallback) {
+    LaunchedEffect(showLoadingPoster, initialVideo.url, streamReloadNonce, useWebFallback, playFromLocal) {
+        if (playFromLocal) {
+            loadTimedOut = false
+            return@LaunchedEffect
+        }
         if (showLoadingPoster) {
             loadTimedOut = false
             val waitLimitMs = if (com.nothingtube.app.data.NothingDpiProxy.isAnyTunnelActive()) 18_000L else 22_000L
