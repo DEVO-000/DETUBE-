@@ -65,8 +65,10 @@ fun DownloadsPickerSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val isLight = NothingColors.isLightTheme
-    val container = if (isLight) Color(0xFFF7F7F5) else Color(0xFF141518)
-    val rowBg = if (isLight) Color.White else Color(0xFF1C1D20)
+    val detube = NothingColors.detubeDesign
+    val container = if (detube) (if (isLight) com.nothingtube.app.ui.theme.DetubePalette.SheetLight else com.nothingtube.app.ui.theme.DetubePalette.SheetDark)
+        else if (isLight) Color(0xFFF7F7F5) else Color(0xFF141518)
+    val rowBg = NothingColors.Surface
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -81,6 +83,9 @@ fun DownloadsPickerSheet(
                     .fillMaxWidth()
                     .padding(start = 20.dp, end = 12.dp, top = 4.dp, bottom = 10.dp)
             ) {
+                if (detube) {
+                    com.nothingtube.app.ui.detube.DetubeKnot(size = 30.dp, tint = NothingColors.TextPrimary)
+                } else {
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
@@ -95,12 +100,13 @@ fun DownloadsPickerSheet(
                         modifier = Modifier.size(19.dp)
                     )
                 }
+                }
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Скачанные видео",
                         color = NothingColors.TextPrimary,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.ExtraBold,
                         fontSize = 18.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis

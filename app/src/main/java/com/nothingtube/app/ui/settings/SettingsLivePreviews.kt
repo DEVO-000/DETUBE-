@@ -84,7 +84,7 @@ internal fun StyleAndNavLivePreview(
     val cardBg = if (darkFrame) Color(0xFF1C1D22) else Color.White
     val fg = if (darkFrame) Color(0xFFF3F4F7) else Color(0xFF121316)
     val sub = if (darkFrame) Color(0xFF989CA6) else Color(0xFF5D6068)
-    val isYt = uiPreset == "youtube"
+    val isYt = com.nothingtube.app.data.UiStyleManager.isYtLayout(uiPreset)
     val isGlass = !isYt && navStyle == "glass"
 
     Box(

@@ -981,7 +981,7 @@ private fun YtQuickActionRow(
     subtitle: String,
     onClick: () -> Unit
 ) {
-    val isYtRow = com.nothingtube.app.data.UiStyleManager.uiPreset.collectAsState().value == "youtube"
+    val isYtRow = com.nothingtube.app.data.UiStyleManager.isYtLayout()
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
@@ -1040,7 +1040,7 @@ internal fun PlayerQuickMoreSheet(
     var editMode by remember { mutableStateOf(false) }
     val listScroll = rememberScrollState()
     LaunchedEffect(editMode) { listScroll.scrollTo(0) }
-    val isYtMore = com.nothingtube.app.data.UiStyleManager.uiPreset.collectAsState().value == "youtube"
+    val isYtMore = com.nothingtube.app.data.UiStyleManager.isYtLayout()
     val isLight = NothingColors.isLightTheme
     val sheetMaxH = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.80f).coerceIn(320f, 640f).dp
     val sheetFill = when {

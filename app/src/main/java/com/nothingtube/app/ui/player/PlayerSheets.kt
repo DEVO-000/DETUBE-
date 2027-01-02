@@ -190,7 +190,7 @@ internal fun YouTubePlayerSettingsSheet(
     val speeds = remember { listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f) }
     val density = LocalDensity.current
     val dismissThresholdPx = with(density) { 88.dp.toPx() }
-    val isYtMode = com.nothingtube.app.data.UiStyleManager.uiPreset.collectAsState().value == "youtube"
+    val isYtMode = com.nothingtube.app.data.UiStyleManager.isYtLayout()
     val isLight = NothingColors.isLightTheme
     val rawAccent = NothingColors.Red
     val accent = remember(rawAccent, isLight, isYtMode) {
@@ -690,7 +690,7 @@ private fun YtMenuRow(
     showArrow: Boolean,
     onClick: () -> Unit
 ) {
-    val isYtRow = com.nothingtube.app.data.UiStyleManager.uiPreset.collectAsState().value == "youtube"
+    val isYtRow = com.nothingtube.app.data.UiStyleManager.isYtLayout()
     val iconWell = NothingColors.ButtonIdleBg
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -860,7 +860,7 @@ internal fun YouTubeCommentsSheet(
         }
     }
 
-    val isYtComments = com.nothingtube.app.data.UiStyleManager.uiPreset.collectAsState().value == "youtube"
+    val isYtComments = com.nothingtube.app.data.UiStyleManager.isYtLayout()
     val imeBottomPx = WindowInsets.ime.getBottom(density)
     val navBottomPx = WindowInsets.navigationBars.getBottom(density)
     val imeOpen = imeBottomPx > 0

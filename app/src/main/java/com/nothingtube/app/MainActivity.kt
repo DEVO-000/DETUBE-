@@ -89,6 +89,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -157,6 +158,10 @@ import com.nothingtube.app.ui.components.CatalogEntry
 import com.nothingtube.app.ui.components.CatalogSheet
 import com.nothingtube.app.ui.components.DetubeSplash
 import com.nothingtube.app.ui.components.DownloadsPickerSheet
+import com.nothingtube.app.ui.detube.DetubeDock
+import com.nothingtube.app.ui.detube.DetubeCatalogPanel
+import com.nothingtube.app.ui.detube.DetubeRefreshFx
+import com.nothingtube.app.ui.theme.DetubePalette
 import com.nothingtube.app.ui.components.GestureZoneSettingsDialog
 import com.nothingtube.app.ui.components.NothingImageLoader
 import com.nothingtube.app.data.NothingDpiProxy
@@ -1848,7 +1853,9 @@ private fun NothingTubeApp() {
     val adaptive = com.nothingtube.app.ui.theme.rememberAdaptiveLayout()
     val isTvUi = adaptive.isTvMode
     val showSideRail = adaptive.useSideNavRail && !isSearchOpen && (isTvUi || selectedTab != "shorts")
-    val isYoutubePreset = isTvUi || uiPreset == "youtube"
+    val isYoutubePreset = isTvUi || com.nothingtube.app.data.UiStyleManager.isYtLayout(uiPreset)
+    // DETUBE+ design (own dock, palette, fonts) — phone/tablet only.
+    val isDetubeDesign = !isTvUi && com.nothingtube.app.data.UiStyleManager.isDetubeDesign(uiPreset)
     // Разделы «Каталог» (верхний док): лента по запросу, как и вкладки выше.
     val catalogSections = remember {
         listOf(
@@ -1885,6 +1892,27 @@ private fun NothingTubeApp() {
     val hasCustomWall = wallpaperPath.isNotBlank() && (wallpaperPath.startsWith("https://") || java.io.File(wallpaperPath).exists())
     val showWallNow = !isTvUi && hasCustomWall && selectedTab != "shorts" && !isYoutubePreset
     val showNewYearNow = !isTvUi && newYearModeEnabled && selectedTab != "shorts" && !isYoutubePreset && !isPlayerFullscreenOverlayNow && activeShortsItems.isEmpty()
+    // The dock hides when the feed is scrolled down and comes back on any scroll up (as in the DETUBE+ design).
+    var dockHidden by remember { mutableStateOf(false) }
+    val dockScrollConn = remember {
+        object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
+            private var accDown = 0f
+            private var accUp = 0f
+            override fun onPostScroll(consumed: androidx.compose.ui.geometry.Offset, available: androidx.compose.ui.geometry.Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset {
+                if (source == androidx.compose.ui.input.nestedscroll.NestedScrollSource.Drag && kotlin.math.abs(available.y) > 0.5f) {
+                    if (available.y < 0f) {
+                        accDown += -available.y; accUp = 0f
+                        if (accDown > 140f) dockHidden = true
+                    } else {
+                        accUp += available.y; accDown = 0f
+                        if (accUp > 36f) dockHidden = false
+                    }
+                }
+                return androidx.compose.ui.geometry.Offset.Zero
+            }
+        }
+    }
+    LaunchedEffect(selectedTab, isSearchOpen) { dockHidden = false }
     val rootBgColor = when {
         isTvUi -> Color(0xFF0F0F0F)
         isYoutubePreset -> if (NothingColors.isLightTheme) Color.White else Color(0xFF0F0F0F)
@@ -1894,7 +1922,8 @@ private fun NothingTubeApp() {
         modifier = Modifier
             .fillMaxSize()
             .background(rootBgColor)
-            .then(if (turboScrollEnabled || liteModeEnabled || showWallNow || !effectiveDotGrid) Modifier else Modifier.nothingDotGrid(spacing = 24.dp, dotRadius = 0.8.dp))
+            .then(if (turboScrollEnabled || liteModeEnabled || showWallNow || !effectiveDotGrid || isDetubeDesign) Modifier else Modifier.nothingDotGrid(spacing = 24.dp, dotRadius = 0.8.dp))
+            .nestedScroll(dockScrollConn)
     ) {
         if (showWallNow) {
             val wallModel = remember(wallpaperPath) {
@@ -2254,19 +2283,33 @@ private fun NothingTubeApp() {
             )
         }
         if (showCatalogSheet) {
-            CatalogSheet(
-                feedTabs = categories.map { cat ->
-                    CatalogEntry(cat, categoryLabel(cat), iconForCategory(cat))
-                } + (if (isLoggedIn) listOf(CatalogEntry("ИСТОРИЯ", "История", Icons.Rounded.History)) else emptyList()),
-                catalogSections = catalogSections,
-                selectedId = selectedCategory,
-                onDismiss = { showCatalogSheet = false },
-                onPick = { entry ->
-                    selectedCategory = entry.id
-                    if (selectedTab != "feed") selectedTab = "feed"
-                    showCatalogSheet = false
-                }
-            )
+            val catalogFeedTabs = categories.map { cat ->
+                CatalogEntry(cat, categoryLabel(cat), iconForCategory(cat))
+            } + (if (isLoggedIn) listOf(CatalogEntry("ИСТОРИЯ", "История", Icons.Rounded.History)) else emptyList())
+            val pickCatalogEntry: (CatalogEntry) -> Unit = { entry ->
+                selectedCategory = entry.id
+                if (selectedTab != "feed") selectedTab = "feed"
+                showCatalogSheet = false
+                dockHidden = false
+            }
+            if (isDetubeDesign) {
+                DetubeCatalogPanel(
+                    visible = true,
+                    feedTabs = catalogFeedTabs,
+                    catalogSections = catalogSections,
+                    selectedId = selectedCategory,
+                    onDismiss = { showCatalogSheet = false },
+                    onPick = pickCatalogEntry
+                )
+            } else {
+                CatalogSheet(
+                    feedTabs = catalogFeedTabs,
+                    catalogSections = catalogSections,
+                    selectedId = selectedCategory,
+                    onDismiss = { showCatalogSheet = false },
+                    onPick = pickCatalogEntry
+                )
+            }
         }
         if (pendingLinkChoice != null) {
             val chosen = pendingLinkChoice!!
@@ -2488,27 +2531,48 @@ private fun NothingTubeApp() {
             modifier = Modifier
                 .weight(1f)
                 .fillMaxSize()
-                .then(if ((selectedTab == "shorts" || (isYoutubePreset && selectedTab == "profile")) && !isSearchOpen) Modifier else Modifier.statusBarsPadding())
+                .then(if ((selectedTab == "shorts" || (isYoutubePreset && !isDetubeDesign && selectedTab == "profile")) && !isSearchOpen) Modifier else Modifier.statusBarsPadding())
         ) {
             if (isSearchOpen) {
+                val dockSearchBg = if (NothingColors.isLightTheme) DetubePalette.DockLightSearching else DetubePalette.DockDarkSearching
+                val dockSearchBorder = if (NothingColors.isLightTheme) DetubePalette.BorderLight else DetubePalette.BorderDark
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp)
-                        .staggeredEntrance(startupAnimationEnabled, 0, 20f, 340)
+                    modifier = if (isDetubeDesign) {
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                            .height(56.dp)
+                            .shadow(14.dp, CircleShape, clip = false)
+                            .clip(CircleShape)
+                            .background(dockSearchBg)
+                            .border(1.dp, dockSearchBorder, CircleShape)
+                            .padding(start = 6.dp, end = 10.dp)
+                    } else {
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                            .staggeredEntrance(startupAnimationEnabled, 0, 20f, 340)
+                    }
                 ) {
                     Box(
                         contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(NothingColors.SurfaceElevated)
-                            .border(1.dp, NothingColors.Border, CircleShape)
-                            .clickable {
+                        modifier = if (isDetubeDesign) {
+                            Modifier.size(42.dp).clip(CircleShape).clickable {
                                 isSearchOpen = false
                                 keyboardController?.hide()
                             }
+                        } else {
+                            Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(NothingColors.SurfaceElevated)
+                                .border(1.dp, NothingColors.Border, CircleShape)
+                                .clickable {
+                                    isSearchOpen = false
+                                    keyboardController?.hide()
+                                }
+                        }
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.ArrowBack,
@@ -2570,8 +2634,16 @@ private fun NothingTubeApp() {
                                 }
                             }
                         },
-                        shape = CircleShape,
-                        colors = OutlinedTextFieldDefaults.colors(
+                        shape = if (isDetubeDesign) CircleShape else CircleShape,
+                        colors = if (isDetubeDesign) OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = Color.Transparent,
+                            unfocusedContainerColor = Color.Transparent,
+                            focusedBorderColor = Color.Transparent,
+                            unfocusedBorderColor = Color.Transparent,
+                            focusedTextColor = NothingColors.TextPrimary,
+                            unfocusedTextColor = NothingColors.TextPrimary,
+                            cursorColor = NothingColors.Red
+                        ) else OutlinedTextFieldDefaults.colors(
                             focusedContainerColor = if (isYoutubePreset) (if (NothingColors.isLightTheme) Color(0xFFF2F2F2) else Color(0xFF222222)) else NothingColors.Surface,
                             unfocusedContainerColor = if (isYoutubePreset) (if (NothingColors.isLightTheme) Color(0xFFF2F2F2) else Color(0xFF222222)) else NothingColors.Surface,
                             focusedBorderColor = if (isYoutubePreset) Color.Transparent else NothingColors.White,
@@ -2862,7 +2934,30 @@ private fun NothingTubeApp() {
             } else {
                 if (selectedTab != "shorts") {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                if (selectedTab != "system" && !(isYoutubePreset && (selectedTab == "profile" || selectedTab == "downloads"))) {
+                // In the DETUBE+ design the dock stays on top of every tab (Shorts and the open player take the whole screen).
+                if (isDetubeDesign) {
+                    DetubeDock(
+                        hidden = dockHidden,
+                        unreadNotifications = unreadNotifCount,
+                        savedFilesCount = savedFiles.size,
+                        onSearch = {
+                            isSearchOpen = true
+                            showSearchSuggestions = true
+                        },
+                        onCatalog = { showCatalogSheet = true },
+                        onDownloads = { showDownloadsPicker = true },
+                        onNotifications = {
+                            showNotificationsScreen = true
+                            if (notificationsList.isEmpty()) notifRefreshNonce++
+                        },
+                        onBrand = {
+                            if (selectedTab != "feed") selectedTab = "feed"
+                            dockHidden = false
+                            scope.launch { feedListState.animateScrollToItem(0) }
+                        }
+                    )
+                }
+                if (selectedTab != "system" && !(isYoutubePreset && (selectedTab == "profile" || selectedTab == "downloads")) && !isDetubeDesign) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -3178,7 +3273,7 @@ private fun NothingTubeApp() {
                     "feed" -> {
                         Column(modifier = Modifier.fillMaxSize()) {
 
-                        if (showCategoriesRow) {
+                        if (showCategoriesRow && !isDetubeDesign) {
                             LazyRow(
                                 contentPadding = PaddingValues(horizontal = 16.dp),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -4423,6 +4518,7 @@ private fun NothingPullToRefreshBox(
             override suspend fun onPreFling(available: androidx.compose.ui.unit.Velocity): androidx.compose.ui.unit.Velocity {
                 if (pullPx >= thresholdPx && !curRefreshing) {
                     NothingHaptics.confirm()
+                    if (com.nothingtube.app.ui.theme.NothingColors.detubeDesign) DetubeRefreshFx.begin()
                     curOnRefresh()
                 }
                 pullPx = 0f
@@ -4443,6 +4539,13 @@ private fun NothingPullToRefreshBox(
         label = "pullRefreshY"
     )
     val progress = (animOffsetPx / thresholdPx).coerceIn(0f, 1f)
+    // DETUBE+ design: the pull drives the light in the top dock.
+    val detubeNow = com.nothingtube.app.ui.theme.NothingColors.detubeDesign
+    androidx.compose.runtime.SideEffect {
+        if (detubeNow) {
+            if (isRefreshing) DetubeRefreshFx.pull = 0f else DetubeRefreshFx.pull = progress
+        }
+    }
 
     Box(modifier = modifier.nestedScroll(nestedScrollConn)) {
         content()

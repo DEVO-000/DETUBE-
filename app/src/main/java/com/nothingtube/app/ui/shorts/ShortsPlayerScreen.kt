@@ -539,7 +539,7 @@ fun ShortsPlayerScreen(
     val subscriptions by WatchHistoryManager.subscriptions.collectAsState()
     val aiEnhanceMode by AppSettings.aiEnhanceMode.collectAsState()
     val aiEnhanceStrength by AppSettings.aiEnhanceStrength.collectAsState()
-    val isYtShorts = com.nothingtube.app.data.UiStyleManager.uiPreset.collectAsState().value == "youtube"
+    val isYtShorts = com.nothingtube.app.data.UiStyleManager.isYtLayout()
     val adaptiveShorts = com.nothingtube.app.ui.theme.rememberAdaptiveLayout()
     val watchLaterKeys by com.nothingtube.app.data.UserLibraryManager.watchLaterKeys.collectAsState()
 
@@ -1674,7 +1674,7 @@ private fun ShortCleanAction(
     active: Boolean,
     onClick: () -> Unit
 ) {
-    val isYtAct = com.nothingtube.app.data.UiStyleManager.uiPreset.collectAsState().value == "youtube"
+    val isYtAct = com.nothingtube.app.data.UiStyleManager.isYtLayout()
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
@@ -1763,7 +1763,7 @@ private fun ShortScrubberBar(
                 .clip(CircleShape)
                 .background(Color(0x4DFFFFFF))
         ) {
-            val isYtBar = com.nothingtube.app.data.UiStyleManager.uiPreset.collectAsState().value == "youtube"
+            val isYtBar = com.nothingtube.app.data.UiStyleManager.isYtLayout()
             Box(
                 modifier = Modifier
                     .fillMaxHeight()

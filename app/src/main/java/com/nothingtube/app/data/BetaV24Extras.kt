@@ -119,7 +119,7 @@ object UiStyleManager {
 
     @Volatile private var prefs: SharedPreferences? = null
 
-    private val _uiPreset = MutableStateFlow("youtube")
+    private val _uiPreset = MutableStateFlow("detube")
     val uiPreset: StateFlow<String> = _uiPreset.asStateFlow()
 
     private val _customFeedStyle = MutableStateFlow("cards")
@@ -179,14 +179,14 @@ object UiStyleManager {
             if (prefs != null) return
             val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             prefs = sp
-            val rawPreset = sp.getString(KEY_PRESET, "youtube") ?: "youtube"
+            val rawPreset = sp.getString(KEY_PRESET, "detube") ?: "detube"
             val migrated = sp.getBoolean(KEY_THREE_MODES_MIGRATED, false)
             val resolvedPreset = if (!migrated && rawPreset == "custom") {
                 sp.edit().putString(KEY_PRESET, "nothing").putBoolean(KEY_THREE_MODES_MIGRATED, true).apply()
                 "nothing"
             } else {
                 if (!migrated) sp.edit().putBoolean(KEY_THREE_MODES_MIGRATED, true).apply()
-                if (rawPreset in listOf("youtube", "nothing", "custom")) rawPreset else "youtube"
+                if (rawPreset in listOf("detube", "youtube", "nothing", "custom")) rawPreset else "detube"
             }
             _uiPreset.value = resolvedPreset
             _customFeedStyle.value = sp.getString(KEY_CUSTOM_FEED, "cards") ?: "cards"
@@ -299,7 +299,7 @@ object UiStyleManager {
     }
 
     fun setUiPreset(preset: String) {
-        val safe = if (preset in listOf("youtube", "nothing", "custom")) preset else "youtube"
+        val safe = if (preset in listOf("detube", "youtube", "nothing", "custom")) preset else "detube"
         _uiPreset.value = safe
         prefs?.edit()?.putString(KEY_PRESET, safe)?.apply()
     }
@@ -327,26 +327,33 @@ object UiStyleManager {
     }
 
     fun presetLabel(preset: String): String = when (preset) {
+        "detube" -> "DETUBE+"
         "nothing" -> "NothingTube"
         "custom" -> "Свой"
         else -> "YouTube"
     }
 
     fun effectiveFeedStyle(preset: String = _uiPreset.value, customFeed: String = _customFeedStyle.value): String = when (preset) {
-        "youtube" -> "youtube"
+        "detube", "youtube" -> "youtube"
         "nothing" -> customFeed
         else -> customFeed
     }
 
     fun effectiveNavStyle(preset: String = _uiPreset.value, customNav: String = _customNavStyle.value, legacyNav: String = "liquid"): String = when (preset) {
-        "youtube" -> "youtube"
+        "detube", "youtube" -> "youtube"
         "nothing" -> customNav
         else -> customNav
     }
 
-    fun effectiveDotGrid(preset: String = _uiPreset.value, customDots: Boolean = _customDotGrid.value): Boolean = if (preset == "youtube") false else customDots
+    fun effectiveDotGrid(preset: String = _uiPreset.value, customDots: Boolean = _customDotGrid.value): Boolean = if (isYtLayout(preset)) false else customDots
 
-    fun effectiveTopGlow(preset: String = _uiPreset.value, customGlow: Boolean = _customTopGlow.value, legacyGlow: Boolean = true): Boolean = if (preset == "youtube") false else (customGlow && legacyGlow)
+    fun effectiveTopGlow(preset: String = _uiPreset.value, customGlow: Boolean = _customTopGlow.value, legacyGlow: Boolean = true): Boolean = if (isYtLayout(preset)) false else (customGlow && legacyGlow)
+
+    /** DETUBE+ design (own dock, palette and fonts) — the default look of the app. */
+    fun isDetubeDesign(preset: String = _uiPreset.value): Boolean = preset == "detube"
+
+    /** Layouts shared by the YouTube preset and the DETUBE+ design (full-width cards, bottom bar, etc.). */
+    fun isYtLayout(preset: String = _uiPreset.value): Boolean = preset == "youtube" || preset == "detube"
 
     private fun encodeSet_unused_placeholder() {}
 }

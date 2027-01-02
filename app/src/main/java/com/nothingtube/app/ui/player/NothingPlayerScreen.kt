@@ -525,7 +525,7 @@ internal fun VideoLikeDislikePill(
         (likesCount.toFloat() / (likesCount + dislikesCount).toFloat()).coerceIn(0f, 1f)
     } else 1f
 
-    val isYtPill = com.nothingtube.app.data.UiStyleManager.uiPreset.collectAsState().value == "youtube"
+    val isYtPill = com.nothingtube.app.data.UiStyleManager.isYtLayout()
     val isLight = NothingColors.isLightTheme
     val pillFill = when {
         isYtPill && isLight -> Color(0xFFF2F2F2)
@@ -3717,7 +3717,7 @@ fun NothingPlayerScreen(
     }
 
     val uiPresetNow by com.nothingtube.app.data.UiStyleManager.uiPreset.collectAsState()
-    val isYtUiMode = uiPresetNow == "youtube"
+    val isYtUiMode = com.nothingtube.app.data.UiStyleManager.isYtLayout(uiPresetNow)
     val compactMini = isMinimized && !inPip
     val isDockedMini = compactMini && !isYtUiMode && appCfg.miniPlayerStyle == "docked"
     LaunchedEffect(compactMini) {
@@ -7037,7 +7037,7 @@ private fun NothingPlayerHud(
     val wpState by com.nothingtube.app.data.WatchPartyManager.state.collectAsState()
     val isWpHostLockedHud = wpState.isActive && !com.nothingtube.app.data.WatchPartyManager.canControl(wpState)
     val currentWpHostLockedHud by rememberUpdatedState(isWpHostLockedHud)
-    val isYtHud = com.nothingtube.app.data.UiStyleManager.uiPreset.collectAsState().value == "youtube"
+    val isYtHud = com.nothingtube.app.data.UiStyleManager.isYtLayout()
     val hudAccent = if (isYtHud) Color(0xFFFF0033) else NothingColors.Red
     LaunchedEffect(visible, isPlaying) {
         if (!visible) return@LaunchedEffect
@@ -8071,7 +8071,7 @@ private fun HudCircleButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val isYtBtn = com.nothingtube.app.data.UiStyleManager.uiPreset.collectAsState().value == "youtube"
+    val isYtBtn = com.nothingtube.app.data.UiStyleManager.isYtLayout()
     val btnInteraction = remember { MutableInteractionSource() }
     val hitSize = if (size < 42.dp) 42.dp else size
     Box(
@@ -8128,7 +8128,7 @@ internal fun ActionChip(
 ) {
     val chipInteraction = remember { MutableInteractionSource() }
     val isLight = NothingColors.isLightTheme
-    val isYtChip = com.nothingtube.app.data.UiStyleManager.uiPreset.collectAsState().value == "youtube"
+    val isYtChip = com.nothingtube.app.data.UiStyleManager.isYtLayout()
     val accentBtns by AppSettings.accentButtonsEnabled.collectAsState()
     val liveAccent = com.nothingtube.app.ui.components.rememberLiquidGlassAccentColor()
     val accLuma = 0.299f * liveAccent.red + 0.587f * liveAccent.green + 0.114f * liveAccent.blue

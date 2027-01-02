@@ -133,7 +133,7 @@ fun YouTubeAvatar(
             YouTubeAccountApi.getCachedChannelAvatar(name)
         }
     }
-    val effectiveShapeId = if (uiPreset == "youtube") "circle" else shapeId
+    val effectiveShapeId = if (com.nothingtube.app.data.UiStyleManager.isYtLayout(uiPreset)) "circle" else shapeId
     val shape = remember(effectiveShapeId) { avatarShapeForId(effectiveShapeId) }
     val bg = remember(name) { youtubeAvatarColor(name) }
     val letter = remember(name) { youtubeAvatarInitial(name) }

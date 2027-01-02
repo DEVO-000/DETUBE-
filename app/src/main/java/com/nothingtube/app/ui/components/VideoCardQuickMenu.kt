@@ -128,7 +128,7 @@ internal fun VideoCardQuickActionDialog(
     }
     var showFriendsRow by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
-    val isYtSheet = com.nothingtube.app.data.UiStyleManager.uiPreset.collectAsState().value == "youtube"
+    val isYtSheet = com.nothingtube.app.data.UiStyleManager.isYtLayout()
 
     if (isYtSheet) {
         val isLight = NothingColors.isLightTheme

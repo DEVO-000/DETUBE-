@@ -255,6 +255,20 @@ fun OnboardingWizardScreen(
 
                         ModeChoiceCard(
                             icon = Icons.Rounded.PlayArrow,
+                            title = "DETUBE+",
+                            badge = "ФИРМЕННЫЙ ДИЗАЙН DETUBE+",
+                            desc = "Верхний док с каталогом, скачиванием и уведомлениями, монохромный интерфейс со шрифтом Nunito и свет при обновлении свайпом.",
+                            selected = uiPreset == "detube",
+                            accent = Color(0xFF3EA6FF),
+                            cardBg = cardBg,
+                            onClick = {
+                                NothingHaptics.confirm()
+                                UiStyleManager.setUiPreset("detube")
+                            }
+                        )
+
+                        ModeChoiceCard(
+                            icon = Icons.Rounded.PlayArrow,
                             title = "YouTube",
                             badge = "ОРИГИНАЛЬНЫЙ ВИД 1-В-1",
                             desc = "Чистый интерфейс официального YouTube (лента, плеер, профиль, настройки) + сверху «Настройки мода» с DPI и SponsorBlock.",

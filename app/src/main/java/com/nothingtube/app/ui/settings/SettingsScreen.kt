@@ -191,7 +191,7 @@ fun SettingsScreen(
     val scope = rememberCoroutineScope()
     val isTvSettings = remember { com.nothingtube.app.ui.theme.isTvModeActive(context) }
     val uiPreset by UiStyleManager.uiPreset.collectAsState()
-    val isYtMode = isTvSettings || uiPreset == "youtube"
+    val isYtMode = isTvSettings || com.nothingtube.app.data.UiStyleManager.isYtLayout(uiPreset)
     val liteMode by AppSettings.liteModeEnabled.collectAsState()
     val liveAccent = rememberLiquidGlassAccentColor()
     val isLight = NothingColors.isLightTheme
@@ -667,7 +667,7 @@ fun SettingsScreen(
                                 if (!isTvSettings) {
                                     Text("Режим интерфейса", color = secondaryFg, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
                                     SmoothSegmentedControl(
-                                        options = listOf("youtube" to "YouTube", "nothing" to "NothingTube", "custom" to "Свой"),
+                                        options = listOf("detube" to "DETUBE+", "youtube" to "YouTube", "nothing" to "NothingTube", "custom" to "Свой"),
                                         selectedId = uiPreset,
                                         onSelect = { UiStyleManager.setUiPreset(it) }
                                     )

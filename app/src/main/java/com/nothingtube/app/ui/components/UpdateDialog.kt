@@ -48,6 +48,10 @@ import com.nothingtube.app.ui.theme.NothingColors
 
 @Composable
 fun UpdateDialog(onDismiss: () -> Unit) {
+    if (NothingColors.detubeDesign) {
+        com.nothingtube.app.ui.detube.DetubeUpdateDialog(onDismiss = onDismiss)
+        return
+    }
     val context = LocalContext.current
     val uiState by AppUpdater.state.collectAsState()
     val release = uiState.availableRelease ?: return

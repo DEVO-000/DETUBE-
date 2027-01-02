@@ -90,8 +90,9 @@ fun GoogleLoginScreen(
     var useWebViewOnTv by remember { mutableStateOf(false) }
     var sendingLoginErr by remember { mutableStateOf(false) }
     var loginErrStatus by remember { mutableStateOf<String?>(null) }
-    val isYtMode = UiStyleManager.uiPreset.collectAsState().value == "youtube"
-    val screenBg = if (isYtMode) (if (NothingColors.isLightTheme) Color.White else Color(0xFF0F0F0F)) else NothingColors.Black
+    val isYtMode = com.nothingtube.app.data.UiStyleManager.isYtLayout()
+    val detubeNow = com.nothingtube.app.data.UiStyleManager.isDetubeDesign()
+    val screenBg = if (detubeNow) NothingColors.Black else if (isYtMode) (if (NothingColors.isLightTheme) Color.White else Color(0xFF0F0F0F)) else NothingColors.Black
     val accentCol = if (isYtMode) Color(0xFFFF0033) else NothingColors.Red
 
     if (isTvMode && !useWebViewOnTv) {
@@ -456,6 +457,33 @@ fun GoogleLoginScreen(
                         )
                     }
                 }
+            }
+        }
+
+        if (detubeNow) {
+            // DETUBE+ design: brand header above the Google sign-in page.
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 12.dp)
+            ) {
+                com.nothingtube.app.ui.detube.DetubeKnot(size = 60.dp, tint = NothingColors.TextPrimary)
+                Spacer(modifier = Modifier.height(12.dp))
+                com.nothingtube.app.ui.detube.DetubeWordmark(height = 19.dp, tint = NothingColors.TextPrimary)
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = if (addAdditionalAccount) "Добавить аккаунт Google" else "Вход в аккаунт Google",
+                    color = NothingColors.TextPrimary,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 18.sp
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Приложение забирает cookies YouTube этого аккаунта и хранит их в зашифрованном виде",
+                    color = NothingColors.TextSecondary,
+                    fontSize = 12.5.sp,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 28.dp)
+                )
             }
         }
 

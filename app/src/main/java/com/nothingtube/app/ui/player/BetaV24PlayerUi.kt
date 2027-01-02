@@ -372,7 +372,7 @@ internal fun TranscriptSearchSheet(
     onSeekTo: (Float) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val isYtMode = com.nothingtube.app.data.UiStyleManager.uiPreset.collectAsState().value == "youtube"
+    val isYtMode = com.nothingtube.app.data.UiStyleManager.isYtLayout()
     val isLight = NothingColors.isLightTheme
     val accent = if (isYtMode) Color(0xFF3EA6FF) else NothingColors.Red
     val sheetFill = when {
