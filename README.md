@@ -34,7 +34,7 @@ scripts/release.sh 2.5.4 "Что нового в этой версии"
 
 Скрипт поднимет `versionCode`/`versionName` в `app/build.gradle.kts`, соберёт и подпишет `DETUBE-vX.Y.Z.apk`, закоммитит версию, отправит ветку, создаст релиз с тегом `vX.Y.Z` и прикрепит APK. После этого обновление придёт во все установленные приложения.
 
-Через GitHub Actions: добавить в секреты репозитория `KEYSTORE_BASE64` (файл `detube2026.jks` в base64), `STORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD` и запустить workflow «DETUBE+ Release» (кнопка **Run workflow**, указать версию и заметки) — либо просто отправить тег `vX.Y.Z`.
+Через GitHub Actions: файл workflow лежит в `docs/release.workflow.yml`. Чтобы включить его, перенесите файл в `.github/workflows/release.yml` (это нужно сделать в браузере GitHub или токеном с правом `workflow`), добавьте в секреты репозитория `KEYSTORE_BASE64` (файл `detube2026.jks` в base64), `STORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD` — и запускайте «DETUBE+ Release» кнопкой **Run workflow** (версия и заметки) либо отправкой тега `vX.Y.Z`.
 
 ## Ключ подписи
 
