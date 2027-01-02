@@ -36,7 +36,7 @@ class BackgroundAudioService : Service() {
     private var mediaSession: MediaSession? = null
     private var isForegroundNow: Boolean = false
 
-    private var curTitle: String = "NothingTube • В дороге"
+    private var curTitle: String = "DETUBE+ • В дороге"
     private var curChannel: String = "Фоновое воспроизведение"
     private var curPlaying: Boolean = true
     private var curPositionMs: Long = 0L

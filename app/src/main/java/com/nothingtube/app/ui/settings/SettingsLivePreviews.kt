@@ -355,7 +355,7 @@ internal fun FontLivePreviewCard(
             overflow = TextOverflow.Ellipsis
         )
         Text(
-            text = "NothingTube • 4K 60fps • Автопилот DPI работает",
+            text = "DETUBE+ • 4K 60fps • Автопилот DPI работает",
             color = secondaryFg,
             fontSize = 12.sp,
             maxLines = 1,

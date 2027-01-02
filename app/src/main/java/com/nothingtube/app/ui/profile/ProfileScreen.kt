@@ -42,6 +42,8 @@ import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.NotificationsNone
+import com.nothingtube.app.ui.components.bounceClickable
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Close
@@ -107,6 +109,8 @@ fun ProfileScreen(
     onLogout: () -> Unit,
     onClearHistory: () -> Unit,
     onOpenDownloads: () -> Unit,
+    onOpenDownloadsPicker: () -> Unit = onOpenDownloads,
+    onOpenNotifications: () -> Unit = {},
     onOpenChannel: (String?, String, String?) -> Unit,
     onSelectVideo: (VideoCardItem, Float) -> Unit
 ) {
@@ -930,20 +934,19 @@ fun ProfileScreen(
             }
         }
 
-        // 4. Подписки
-        if (subscriptions.isNotEmpty()) {
-            item {
+        // 4. Подписки (+ компактные кнопки: скачанные видео и колокольчик, без слова и обводки)
+        item {
                 Column(modifier = Modifier.fillMaxWidth().staggeredEntrance(profileAnim, 3, 34f, 480)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
                             text = "Подписки",
                             color = NothingColors.White,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 17.sp
+                            fontSize = 17.sp,
+                            modifier = Modifier.weight(1f)
                         )
                         Box(
                             modifier = Modifier
@@ -960,7 +963,21 @@ fun ProfileScreen(
                                 softWrap = false
                             )
                         }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        ProfileCompactIconButton(
+                            icon = Icons.Rounded.Download,
+                            label = "Скачанные видео",
+                            badge = savedFilesCount,
+                            onClick = onOpenDownloadsPicker
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        ProfileCompactIconButton(
+                            icon = Icons.Rounded.NotificationsNone,
+                            label = "Уведомления",
+                            onClick = onOpenNotifications
+                        )
                     }
+                  if (subscriptions.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(10.dp))
                     val uniqueSubs = remember(subscriptions) {
                         val seen = HashSet<String>(subscriptions.size)
@@ -999,68 +1016,45 @@ fun ProfileScreen(
                             }
                         }
                     }
+                  }
                 }
-            }
         }
+    }
+    }
+    }
+}
 
-        // 5. Быстрый вход в скачанные офлайн-видео
-        item {
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = NothingColors.Surface,
-                border = BorderStroke(1.dp, NothingColors.Border),
+/** Компактная круглая кнопка: только иконка, без подписи и без обводки. */
+@Composable
+private fun ProfileCompactIconButton(
+    icon: ImageVector,
+    label: String,
+    badge: Int = 0,
+    onClick: () -> Unit
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(34.dp)
+            .clip(CircleShape)
+            .background(NothingColors.SurfaceElevated)
+            .bounceClickable(scaleDown = 0.90f) { onClick() }
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = NothingColors.White,
+            modifier = Modifier.size(19.dp)
+        )
+        if (badge > 0) {
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .staggeredEntrance(profileAnim, 4, 36f, 500)
-                    .clip(RoundedCornerShape(18.dp))
-                    .clickable(onClick = onOpenDownloads)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 13.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(NothingColors.SurfaceElevated)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Download,
-                                contentDescription = null,
-                                tint = NothingColors.White,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column {
-                            Text(
-                                text = "Скачанные видео",
-                                color = NothingColors.White,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 14.sp
-                            )
-                            Text(
-                                text = if (savedFilesCount == 0) "Офлайн-библиотека пуста" else "Доступно офлайн: $savedFilesCount",
-                                color = NothingColors.TextSecondary,
-                                fontSize = 12.sp
-                            )
-                        }
-                    }
-                    Icon(
-                        imageVector = Icons.Rounded.ChevronRight,
-                        contentDescription = null,
-                        tint = NothingColors.TextSecondary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
+                    .align(Alignment.TopEnd)
+                    .size(9.dp)
+                    .clip(CircleShape)
+                    .background(NothingColors.Red)
+            )
         }
-    }
-    }
     }
 }
 
@@ -1282,7 +1276,7 @@ private fun ProfileUsageStatsCard(modifier: Modifier = Modifier) {
                 StatsMetricTile(
                     label = "АКТИВНЫХ ДНЕЙ",
                     value = "${stats.activeDaysCount}",
-                    sub = "в NothingTube",
+                    sub = "в DETUBE+",
                     accent = NothingColors.Red,
                     modifier = Modifier.weight(1f)
                 )

@@ -331,7 +331,7 @@ fun SettingsScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(20.dp)) {
                     Text("Войти на телевизоре", color = primaryFg, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                     Text(
-                        text = "Откройте NothingTube TV на телевизоре и введите 8-символьный код с экрана (передача защищена E2EE).",
+                        text = "Откройте DETUBE+ TV на телевизоре и введите 8-символьный код с экрана (передача защищена E2EE).",
                         color = secondaryFg,
                         fontSize = 13.sp,
                         lineHeight = 18.sp
@@ -1519,7 +1519,7 @@ fun SettingsScreen(
                         item {
                             GroupLabel("Ссылки", sectionAccent, isYtMode)
                             AdaptiveGroupContainer(isYtMode, isLight) {
-                                AdaptiveSwitchRow("Спрашивать при открытии ссылок", "Выбор между NothingTube и официальным YouTube", askLinks, primaryFg, secondaryFg, switchAccent) { AppSettings.setAskBeforeOpeningLinks(it) }
+                                AdaptiveSwitchRow("Спрашивать при открытии ссылок", "Выбор между DETUBE+ и официальным YouTube", askLinks, primaryFg, secondaryFg, switchAccent) { AppSettings.setAskBeforeOpeningLinks(it) }
                             }
                         }
                     }
@@ -1556,7 +1556,7 @@ fun SettingsScreen(
                                     icon = Icons.Rounded.Public,
                                     tint = monoIconTint,
                                     title = "Войти на телевизоре (по коду)",
-                                    subtitle = "Перенести аккаунт Google на NothingTube TV",
+                                    subtitle = "Перенести аккаунт Google на DETUBE+ TV",
                                     isYtMode = isYtMode,
                                     primaryFg = primaryFg,
                                     secondaryFg = secondaryFg,
@@ -1843,7 +1843,8 @@ fun SettingsScreen(
                 }
                 val libs = remember {
                     listOf(
-                        Triple("NothingTube", "GNU GPL v3.0 • Исходный код приложения", "https://github.com/goglasima704-png/NothingTube"),
+                        Triple("DETUBE+", "GNU GPL v3.0 • Исходный код приложения", "https://github.com/DEVO-000/DETUBE-Native"),
+                        Triple("NothingTube — основа DETUBE+", "GNU GPL v3.0 • Исходный код основы", "https://github.com/goglasima704-png/NothingTube"),
                         Triple("NewPipeExtractor", "GNU GPL v3.0 • Извлечение метаданных и потоков", "https://github.com/TeamNewPipe/NewPipeExtractor"),
                         Triple("ByeDPI (ciadpi)", "MIT License • Локальный обход DPI", "https://github.com/hufrea/byedpi"),
                         Triple("AndroidX & Jetpack Compose", "Apache License 2.0 • UI-фреймворк", "https://developer.android.com/jetpack"),
@@ -1861,7 +1862,7 @@ fun SettingsScreen(
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(16.dp)) {
                                 Text("GNU General Public License v3.0", color = primaryFg, fontWeight = FontWeight.SemiBold, fontSize = 15.5.sp)
                                 Text(
-                                    text = "NothingTube — свободное программное обеспечение с открытым исходным кодом. Приложение предоставляется «как есть» без гарантий и соблюдает лицензии всех встроенных библиотек.",
+                                    text = "DETUBE+ — свободное программное обеспечение с открытым исходным кодом (GNU GPL v3.0). Основа — NothingTube. Приложение предоставляется «как есть» без гарантий и соблюдает лицензии всех встроенных библиотек.",
                                     color = secondaryFg,
                                     fontSize = 12.5.sp,
                                     lineHeight = 18.sp
@@ -1915,7 +1916,7 @@ fun SettingsScreen(
                                     }
                                     .padding(16.dp)
                             ) {
-                                Text("NothingTube", color = primaryFg, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                                Text("DETUBE+", color = primaryFg, fontWeight = FontWeight.Bold, fontSize = 20.sp)
                                 Text("Версия v$appVersion • GNU GPL v3.0", color = secondaryFg, fontSize = 13.sp)
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
@@ -2053,7 +2054,7 @@ private fun MainSettingsHub(
             SettingsSearchEntry("Анти-спойлер", "Стоп-слова и чёрный список каналов", "спойлер фильтр слова каналы", Icons.Rounded.Block, "act:spoiler"),
             SettingsSearchEntry("Аккаунт и данные", "Google, история, кэш, автозагрузка, Takeout, бэкап", "аккаунт google история кэш память бэкап json takeout тайм сон shorts", Icons.Rounded.Person, "account"),
             SettingsSearchEntry("Аккаунты Google", "Сменить или добавить аккаунт", "аккаунт google вход выход", Icons.Rounded.Person, "act:accounts"),
-            SettingsSearchEntry("Войти на телевизоре (по коду)", "Перенести Google аккаунт на NothingTube TV", "тв телевизор код вход пара tv", Icons.Rounded.Public, "account"),
+            SettingsSearchEntry("Войти на телевизоре (по коду)", "Перенести Google аккаунт на DETUBE+ TV", "тв телевизор код вход пара tv", Icons.Rounded.Public, "account"),
             SettingsSearchEntry("Субтитры", "Размер, позиция и авто-включение", "субтитры титры размер", Icons.Rounded.ClosedCaption, "subtitles"),
             SettingsSearchEntry("Поддержка", "Написать разработчику в Telegram", "поддержка помощь вопрос баг ошибка telegram бот", Icons.Rounded.ChatBubbleOutline, "support"),
             SettingsSearchEntry("Лицензии открытого ПО", "GNU GPL v3.0, NewPipeExtractor, ByeDPI, Media3", "лицензия лицензии gpl mit apache open source право", Icons.Rounded.Info, "licenses"),
@@ -3470,7 +3471,7 @@ private fun ExpressiveAppearancePreviewCard(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp)
                             ) {
-                                Text("NothingTube", color = ink, fontWeight = FontWeight.ExtraBold, fontSize = 11.5.sp)
+                                Text("DETUBE+", color = ink, fontWeight = FontWeight.ExtraBold, fontSize = 11.5.sp)
                                 Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                                     Box(contentAlignment = Alignment.Center, modifier = Modifier.size(20.dp).clip(CircleShape).background(wellBg)) {
                                         Icon(Icons.Rounded.Search, contentDescription = null, tint = ink, modifier = Modifier.size(11.dp))

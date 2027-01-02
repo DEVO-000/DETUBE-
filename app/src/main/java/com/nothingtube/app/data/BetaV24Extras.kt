@@ -47,7 +47,7 @@ object MenuCustomizationManager {
         MenuOptionDef("queue_row", "Играть след. / В очередь", "Кнопки очереди воспроизведения"),
         MenuOptionDef("watch_later", "Смотреть позже", "Сохранить в список"),
         MenuOptionDef("download", "Скачать видео", "Выбор качества прямо из ленты"),
-        MenuOptionDef("send_friend", "Отправить другу", "Личный чат в NothingTube"),
+        MenuOptionDef("send_friend", "Отправить другу", "Личный чат в DETUBE+"),
         MenuOptionDef("watch_party", "Смотреть вместе", "Комната и общая очередь"),
         MenuOptionDef("hide_channel", "Скрыть канал", "Анти-спойлер для ленты"),
         MenuOptionDef("share_copy", "Поделиться / Копировать", "Нижний ряд со ссылкой")
@@ -516,7 +516,7 @@ object DeviceCodecProbe {
     }
 
     fun buildSummaryReport(list: List<CodecSupportInfo>): String = buildString {
-        appendLine("=== NothingTube Device Codec Report ===")
+        appendLine("=== DETUBE+ Device Codec Report ===")
         appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE})")
         for (c in list) {
             val mode = when {

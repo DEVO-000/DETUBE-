@@ -212,7 +212,7 @@ fun OnboardingWizardScreen(
                             lineHeight = 29.sp
                         )
                         Text(
-                            text = "Для работы NothingTube и персональных рекомендаций YouTube необходимо войти в аккаунт Google. Позже в настройках можно добавить сразу несколько аккаунтов.",
+                            text = "Для работы DETUBE+ и персональных рекомендаций YouTube необходимо войти в аккаунт Google. Позже в настройках можно добавить сразу несколько аккаунтов.",
                             color = NothingColors.TextSecondary,
                             fontSize = 14.sp,
                             lineHeight = 20.sp
@@ -310,7 +310,7 @@ fun OnboardingWizardScreen(
                         )
 
                         NothingWatchedVideoCard(
-                            title = "Пример карточки в твоём стиле NothingTube",
+                            title = "Пример карточки в твоём стиле DETUBE+",
                             channel = "Мой канал",
                             meta = "125 тыс. просм. • 2 ч. назад",
                             duration = "14:28",

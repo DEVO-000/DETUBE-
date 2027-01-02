@@ -135,7 +135,7 @@ fun CrashTrackerDialog(onDismiss: () -> Unit) {
                 ) {
                     Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                         Text("Облачная отправка (Firebase)", color = NothingColors.White, fontWeight = FontWeight.Medium, fontSize = 13.sp)
-                        Text("Автоматически сохраняет краши в базу NothingTube", color = NothingColors.TextSecondary, fontSize = 11.sp)
+                        Text("Автоматически сохраняет краши в базу DETUBE+", color = NothingColors.TextSecondary, fontSize = 11.sp)
                     }
                     Switch(
                         checked = cloudSync,

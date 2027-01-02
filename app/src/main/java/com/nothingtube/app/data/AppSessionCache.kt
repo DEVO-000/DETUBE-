@@ -949,7 +949,7 @@ object DevModeManager {
             }
             if (entry.beta) add("бета-обновления")
         }.joinToString(" + ").ifBlank { "доступ" }
-        return "Приглашение в NothingTube ($perks)!\nОткрой ссылку в приложении NothingTube или вставь её в поиск приложения:\n${buildInviteUrl(entry.code)}\nКод: NTI-${entry.code}"
+        return "Приглашение в DETUBE+ ($perks)!\nОткрой ссылку в приложении DETUBE+ или вставь её в поиск приложения:\n${buildInviteUrl(entry.code)}\nКод: NTI-${entry.code}"
     }
 
     private fun generateInviteCode(): String {

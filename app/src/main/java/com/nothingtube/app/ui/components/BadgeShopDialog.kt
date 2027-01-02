@@ -584,7 +584,7 @@ fun BadgeShopDialog(onDismiss: () -> Unit) {
                     ExclusiveBadgeRow(
                         badgeSpec = "dev",
                         title = uiText("Создатель", "Creator"),
-                        desc = uiText("Эксклюзивный статус разработчика NothingTube", "Exclusive NothingTube creator status"),
+                        desc = uiText("Эксклюзивный статус разработчика DETUBE+", "Exclusive DETUBE+ creator status"),
                         wellBg = wellBg,
                         cardBg = cardBg,
                         primaryFg = primaryFg,

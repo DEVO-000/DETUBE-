@@ -74,7 +74,7 @@ class DownloadForegroundService : Service() {
         ensureChannels()
         val currentActive = VideoDownloadManager.tasks.value.firstOrNull { !it.isError && it.progress < 100 }
         val initial = buildProgressNotification(
-            title = currentActive?.let { "${it.title} [${it.quality}]" } ?: "NothingTube • Загрузка",
+            title = currentActive?.let { "${it.title} [${it.quality}]" } ?: "DETUBE+ • Загрузка",
             text = currentActive?.status ?: "Подготовка фоновой загрузки...",
             progress = currentActive?.progress?.coerceIn(0, 100) ?: 0,
             indeterminate = (currentActive?.progress ?: 0) <= 1

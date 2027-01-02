@@ -404,12 +404,12 @@ object FrameCaptureHelper {
         return withContext(Dispatchers.IO) {
             try {
                 val safeName = title.replace(Regex("[^\\p{L}\\p{N}\\s_-]"), "").trim().replace(Regex("\\s+"), "_").take(32).ifBlank { "frame" }
-                val fileName = "NothingTube_${safeName}_${System.currentTimeMillis()}.png"
+                val fileName = "DETUBE_${safeName}_${System.currentTimeMillis()}.png"
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     val values = ContentValues().apply {
                         put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
                         put(MediaStore.MediaColumns.MIME_TYPE, "image/png")
-                        put(MediaStore.MediaColumns.RELATIVE_PATH, "Pictures/NothingTube")
+                        put(MediaStore.MediaColumns.RELATIVE_PATH, "Pictures/DETUBE+")
                         put(MediaStore.MediaColumns.IS_PENDING, 1)
                     }
                     val resolver = context.contentResolver
@@ -421,7 +421,7 @@ object FrameCaptureHelper {
                     values.clear()
                     values.put(MediaStore.MediaColumns.IS_PENDING, 0)
                     resolver.update(uri, values, null, null)
-                    "Скриншот сохранён в Pictures/NothingTube"
+                    "Скриншот сохранён в Pictures/DETUBE+"
                 } else {
                     val dir = File(context.getExternalFilesDir(Environment.DIRECTORY_PICTURES) ?: context.filesDir, "NothingTube")
                     if (!dir.exists()) dir.mkdirs()

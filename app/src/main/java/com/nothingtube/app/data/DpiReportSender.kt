@@ -322,7 +322,7 @@ object DpiReportSender {
         if (!isConfiguredLocally(context)) {
             return@withContext Result.failure(IllegalStateException("Сначала введи Bot Token + Chat ID (или HTTPS Webhook)"))
         }
-        val txt = "NothingTube — тест Telegram-бота прошёл успешно.\nУстройство: ${buildDeviceSummary(context)}\nСеть: ${buildNetworkSummary()}"
+        val txt = "DETUBE+ — тест Telegram-бота прошёл успешно.\nУстройство: ${buildDeviceSummary(context)}\nСеть: ${buildNetworkSummary()}"
         deliverToTelegramOrWebhook(context, txt, enqueueOnFailure = false)
     }
 
@@ -630,7 +630,7 @@ object DpiReportSender {
         val tsStr = formatTimestamp(nowMs)
 
         val reportText = buildString {
-            appendLine("NothingTube DPI Report (v$ver)")
+            appendLine("DETUBE+ DPI Report (v$ver)")
             appendLine("Время: $tsStr")
             appendLine("Устройство: $devStr")
             appendLine("Сеть: $netLbl | Режим: $dpiMode ($effDpi)")

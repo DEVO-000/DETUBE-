@@ -183,7 +183,7 @@ fun TvWrongDeviceGuardScreen() {
                     textAlign = TextAlign.Center
                 )
                 Text(
-                    text = "Вы установили NothingTube TV (com.nothingtube.tv) на смартфон или планшет. Она предназначена только для Android TV и не работает на телефонах.\n\nСкачайте обычную версию NothingTube (без слова TV в названии) и удалите эту.",
+                    text = "Вы установили DETUBE+ TV (app.tubebox.tv) на смартфон или планшет. Она предназначена только для Android TV и не работает на телефонах.\n\nСкачайте обычную версию DETUBE+ (без слова TV в названии) и удалите эту.",
                     color = Color(0xFFB8BCC8),
                     fontSize = 13.5.sp,
                     lineHeight = 19.5.sp,

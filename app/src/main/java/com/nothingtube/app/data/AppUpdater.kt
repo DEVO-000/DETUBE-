@@ -74,13 +74,16 @@ data class UpdaterUiState(
 )
 
 object AppUpdater {
-    private const val REPO_OWNER = "goglasima704-png"
-    private const val REPO_NAME = "NothingTube"
+    // Канал обновлений DETUBE+ (публичный репозиторий GitHub Releases — бесплатно, без токена в приложении).
+    private const val REPO_OWNER = "DEVO-000"
+    private const val REPO_NAME = "DETUBE-"
     private const val RELEASES_API_URL = "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases?per_page=60"
     private const val PREFS_NAME = "nothingtube_updater_v1"
     private const val KEY_LAST_CHECK_MS = "last_check_ms"
     private const val KEY_SKIPPED_TAG = "skipped_tag"
-    private const val AUTO_CHECK_INTERVAL_MS = 4L * 60L * 60L * 1000L
+    private const val KEY_NOTIFIED_TAG = "notified_tag"
+    private const val AUTO_CHECK_INTERVAL_MS = 30L * 60L * 1000L
+    private const val NOTIF_CHANNEL_ID = "detube_updates"
     private const val BETA_CHECK_INTERVAL_MS = 30L * 60L * 1000L
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -177,8 +180,8 @@ object AppUpdater {
                     if (!f.isFile) return@forEach
                     if (f.name.endsWith(".part") && !_state.value.isDownloading) {
                         f.delete()
-                    } else if (f.name.startsWith("NothingTube_") && f.name.endsWith(".apk")) {
-                        val tag = f.name.removePrefix("NothingTube_TV_").removePrefix("NothingTube_").removeSuffix(".apk")
+                    } else if (f.name.startsWith("DETUBE_") && f.name.endsWith(".apk")) {
+                        val tag = f.name.removePrefix("DETUBE_TV_").removePrefix("DETUBE_").removeSuffix(".apk")
                         if (compareVersions(tag, currentVer) <= 0) {
                             f.delete()
                         }
@@ -199,6 +202,57 @@ object AppUpdater {
             } catch (_: Throwable) {
             }
         }
+        // При возвращении в приложение тоже проверяем (не чаще раза в 30 минут — см. checkForUpdates).
+        if (!st.isDownloading && !st.isChecking && st.availableRelease == null) {
+            checkForUpdates(context, manual = false)
+        }
+    }
+
+    /** Системное уведомление «Доступна новая версия» (один раз на каждый тег). */
+    private fun notifyUpdateAvailable(context: Context, release: UpdateReleaseInfo) {
+        try {
+            val appCtx = context.applicationContext
+            val sp = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            if (sp.getString(KEY_NOTIFIED_TAG, null) == release.tagName) return
+            sp.edit().putString(KEY_NOTIFIED_TAG, release.tagName).apply()
+            if (android.os.Build.VERSION.SDK_INT >= 33 &&
+                appCtx.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                return
+            }
+            val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager ?: return
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                val channel = android.app.NotificationChannel(
+                    NOTIF_CHANNEL_ID,
+                    "Обновления DETUBE+",
+                    android.app.NotificationManager.IMPORTANCE_DEFAULT
+                ).apply {
+                    description = "Новые версии DETUBE+"
+                }
+                nm.createNotificationChannel(channel)
+            }
+            val smallIcon = appCtx.applicationInfo.icon
+            val openIntent = appCtx.packageManager.getLaunchIntentForPackage(appCtx.packageName)
+            val pending = if (openIntent != null) {
+                android.app.PendingIntent.getActivity(
+                    appCtx, 1001, openIntent,
+                    android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+                )
+            } else null
+            val nb = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                android.app.Notification.Builder(appCtx, NOTIF_CHANNEL_ID)
+            } else {
+                @Suppress("DEPRECATION")
+                android.app.Notification.Builder(appCtx)
+            }
+                .setSmallIcon(smallIcon)
+                .setContentTitle("Доступна DETUBE+ ${release.tagName.removePrefix("v")}")
+                .setContentText("Нажмите, чтобы обновить")
+                .setAutoCancel(true)
+                .setContentIntent(pending)
+            nm.notify(1001, nb.build())
+        } catch (_: Throwable) {
+        }
     }
 
     fun skipCurrentRelease(context: Context) {
@@ -215,6 +269,7 @@ object AppUpdater {
             .edit()
             .remove(KEY_SKIPPED_TAG)
             .remove(KEY_LAST_CHECK_MS)
+            .remove(KEY_NOTIFIED_TAG)
             .apply()
         NetworkClient.log("Пропуск обновлений сброшен")
     }
@@ -321,6 +376,7 @@ object AppUpdater {
                         statusMessage = "Доступна ${release.tagName}",
                         errorMessage = null
                     )
+                    notifyUpdateAvailable(appCtx, release)
                     if (manual) com.nothingtube.app.ui.components.GlassToastManager.show("Доступна ${release.tagName}")
                 } else {
                     _state.value = _state.value.copy(
@@ -380,7 +436,7 @@ object AppUpdater {
                 if (old.isFile) old.delete()
             }
             val safeTag = release.tagName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
-            val prefix = if (com.nothingtube.app.BuildConfig.IS_TV_BUILD) "NothingTube_TV_" else "NothingTube_"
+            val prefix = if (com.nothingtube.app.BuildConfig.IS_TV_BUILD) "DETUBE_TV_" else "DETUBE_"
             val partFile = File(dir, "${prefix}$safeTag.apk.part")
             val finalFile = File(dir, "${prefix}$safeTag.apk")
 
@@ -620,7 +676,7 @@ object AppUpdater {
             if (!context.packageManager.canRequestPackageInstalls()) {
                 _state.value = _state.value.copy(
                     needsInstallPermission = true,
-                    statusMessage = "Разреши установку для NothingTube и вернись обратно"
+                    statusMessage = "Разреши установку для DETUBE+ и вернись обратно"
                 )
                 val permIntent = Intent(
                     Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
@@ -653,7 +709,7 @@ object AppUpdater {
 
     private fun findCachedApk(context: Context, tagName: String): File? {
         val safeTag = tagName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
-        val prefix = if (com.nothingtube.app.BuildConfig.IS_TV_BUILD) "NothingTube_TV_" else "NothingTube_"
+        val prefix = if (com.nothingtube.app.BuildConfig.IS_TV_BUILD) "DETUBE_TV_" else "DETUBE_"
         val f = File(File(context.cacheDir, "updates"), "${prefix}$safeTag.apk")
         return if (f.exists() && f.length() > 100_000L) f else null
     }
@@ -696,7 +752,7 @@ object AppUpdater {
         if (json.optBoolean("draft", false)) return null
         val tag = json.optString("tag_name", "").trim()
         if (tag.isBlank()) return null
-        val name = json.optString("name", "").trim().ifBlank { "NothingTube $tag" }
+        val name = json.optString("name", "").trim().ifBlank { "DETUBE+ $tag" }
         val body = json.optString("body", "").trim()
         val htmlUrl = json.optString("html_url", "https://github.com/$REPO_OWNER/$REPO_NAME/releases").trim()
         val publishedAt = json.optString("published_at", "").take(10)
@@ -976,7 +1032,7 @@ object AppUpdater {
         if (!includeBeta && isPre) return null
         return UpdateReleaseInfo(
             tagName = tag,
-            title = "NothingTube $tag",
+            title = "DETUBE+ $tag",
             changelog = changelog,
             apkUrl = apkUrl,
             apkName = apkName,

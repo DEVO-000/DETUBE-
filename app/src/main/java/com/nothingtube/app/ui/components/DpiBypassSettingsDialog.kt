@@ -3058,7 +3058,7 @@ private fun DevSysTab(
                     val report = buildDevDiagnosticReport(context, appVersion, audienceStats)
                     val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
                         type = "text/plain"
-                        putExtra(android.content.Intent.EXTRA_SUBJECT, "NothingTube v$appVersion Report")
+                        putExtra(android.content.Intent.EXTRA_SUBJECT, "DETUBE+ v$appVersion Report")
                         putExtra(android.content.Intent.EXTRA_TEXT, report)
                         addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
                     }
@@ -3661,7 +3661,7 @@ private fun DevAudienceTab(
                             .border(1.dp, NothingColors.Border, CircleShape)
                             .clickable {
                                 val txt = buildString {
-                                    appendLine("NothingTube • GitHub Releases")
+                                    appendLine("DETUBE+ • GitHub Releases")
                                     appendLine("Всего скачиваний: ${stats.totalDownloads} (${stats.releasesCount} релизов)")
                                     appendLine("Последний (${stats.latestTag}): ${stats.latestDownloads} • ⭐ ${stats.stars} • 🍴 ${stats.forks}")
                                     stats.recentReleases.take(6).forEach { appendLine("• ${it.tagName} (${it.publishedAt}): ${it.downloads}") }
@@ -3980,7 +3980,7 @@ private fun buildDevDiagnosticReport(
     val usage = com.nothingtube.app.data.UsageStatsManager.stats.value
     val logs = com.nothingtube.app.data.NetworkClient.getLogs().take(35)
     return buildString {
-        appendLine("=== NothingTube v$appVersion Diagnostic Report ===")
+        appendLine("=== DETUBE+ v$appVersion Diagnostic Report ===")
         appendLine("Device: ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} (${android.os.Build.SUPPORTED_ABIS.joinToString(", ")})")
         appendLine("Android: ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}) | WebView: $wvVer")
         appendLine("Display: max ${com.nothingtube.app.data.DisplayRefreshManager.maxSupportedHz.value}Hz | target ${AppSettings.fpsLabel(AppSettings.targetFps.value)}")

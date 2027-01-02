@@ -1846,7 +1846,7 @@ object AppSettings {
             }
 
             if (count == 0) {
-                Result.failure(IllegalArgumentException("В JSON не найдено параметров NothingTube"))
+                Result.failure(IllegalArgumentException("В JSON не найдено параметров DETUBE+"))
             } else {
                 NetworkClient.log("Импорт настроек: восстановлено $count записей")
                 Result.success(count)

@@ -158,7 +158,7 @@ fun UpdateDialog(onDismiss: () -> Unit) {
                     val lines = release.changelog.lines().map { it.trim() }.filter { it.isNotEmpty() }
                     if (lines.isEmpty()) {
                         Text(
-                            text = "Новая сборка NothingTube готова к установке.",
+                            text = "Новая сборка DETUBE+ готова к установке.",
                             color = NothingColors.TextSecondary,
                             fontSize = 12.sp
                         )
@@ -249,7 +249,7 @@ fun UpdateDialog(onDismiss: () -> Unit) {
                 if (uiState.needsInstallPermission) {
                     Spacer(modifier = Modifier.height(10.dp))
                     Text(
-                        text = "Включи «Разрешить установку из этого источника» для NothingTube, затем вернись и нажми «УСТАНОВИТЬ APK».",
+                        text = "Включи «Разрешить установку из этого источника» для DETUBE+, затем вернись и нажми «УСТАНОВИТЬ APK».",
                         color = Color(0xFFFFB300),
                         fontSize = 11.sp,
                         lineHeight = 15.sp

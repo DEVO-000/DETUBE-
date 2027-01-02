@@ -52,6 +52,13 @@ import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Newspaper
+import androidx.compose.material.icons.rounded.Podcasts
+import androidx.compose.material.icons.rounded.Sensors
+import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.SportsBasketball
+import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.NotificationsNone
@@ -146,6 +153,10 @@ import com.nothingtube.app.data.NotificationEntry
 import com.nothingtube.app.data.NotificationsApi
 import com.nothingtube.app.data.UserLibraryManager
 import com.nothingtube.app.ui.components.CustomMainNavBar
+import com.nothingtube.app.ui.components.CatalogEntry
+import com.nothingtube.app.ui.components.CatalogSheet
+import com.nothingtube.app.ui.components.DetubeSplash
+import com.nothingtube.app.ui.components.DownloadsPickerSheet
 import com.nothingtube.app.ui.components.GestureZoneSettingsDialog
 import com.nothingtube.app.ui.components.NothingImageLoader
 import com.nothingtube.app.data.NothingDpiProxy
@@ -419,6 +430,11 @@ class MainActivity : ComponentActivity() {
         return super.onPictureInPictureRequested()
     }
 
+    override fun onStart() {
+        super.onStart()
+        DetubeSplash.install(this)
+    }
+
     override fun onResume() {
         super.onResume()
         if (!isInPictureInPictureMode) {
@@ -576,11 +592,11 @@ class MainActivity : ComponentActivity() {
         val pendingCrashLog = com.nothingtube.app.data.CrashBugTracker.init(applicationContext)
         if (!pendingCrashLog.isNullOrBlank()) {
             android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                .setTitle("Отчёт о вылете NothingTube")
+                .setTitle("Отчёт о вылете DETUBE+")
                 .setMessage(pendingCrashLog.take(3500))
                 .setPositiveButton("Копировать") { _, _ ->
                     val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                    cm.setPrimaryClip(android.content.ClipData.newPlainText("NothingTube Crash", pendingCrashLog))
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("DETUBE+ Crash", pendingCrashLog))
                 }
                 .setNegativeButton("Закрыть", null)
                 .show()
@@ -858,6 +874,11 @@ private fun NothingTubeApp() {
         com.nothingtube.app.data.BroadcastManager.init(context)
         delay(2_200L)
         AppUpdater.checkForUpdates(context, manual = false)
+        // Обновления приходят сами: пока приложение открыто, проверяем каждые 30 минут.
+        while (true) {
+            delay(30L * 60L * 1000L)
+            AppUpdater.checkForUpdates(context, manual = false)
+        }
     }
     val miniPlayerAlignment = when (miniPlayerCorner) {
         "bottom_start" -> Alignment.BottomStart
@@ -867,6 +888,8 @@ private fun NothingTubeApp() {
     }
     var showGestureZonesDialog by remember { mutableStateOf(false) }
     var showNotificationsScreen by remember { mutableStateOf(false) }
+    var showDownloadsPicker by remember { mutableStateOf(false) }
+    var showCatalogSheet by remember { mutableStateOf(false) }
     var notificationsList by remember { mutableStateOf(AppSessionCache.notificationsList) }
     var notificationsLoading by remember { mutableStateOf(false) }
     var notifRefreshNonce by remember { mutableStateOf(0) }
@@ -1024,6 +1047,28 @@ private fun NothingTubeApp() {
     var activeChannelName by remember { mutableStateOf<String?>(null) }
     var activeChannelAvatar by remember { mutableStateOf<String?>(null) }
     var activeChannelSourceVideo by remember { mutableStateOf<String?>(null) }
+    val openSavedFile: (com.nothingtube.app.data.SavedVideoFile) -> Unit = { file ->
+        val offMeta = VideoDownloadManager.getOfflineMeta(file.path)
+        activeVideoStartSec = VideoDownloadManager.getOfflinePositionSec(file.path)
+        videoBackStack = emptyList()
+        videoForwardStack = emptyList()
+        activeChannelUrl = null
+        activeChannelName = null
+        activeShortsItems = emptyList()
+        activeVideo = VideoCardItem(
+            id = file.path,
+            url = "file://${file.path}",
+            title = offMeta?.title?.takeIf { it.isNotBlank() } ?: file.name,
+            channel = offMeta?.channel?.takeIf { it.isNotBlank() } ?: "Офлайн-хранилище",
+            avatarUrl = offMeta?.avatarUrl,
+            thumbnailUrl = offMeta?.thumbnailUrl,
+            durationText = file.sizeText,
+            metaText = file.dateText,
+            isLive = false,
+            channelUrl = offMeta?.channelUrl
+        )
+        isPlayerMinimized = false
+    }
     var activeShortsIndex by remember { mutableStateOf(0) }
     var globalShortsItems by remember { mutableStateOf(AppSessionCache.globalShortsItems) }
     var globalShortsNextPage by remember { mutableStateOf<Page?>(AppSessionCache.globalShortsNextPage) }
@@ -1761,7 +1806,8 @@ private fun NothingTubeApp() {
         }
     }
 
-    val forceMandatoryLogin = !isLoggedIn && hasCompletedOnboarding
+    // DETUBE+: вход через аккаунт Google обязателен сразу при заходе — приложение забирает cookies YouTube.
+    val forceMandatoryLogin = !isLoggedIn
     if (showLoginScreen || forceMandatoryLogin) {
         Box(modifier = Modifier.fillMaxSize().background(NothingColors.Black)) {
             GoogleLoginScreen(
@@ -1803,6 +1849,39 @@ private fun NothingTubeApp() {
     val isTvUi = adaptive.isTvMode
     val showSideRail = adaptive.useSideNavRail && !isSearchOpen && (isTvUi || selectedTab != "shorts")
     val isYoutubePreset = isTvUi || uiPreset == "youtube"
+    // Разделы «Каталог» (верхний док): лента по запросу, как и вкладки выше.
+    val catalogSections = remember {
+        listOf(
+            CatalogEntry("В ТРЕНДЕ", "В тренде", Icons.Rounded.LocalFireDepartment),
+            CatalogEntry("НОВОСТИ", "Новости", Icons.Rounded.Newspaper),
+            CatalogEntry("ПРЯМЫЕ ЭФИРЫ", "Прямые эфиры", Icons.Rounded.Sensors),
+            CatalogEntry("ПОДКАСТЫ", "Подкасты", Icons.Rounded.Podcasts),
+            CatalogEntry("СПОРТ", "Спорт", Icons.Rounded.SportsBasketball),
+            CatalogEntry("ОБУЧЕНИЕ", "Обучение", Icons.Rounded.School)
+        )
+    }
+    fun iconForCategory(cat: String): androidx.compose.ui.graphics.vector.ImageVector = when (cat) {
+        "РЕКОМЕНДАЦИИ" -> Icons.Rounded.Home
+        "ТЕХНО" -> Icons.Rounded.AutoAwesome
+        "МУЗЫКА" -> Icons.Rounded.PlayArrow
+        "ИГРЫ" -> Icons.Rounded.SportsBasketball
+        "ИСТОРИЯ" -> Icons.Rounded.History
+        else -> Icons.Rounded.GridView
+    }
+    fun categoryLabel(cat: String): String = when (cat) {
+        "РЕКОМЕНДАЦИИ" -> if (isYoutubePreset) "Все" else "Для вас"
+        "ТЕХНО" -> "Техно"
+        "МУЗЫКА" -> "Музыка"
+        "ИГРЫ" -> "Игры"
+        "ДИЗАЙН" -> "Дизайн"
+        "В ТРЕНДЕ" -> "В тренде"
+        "НОВОСТИ" -> "Новости"
+        "ПРЯМЫЕ ЭФИРЫ" -> "Прямые эфиры"
+        "ПОДКАСТЫ" -> "Подкасты"
+        "СПОРТ" -> "Спорт"
+        "ОБУЧЕНИЕ" -> "Обучение"
+        else -> cat
+    }
     val hasCustomWall = wallpaperPath.isNotBlank() && (wallpaperPath.startsWith("https://") || java.io.File(wallpaperPath).exists())
     val showWallNow = !isTvUi && hasCustomWall && selectedTab != "shorts" && !isYoutubePreset
     val showNewYearNow = !isTvUi && newYearModeEnabled && selectedTab != "shorts" && !isYoutubePreset && !isPlayerFullscreenOverlayNow && activeShortsItems.isEmpty()
@@ -2160,6 +2239,35 @@ private fun NothingTubeApp() {
         }
         if (updaterState.showDialog && updaterState.availableRelease != null) {
             UpdateDialog(onDismiss = { AppUpdater.dismissDialog() })
+        }
+        if (showDownloadsPicker) {
+            DownloadsPickerSheet(
+                files = savedFiles,
+                onDismiss = { showDownloadsPicker = false },
+                onSelect = { file ->
+                    showDownloadsPicker = false
+                    openSavedFile(file)
+                },
+                onDelete = { file ->
+                    VideoDownloadManager.deleteFile(context, file.path)
+                    if (savedFiles.size <= 1) showDownloadsPicker = false
+                }
+            )
+        }
+        if (showCatalogSheet) {
+            CatalogSheet(
+                feedTabs = categories.map { cat ->
+                    CatalogEntry(cat, categoryLabel(cat), iconForCategory(cat))
+                } + (if (isLoggedIn) listOf(CatalogEntry("ИСТОРИЯ", "История", Icons.Rounded.History)) else emptyList()),
+                catalogSections = catalogSections,
+                selectedId = selectedCategory,
+                onDismiss = { showCatalogSheet = false },
+                onPick = { entry ->
+                    selectedCategory = entry.id
+                    if (selectedTab != "feed") selectedTab = "feed"
+                    showCatalogSheet = false
+                }
+            )
         }
         if (pendingLinkChoice != null) {
             val chosen = pendingLinkChoice!!
@@ -2837,7 +2945,64 @@ private fun NothingTubeApp() {
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (showQuickNotifs && !isTvUi) {
+                        // Верхний док: Каталог → лист разделов, Скачивание → окно скачанных видео, Колокольчик → уведомления
+                        if (!isTvUi) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(adaptive.headerIconDp)
+                                    .clip(CircleShape)
+                                    .background(hdrBtnFill)
+                                    .bounceClickable(scaleDown = 0.90f) {
+                                        showCatalogSheet = true
+                                    }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.GridView,
+                                    contentDescription = "Каталог",
+                                    tint = NothingColors.White,
+                                    modifier = Modifier.size(if (isYoutubePreset) 22.dp else 18.dp)
+                                )
+                            }
+                        }
+                        if (!isTvUi) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(adaptive.headerIconDp)
+                                    .clip(CircleShape)
+                                    .background(hdrBtnFill)
+                                    .bounceClickable(scaleDown = 0.90f) {
+                                        showDownloadsPicker = true
+                                    }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Download,
+                                    contentDescription = "Скачанные видео",
+                                    tint = NothingColors.White,
+                                    modifier = Modifier.size(if (isYoutubePreset) 23.dp else 18.dp)
+                                )
+                                if (savedFiles.isNotEmpty()) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(4.dp)
+                                            .size(15.dp)
+                                            .clip(CircleShape)
+                                            .background(NothingColors.Red)
+                                    ) {
+                                        Text(
+                                            text = if (savedFiles.size > 9) "9+" else savedFiles.size.toString(),
+                                            color = Color.White,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 8.sp
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        if (!isTvUi) {
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
@@ -3022,15 +3187,8 @@ private fun NothingTubeApp() {
                                     .padding(bottom = 12.dp)
                                     .staggeredEntrance(startupAnimationEnabled && !liteModeEnabled, 1, 24f, 440, 0, startWhen = splashContentRevealed)
                             ) {
-                                items(categories) { cat ->
-                                    val niceLabel = when (cat) {
-                                        "РЕКОМЕНДАЦИИ" -> if (isYoutubePreset) "Все" else "Для вас"
-                                        "ТЕХНО" -> "Техно"
-                                        "МУЗЫКА" -> "Музыка"
-                                        "ИГРЫ" -> "Игры"
-                                        "ДИЗАЙН" -> "Дизайн"
-                                        else -> cat
-                                    }
+                                items((categories + listOf(selectedCategory).filter { it !in categories }).distinct()) { cat ->
+                                    val niceLabel = categoryLabel(cat)
                                     if (effectiveFeedIsYt || isTvUi) {
                                         val sel = cat == selectedCategory
                                         val isLightT = !isTvUi && NothingColors.isLightTheme
@@ -4022,6 +4180,11 @@ private fun NothingTubeApp() {
                                 },
                                 onClearHistory = { WatchHistoryManager.clearHistory() },
                                 onOpenDownloads = { selectedTab = "downloads" },
+                                onOpenDownloadsPicker = { showDownloadsPicker = true },
+                                onOpenNotifications = {
+                                    showNotificationsScreen = true
+                                    if (notificationsList.isEmpty()) notifRefreshNonce++
+                                },
                                 onOpenChannel = { chUrl, chName, chAvatar ->
                                     activeChannelUrl = chUrl
                                     activeChannelName = chName
@@ -4081,6 +4244,7 @@ private fun NothingTubeApp() {
                                 },
                                 onClearHistory = { WatchHistoryManager.clearHistory() },
                                 onOpenDownloads = { selectedTab = "downloads" },
+                                onOpenDownloadsPicker = { showDownloadsPicker = true },
                                 onSelectVideo = { video, startSec ->
                                     if (video.isShort) {
                                         activeShortsItems = listOf(video)
@@ -4506,7 +4670,7 @@ private fun YouTubeLinkChooserDialog(
                         .padding(vertical = 12.dp)
                 ) {
                     Text(
-                        text = "Открыть в NothingTube",
+                        text = "Открыть в DETUBE+",
                         color = Color.White,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 14.sp

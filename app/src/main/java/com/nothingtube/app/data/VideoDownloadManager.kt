@@ -262,7 +262,7 @@ object VideoDownloadManager {
     }
 
     private fun launchQueuedItem(appCtx: Context, item: QueuedDownloadItem) {
-        val cleanTitle = sanitizeFileTitle(item.video.title).ifBlank { "NothingTube_Video" }
+        val cleanTitle = sanitizeFileTitle(item.video.title).ifBlank { "DETUBE_Video" }
         val prepId = "q_${System.currentTimeMillis()}_${item.video.url.hashCode() and 0xFFFF}"
         updateTask(ActiveDownloadTask(prepId, cleanTitle, "${item.targetHeight}P", 0, "Поиск потока..."))
         DownloadForegroundService.start(appCtx)
@@ -722,7 +722,7 @@ object VideoDownloadManager {
                 val dest = File(destDir, src.name)
                 src.copyTo(dest, overwrite = true)
                 android.media.MediaScannerConnection.scanFile(context, arrayOf(dest.absolutePath), null, null)
-                if (isAudio) "Сохранено в Music/NothingTube" else "Сохранено в Галерею (Movies/NothingTube)"
+                if (isAudio) "Сохранено в Music/DETUBE+" else "Сохранено в Галерею (Movies/DETUBE+)"
             } catch (_: Throwable) {
                 "На Android 8–9 нет доступа к Галерее; файл сохранён в: ${src.absolutePath}"
             }
@@ -739,7 +739,7 @@ object VideoDownloadManager {
                 put(MediaStore.MediaColumns.MIME_TYPE, mime)
                 put(
                     MediaStore.MediaColumns.RELATIVE_PATH,
-                    if (isAudio) "Music/NothingTube" else "Movies/NothingTube"
+                    if (isAudio) "Music/DETUBE+" else "Movies/DETUBE+"
                 )
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
@@ -759,7 +759,7 @@ object VideoDownloadManager {
             values.clear()
             values.put(MediaStore.MediaColumns.IS_PENDING, 0)
             resolver.update(uri, values, null, null)
-            if (isAudio) "Сохранено в Music/NothingTube" else "Сохранено в Галерею (Movies/NothingTube)"
+            if (isAudio) "Сохранено в Music/DETUBE+" else "Сохранено в Галерею (Movies/DETUBE+)"
         } catch (t: Throwable) {
             "Ошибка экспорта: ${t.message ?: t.javaClass.simpleName}"
         }
@@ -782,7 +782,7 @@ object VideoDownloadManager {
         val appCtx = context.applicationContext
         init(appCtx)
         val taskId = resumeRecord?.taskId ?: "${System.currentTimeMillis()}_${quality.label}"
-        val cleanTitle = sanitizeFileTitle(title).ifBlank { "NothingTube_Video" }
+        val cleanTitle = sanitizeFileTitle(title).ifBlank { "DETUBE_Video" }
         val startedAtMs = System.currentTimeMillis()
         val isResuming = resumeRecord != null
 

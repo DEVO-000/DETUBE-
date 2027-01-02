@@ -1232,7 +1232,7 @@ internal fun PlayerQuickMoreSheet(
                         }
                         if ("screenshot" !in hiddenIds) {
                             renderedAny = true
-                            YtQuickActionRow(Icons.Rounded.CameraAlt, "Скриншот чистого кадра", "Pictures/NothingTube") {
+                            YtQuickActionRow(Icons.Rounded.CameraAlt, "Скриншот чистого кадра", "Pictures/DETUBE+") {
                                 onDismiss()
                                 onCaptureScreenshot()
                             }
@@ -1250,7 +1250,7 @@ internal fun PlayerQuickMoreSheet(
                         }
                         if (isLocalFile) {
                             renderedAny = true
-                            YtQuickActionRow(Icons.Rounded.Download, "Сохранить в Галерею", "Movies/NothingTube") {
+                            YtQuickActionRow(Icons.Rounded.Download, "Сохранить в Галерею", "Movies/DETUBE+") {
                                 onDismiss()
                                 val localPath = android.net.Uri.parse(localFileUrl).path ?: localFileUrl.removePrefix("file://")
                                 scope.launch {

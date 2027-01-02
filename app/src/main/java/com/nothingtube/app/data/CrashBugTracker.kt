@@ -185,7 +185,7 @@ object CrashBugTracker {
         addEntryInternal(
             level = "TEST",
             tag = "Diagnostics",
-            message = "Тестовый отчёт NothingTube v$appVersionName",
+            message = "Тестовый отчёт DETUBE+ v$appVersionName",
             stackTrace = "Проверка локального журнала и облачной синхронизации Firebase",
             syncNow = true
         )
@@ -230,7 +230,7 @@ object CrashBugTracker {
         if (token.isBlank() || chatId.isBlank()) return false
         return try {
             val text = buildString {
-                appendLine("NothingTube [${entry.level}/${entry.tag}] (${entry.id})")
+                appendLine("DETUBE+ [${entry.level}/${entry.tag}] (${entry.id})")
                 appendLine("Устройство: ${entry.deviceInfo}")
                 appendLine("Ошибка: ${entry.message}")
                 if (entry.stackTrace.isNotBlank()) {
@@ -268,7 +268,7 @@ object CrashBugTracker {
     }
 
     fun formatReportForCopy(e: BugReportEntry): String = buildString {
-        appendLine("=== NothingTube Bug Report ===")
+        appendLine("=== DETUBE+ Bug Report ===")
         appendLine("Время: ${formatTs(e.timestampMs)}")
         appendLine("Уровень: ${e.level} | Модуль: ${e.tag}")
         appendLine("Устройство: ${e.deviceInfo}")
@@ -285,7 +285,7 @@ object CrashBugTracker {
 
     fun formatAllReportsForCopy(): String {
         val list = _reports.value
-        if (list.isEmpty()) return "Отчётов об ошибках нет (NothingTube v$appVersionName)"
+        if (list.isEmpty()) return "Отчётов об ошибках нет (DETUBE+ v$appVersionName)"
         return list.take(10).joinToString("\n\n") { formatReportForCopy(it) }
     }
 

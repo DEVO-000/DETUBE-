@@ -1285,7 +1285,7 @@ fun WatchPartyDialog(
                                                 try {
                                                     val send = Intent(Intent.ACTION_SEND).apply {
                                                         type = "text/plain"
-                                                        putExtra(Intent.EXTRA_TEXT, "Добавляй меня в друзья в NothingTube! Мой код: $myCode")
+                                                        putExtra(Intent.EXTRA_TEXT, "Добавляй меня в друзья в DETUBE+! Мой код: $myCode")
                                                     }
                                                     context.startActivity(Intent.createChooser(send, "Поделиться кодом друга"))
                                                 } catch (_: Throwable) {

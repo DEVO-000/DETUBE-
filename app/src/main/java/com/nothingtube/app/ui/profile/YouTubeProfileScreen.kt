@@ -102,6 +102,7 @@ fun YouTubeProfileScreen(
     onRemoveAccount: (String) -> Unit,
     onClearHistory: () -> Unit,
     onOpenDownloads: () -> Unit,
+    onOpenDownloadsPicker: () -> Unit = onOpenDownloads,
     onSelectVideo: (VideoCardItem, Float) -> Unit
 ) {
     val isLight = NothingColors.isLightTheme
@@ -582,28 +583,40 @@ fun YouTubeProfileScreen(
                 )
             }
             item {
-                YtLibraryShelfRow(
-                    title = "Скачанные",
-                    subtitle = if (savedFilesCount <= 0) "Офлайн-видео" else "Сохранено файлов: $savedFilesCount",
-                    thumbUrl = latestDownloadThumb,
-                    badgeIcon = Icons.Rounded.Download,
-                    primaryFg = primaryFg,
-                    secondaryFg = secondaryFg,
-                    isLight = isLight,
-                    onClick = onOpenDownloads
-                )
-            }
-            item {
-                YtLibraryShelfRow(
-                    title = "Подписки",
-                    subtitle = if (subscriptionsCount <= 0) "Новые видео каналов" else "Каналов: $subscriptionsCount",
-                    thumbUrl = historyVideos.getOrNull(2)?.thumbnailUrl,
-                    badgeIcon = Icons.Rounded.Subscriptions,
-                    primaryFg = primaryFg,
-                    secondaryFg = secondaryFg,
-                    isLight = isLight,
-                    onClick = { subPage = "subscriptions" }
-                )
+                // Подписки + рядом компактные кнопки: скачанные видео и колокольчик (только иконка, без слова и обводки)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Box(modifier = Modifier.weight(1f)) {
+                        YtLibraryShelfRow(
+                            title = "Подписки",
+                            subtitle = if (subscriptionsCount <= 0) "Новые видео каналов" else "Каналов: $subscriptionsCount",
+                            thumbUrl = historyVideos.getOrNull(2)?.thumbnailUrl,
+                            badgeIcon = Icons.Rounded.Subscriptions,
+                            primaryFg = primaryFg,
+                            secondaryFg = secondaryFg,
+                            isLight = isLight,
+                            onClick = { subPage = "subscriptions" }
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    YtCompactIconButton(
+                        icon = Icons.Rounded.Download,
+                        label = "Скачанные видео",
+                        badge = savedFilesCount,
+                        isLight = isLight,
+                        onClick = onOpenDownloadsPicker
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    YtCompactIconButton(
+                        icon = Icons.Rounded.NotificationsNone,
+                        label = "Уведомления",
+                        badge = if (unreadNotifCount > 0) minOf(unreadNotifCount, 9) else 0,
+                        isLight = isLight,
+                        onClick = onOpenNotifications
+                    )
+                }
             }
         }
     }
@@ -1105,6 +1118,36 @@ private fun RecapSummaryLine(label: String, value: String) {
     Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
         Text(label, color = Color(0xB8FFFFFF), fontSize = 14.sp)
         Text(value, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** Компактная круглая кнопка профиля: только иконка, без подписи и без обводки. */
+@Composable
+private fun YtCompactIconButton(
+    icon: ImageVector,
+    label: String,
+    badge: Int,
+    isLight: Boolean,
+    onClick: () -> Unit
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(36.dp)
+            .clip(CircleShape)
+            .background(if (isLight) Color(0xFFF2F2F2) else Color(0xFF272727))
+            .clickable { onClick() }
+    ) {
+        Icon(imageVector = icon, contentDescription = label, tint = if (isLight) Color(0xFF0F0F0F) else Color.White, modifier = Modifier.size(20.dp))
+        if (badge > 0) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .size(10.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFFFF0033))
+            )
+        }
     }
 }
 

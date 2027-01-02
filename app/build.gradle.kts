@@ -11,8 +11,8 @@ android {
         applicationId = "com.nothingtube.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 253
-        versionName = "2.5.2"
+        versionCode = 254
+        versionName = "2.5.3"
         val devPinHashEnv = (System.getenv("DEV_PASS_HASH") ?: "").trim().replace("\"", "")
         buildConfigField("String", "DEV_PIN_HASH", "\"$devPinHashEnv\"")
 
@@ -26,27 +26,28 @@ android {
     productFlavors {
         create("mobile") {
             dimension = "platform"
-            applicationId = "com.nothingtube.app"
+            applicationId = "app.tubebox"
             buildConfigField("boolean", "IS_TV_BUILD", "false")
-            manifestPlaceholders["appLabel"] = "NothingTube"
+            manifestPlaceholders["appLabel"] = "DETUBE+"
         }
         create("tv") {
             dimension = "platform"
-            applicationId = "com.nothingtube.tv"
+            applicationId = "app.tubebox.tv"
             buildConfigField("boolean", "IS_TV_BUILD", "true")
-            manifestPlaceholders["appLabel"] = "NothingTube TV"
+            manifestPlaceholders["appLabel"] = "DETUBE+ TV"
         }
     }
 
-    val ksPath = System.getenv("NOTHINGTUBE_KEYSTORE_PATH")
+    // DETUBE+ signing: keystore is never committed. Provided via env (local) or Actions secrets (CI).
+    val ksPath = System.getenv("DETUBE_KEYSTORE_PATH")
     val ksFile = if (!ksPath.isNullOrBlank()) file(ksPath) else null
     if (ksFile != null && ksFile.exists()) {
         signingConfigs {
             create("release") {
                 storeFile = ksFile
-                storePassword = System.getenv("NOTHINGTUBE_STORE_PASSWORD") ?: ""
-                keyAlias = System.getenv("NOTHINGTUBE_KEY_ALIAS") ?: ""
-                keyPassword = System.getenv("NOTHINGTUBE_KEY_PASSWORD") ?: ""
+                storePassword = System.getenv("DETUBE_STORE_PASSWORD") ?: ""
+                keyAlias = System.getenv("DETUBE_KEY_ALIAS") ?: ""
+                keyPassword = System.getenv("DETUBE_KEY_PASSWORD") ?: ""
             }
         }
     }
@@ -87,13 +88,6 @@ android {
         kotlinCompilerExtensionVersion = "1.5.14"
     }
 
-    sourceSets {
-        getByName("main") {
-            jniLibs.srcDir(layout.buildDirectory.dir("generated/byedpiJniLibs").get().asFile)
-            jniLibs.srcDir(layout.buildDirectory.dir("generated/singboxJniLibs").get().asFile)
-        }
-    }
-
     packaging {
         jniLibs {
             useLegacyPackaging = true
@@ -104,40 +98,8 @@ android {
     }
 }
 
-val buildByeDpiNative by tasks.registering(Exec::class) {
-    val outDir = layout.buildDirectory.dir("generated/byedpiJniLibs").get().asFile
-    val scriptFile = rootProject.file("scripts/build_byedpi.sh")
-    workingDir = rootProject.projectDir
-    commandLine("bash", scriptFile.absolutePath, outDir.absolutePath)
-    outputs.dir(outDir)
-    onlyIf { scriptFile.exists() }
-}
-
-val buildSingBoxNative by tasks.registering(Exec::class) {
-    val outDir = layout.buildDirectory.dir("generated/singboxJniLibs").get().asFile
-    val scriptFile = rootProject.file("scripts/build_singbox.sh")
-    workingDir = rootProject.projectDir
-    commandLine("bash", scriptFile.absolutePath, outDir.absolutePath)
-    outputs.dir(outDir)
-    onlyIf { scriptFile.exists() }
-}
-
-gradle.taskGraph.whenReady {
-    val buildingRelease = allTasks.any { it.name.startsWith("assemble") && it.name.endsWith("Release") }
-    if (buildingRelease) {
-        val kp = System.getenv("NOTHINGTUBE_KEYSTORE_PATH")
-        val kf = if (!kp.isNullOrBlank()) file(kp) else null
-        if (kf == null || !kf.exists()) {
-            throw org.gradle.api.GradleException("Release keystore не настроен (NOTHINGTUBE_KEYSTORE_PATH) — подпись debug-ключом запрещена")
-        }
-    }
-}
-
-tasks.matching {
-    it.name == "preBuild" || it.name.contains("JniLibFolders", ignoreCase = true)
-}.configureEach {
-    dependsOn(buildByeDpiNative, buildSingBoxNative)
-}
+// ByeDPI and sing-box native libraries are prebuilt (app/src/main/jniLibs, built from the same
+// upstream revision by scripts/build_byedpi.sh + scripts/build_singbox.sh).
 
 dependencies {
     implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.jar"))))

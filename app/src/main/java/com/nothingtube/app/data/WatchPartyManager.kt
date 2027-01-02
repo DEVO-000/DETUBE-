@@ -263,9 +263,9 @@ object WatchPartyManager {
     fun buildInviteShareText(st: WatchPartyRoomState = _state.value): String {
         val link = buildInviteLink(st)
         return if (link.startsWith("http")) {
-            "Смотрим вместе в NothingTube!\n$link\nКод комнаты: ${st.roomCode}"
+            "Смотрим вместе в DETUBE+!\n$link\nКод комнаты: ${st.roomCode}"
         } else {
-            "Присоединяйся в NothingTube! Код комнаты: ${st.roomCode}"
+            "Присоединяйся в DETUBE+! Код комнаты: ${st.roomCode}"
         }
     }
 
