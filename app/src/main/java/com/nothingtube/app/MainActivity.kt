@@ -2250,7 +2250,6 @@ private fun NothingTubeApp() {
                 },
                 onDelete = { file ->
                     VideoDownloadManager.deleteFile(context, file.path)
-                    if (savedFiles.size <= 1) showDownloadsPicker = false
                 }
             )
         }
