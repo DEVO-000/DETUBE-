@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -83,6 +84,7 @@ fun DetubeCatalogPanel(
             exit = fadeOut(tween(120)) + slideOutVertically(tween(140)) { -it / 8 } + scaleOut(tween(140), targetScale = 0.94f),
             modifier = Modifier
                 .align(Alignment.TopEnd)
+                .statusBarsPadding()
                 .padding(top = 76.dp, end = 12.dp)
         ) {
             Column(
